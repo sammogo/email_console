@@ -1,8 +1,16 @@
 # Harness tickets
 
-These 16 tickets build the SDLC harness for Email Console. It must be ready before product development starts.
+These 16 tickets built the SDLC harness for Email Console. The evidence is in [harness-trial.md](../../harness-trial.md).
 
-**Current status:** all tickets are drafts awaiting project owner approval. H-06 creates the status tracker, which then becomes the record of progress.
+**Current status:** 13 tickets are done. Three are built but need something from the project owner:
+
+| Ticket | Still needed |
+|---|---|
+| H-04 | Approval of [the requirements](../../product/requirements.md) |
+| H-13 | A first real `/discover` and `/plan` with the project owner. Only its PO agent was tested |
+| H-16 | Permission to push, then a test of CI on GitHub |
+
+This page records the harness tickets. Product tickets (`EC-...`) are tracked with `npm run ticket -- list`.
 
 ## Tickets in build order
 

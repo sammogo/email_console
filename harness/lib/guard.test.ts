@@ -86,12 +86,14 @@ describe('actions for the project owner', () => {
     expect(bash(command, 'orchestrator')).toBeUndefined();
   });
 
-  it.each(["npm run ticket -- 'approve' EC-001", 'bash -c "git push"', 'git "push"'])(
-    'still denies %s for agents',
-    (command) => {
-      expect(bash(command, 'orchestrator')?.decision).toBe('deny');
-    },
-  );
+  it.each([
+    "npm run ticket -- 'approve' EC-001",
+    'bash -c "git push"',
+    'git "push"',
+    'git checkout ticket/EC-001 -- harness/tickets.json src',
+  ])('still denies %s for agents', (command) => {
+    expect(bash(command, 'orchestrator')?.decision).toBe('deny');
+  });
 
   it('does not limit other commands of the project owner', () => {
     expect(bash('node -e "1" > out.txt')).toBeUndefined();

@@ -11,7 +11,10 @@ const VERIFY = 'harness/state/verify.json';
 
 try {
   const output = runTicketCommand(process.argv.slice(2), {
-    tickets: readTicketFiles().map(parseTicket),
+    // The harness tickets (H-01 to H-16) are recorded in docs/tickets/harness/README.md.
+    tickets: readTicketFiles()
+      .map(parseTicket)
+      .filter(({ id }) => id.startsWith('EC-')),
     trackerPath: 'harness/tickets.json',
     evidence: () => ({
       verify: existsSync(VERIFY)
