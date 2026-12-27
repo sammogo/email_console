@@ -1,0 +1,36 @@
+# Customer data: never commit
+clients.csv
+*.csv
+*.xlsx
+data/
+!tests/fixtures/**/*.csv
+
+# Secrets
+.env*
+!.env.example
+*service-account*.json
+*serviceAccount*.json
+*.pem
+*.key
+*.p12
+client_secret*.json
+.clasprc.json
+
+# Generated
+node_modules/
+dist/
+coverage/
+reports/
+test-results/
+playwright-report/
+.stryker-tmp/
+.firebase/
+*.log
+harness/state/
+
+# Personal settings
+.claude/settings.local.json
+CLAUDE.local.md
+
+# Local tools (portable Java)
+.tools/
