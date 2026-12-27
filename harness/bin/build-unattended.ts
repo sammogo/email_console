@@ -21,7 +21,16 @@ if (!claude) {
 }
 const { status } = spawnSync(
   claude,
-  ['-p', '/build', '--permission-mode', 'dontAsk', '--max-budget-usd', String(budget)],
+  [
+    '-p',
+    '/build',
+    '--permission-mode',
+    'dontAsk',
+    '--settings',
+    '.claude/settings.json',
+    '--max-budget-usd',
+    String(budget),
+  ],
   {
     stdio: ['ignore', 'inherit', 'inherit'],
     env: { ...process.env, HARNESS_ROLE: 'orchestrator' },
