@@ -1,0 +1,35 @@
+{
+  "coverage": 100,
+  "mutationScore": 90,
+  "coverageExclusions": [
+    {
+      "path": "src/app/main.tsx",
+      "reason": "Entry point: only starts the admin panel."
+    },
+    {
+      "path": "src/unsubscribe/main.tsx",
+      "reason": "Entry point: only starts the page."
+    },
+    {
+      "path": "harness/bin/**",
+      "reason": "Entry points: only connect harness/lib to the command line."
+    },
+    {
+      "path": "harness/*.setup.ts",
+      "reason": "Entry point: only turns on the internet block for tests."
+    },
+    {
+      "path": "**/*.d.ts",
+      "reason": "Type declarations contain no logic."
+    }
+  ],
+  "criticalCode": [
+    "src/modules/sending/**/*.ts",
+    "src/modules/suppression/**/*.ts",
+    "src/modules/campaigns/**/*.ts",
+    "src/modules/contacts/**/*consent*.ts",
+    "src/worker/**/*.ts",
+    "harness/lib/ticket-tracker.ts",
+    "harness/lib/guard.ts"
+  ]
+}

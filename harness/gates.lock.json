@@ -1,0 +1,15 @@
+{
+  "harness/gates.json": "5cf61ed32c34db1593b4c504d0c85b572b3556a39475db7b2b9d73330ce69839",
+  "vitest.config.ts": "e6ab81aa7fbf16ca5e3f08c7ee4a6c9091c068c6e203d7395ddeba829588f12e",
+  "vitest.rules.config.ts": "cfe722fe417b8247304151ea767cd04ed84a64a61873fb5c15c4928f87cf09cc",
+  "stryker.config.mjs": "f4bb34bddde0de0f588959cf96a10e6f246a2faa6e4b6b6422a1da0364e30a0f",
+  "eslint.config.js": "fcddce1f5fbcdfa229fa1027756623330bbc1615b09c52de99f74030f49248af",
+  "playwright.config.ts": "08abc5dc433544c05acdec83afef4b1c52f7022c65b619c497e0c5403566e658",
+  "tsconfig.json": "4a791f5657cfb4357e9d88a606a9388b1c5cea544d72c83fdd67f19967f95995",
+  ".dependency-cruiser.cjs": "bfaa32fa8742f24a30f4a1062271622f51aecf6ec0a5d9b3cbbf282595d08807",
+  ".prettierrc.json": "cb4f30193b95782c30762b91c458e3434a9ffd39d923cac10a71580d2facb0d7",
+  ".prettierignore": "9adb3719650f02992a73dfb653303904c8d9be67d4bb291d6308b4be248374d1",
+  ".githooks/pre-commit": "5e7c5c70e8bd14bcbc7d090b80db36a2b5fc299e015f7863f514033b5011c8a3",
+  "harness/private-data-allowlist.json": "45e6be8b517da1534cdfb2c75d933ced8d967d60fd418fe550c3ac8867eb59cc",
+  "package.json": "1d3bdda00f362063a59532407bae29f5a6845a86d6a7a6d770c60542b615bad9"
+}

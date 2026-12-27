@@ -12,6 +12,8 @@ export interface Problem {
 }
 
 const FIXTURES = 'tests/fixtures/';
+/** Written by npm. It can contain the public addresses of package authors. */
+const PACKAGE_LIST = 'package-lock.json';
 const DATA_FILE = /\.(csv|xlsx?|tsv)$/i;
 const SECRET_FILE =
   /(^|\/)(\.env(\.(?!example$)[^/]*)?|\.clasprc\.json|client_secret[^/]*\.json|[^/]*service-?account[^/]*\.json|[^/]*\.(pem|key|p12))$/i;
@@ -52,7 +54,8 @@ export function findPrivateData(file: FileContent, allowedEmails: readonly strin
         problems.push({ path: file.path, line: index + 1, message: `Contains ${secret.name}.` });
       }
     }
-    for (const email of text.match(EMAIL) ?? []) {
+    const emails = file.path === PACKAGE_LIST ? [] : (text.match(EMAIL) ?? []);
+    for (const email of emails) {
       if (!isSafeEmail(email, allowed)) {
         // The address itself is not printed, so it cannot leak into logs.
         problems.push({

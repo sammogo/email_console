@@ -79,6 +79,14 @@ describe('findPrivateData', () => {
     expect(check('a.md', `Hello${at}Shop.ca`, [`hello${at}shop.CA`])).toEqual([]);
   });
 
+  it('skips addresses, but not secrets, in the npm package list', () => {
+    const content = `author${at}gmail.com\n${'ghp_' + 'a'.repeat(36)}`;
+    expect(check('package-lock.json', content)).toEqual([
+      { path: 'package-lock.json', line: 2, message: 'Contains a GitHub token.' },
+    ]);
+    expect(check('docs/package-lock.json', content)).toHaveLength(2);
+  });
+
   it('ignores package versions', () => {
     expect(check('a.md', 'vitest@5.1.2 actions/checkout@v4')).toEqual([]);
   });

@@ -1,0 +1,7 @@
+*.md
+package-lock.json
+harness/tickets.json
+dist
+coverage
+reports
+.tools

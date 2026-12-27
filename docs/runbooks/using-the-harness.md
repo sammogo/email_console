@@ -1,0 +1,32 @@
+# Using the harness
+
+## First time on a computer
+```
+npm ci
+npx playwright install chromium
+npm run setup:java
+npm run verify:full
+```
+
+## Everyday work
+
+| Step | Where | What to do |
+|---|---|---|
+| 1. Describe | Claude Code | `/discover customer groups` and answer the questions |
+| 2. Plan | Claude Code | `/plan`, then read the tickets in `docs/tickets/` |
+| 3. Approve | **Your own terminal** | `npm run ticket -- approve EC-001 EC-002` |
+| 4. Build | Claude Code or your terminal | `/build`, or `npm run build:unattended -- 20` |
+| 5. Review | Your terminal | `npm run ticket -- list`, `npm run dev`, then merge `integration` into `main` |
+
+`build:unattended` runs without questions. The number is the most it may spend, in dollars of Claude usage. It stops there, and starting it again continues where it left off.
+
+## When a ticket is blocked
+It failed three times. Read the reasons in `harness/tickets.json`.
+- **The ticket is wrong:** edit it on `integration`, commit, and approve it again.
+- **The ticket is right:** run `npm run ticket -- unblock EC-001` on `integration`, commit, and start `/build` again.
+
+## Changing a quality gate
+Edit the setting, run `npm run gates:approve` in your own terminal and commit both files. Without this, `npm run verify` fails.
+
+## Never automatic
+Approving tickets, changing gates, pushing, deploying and sending real email.
