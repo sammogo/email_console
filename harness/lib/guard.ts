@@ -21,14 +21,17 @@ const PRIVATE =
 /** Actions only the project owner may take. */
 const OWNER_ONLY: { pattern: RegExp; reason: string }[] = [
   {
-    pattern: /\bticket(\.ts)?\b[^|;&\n]*\b(approve|unblock)\b/,
+    pattern: /\bticket(\.ts)?(\s+--)?\s+(approve|unblock)\b/,
     reason: 'Only the project owner approves or unblocks tickets.',
   },
   {
     pattern: /gates:approve|approve-gates|gates\.lock/,
     reason: 'Only the project owner approves changes to the quality gates.',
   },
-  { pattern: /\bgit\b[^|;&\n]*\bpush\b/, reason: 'Only the project owner pushes code.' },
+  {
+    pattern: /\bgit(\s+-\S+(\s+[^-\s]\S*)?)*\s+push\b/,
+    reason: 'Only the project owner pushes code.',
+  },
   {
     pattern: /\bfirebase\b[^|;&\n]*\bdeploy\b|\bclasp\b|\bnpm\s+publish\b|\bgh\s/,
     reason: 'Only the project owner deploys or publishes.',

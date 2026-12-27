@@ -62,6 +62,9 @@ describe('actions for the project owner', () => {
       'Only the project owner approves changes to the quality gates.',
     ],
     ['git push', 'Only the project owner pushes code.'],
+    ['git --no-pager push', 'Only the project owner pushes code.'],
+    ['git  -c a=b -C .  push', 'Only the project owner pushes code.'],
+    ['npm run ticket approve EC-001', 'Only the project owner approves or unblocks tickets.'],
     ['git -C . push origin main', 'Only the project owner pushes code.'],
     ['npx firebase deploy --only hosting', 'Only the project owner deploys or publishes.'],
     ['npx clasp run', 'Only the project owner deploys or publishes.'],
@@ -75,6 +78,20 @@ describe('actions for the project owner', () => {
     expect(bash(command)).toEqual({ decision: 'ask', reason });
     expect(bash(command, 'orchestrator')).toEqual({ decision: 'deny', reason });
   });
+
+  it.each([
+    'npm run ticket -- fail EC-001 "The owner must approve or unblock this"',
+    'git commit -m "Explain push and approve"',
+  ])('allows the words in a note: %s', (command) => {
+    expect(bash(command, 'orchestrator')).toBeUndefined();
+  });
+
+  it.each(["npm run ticket -- 'approve' EC-001", 'bash -c "git push"', 'git "push"'])(
+    'still denies %s for agents',
+    (command) => {
+      expect(bash(command, 'orchestrator')?.decision).toBe('deny');
+    },
+  );
 
   it('does not limit other commands of the project owner', () => {
     expect(bash('node -e "1" > out.txt')).toBeUndefined();

@@ -1,0 +1,76 @@
+{
+  "permissions": {
+    "allow": [
+      "Read",
+      "Glob",
+      "Grep",
+      "Edit(./src/**)",
+      "Edit(./tests/**)",
+      "Edit(./docs/product/**)",
+      "Edit(./docs/tickets/**)",
+      "Edit(./firestore.rules)",
+      "Edit(./package.json)",
+      "Agent(po)",
+      "Agent(developer)",
+      "Agent(qa)",
+      "Skill(build)",
+      "Bash(npm run *)",
+      "Bash(npm test *)",
+      "Bash(npm test)",
+      "Bash(npm install *)",
+      "Bash(npx vitest *)",
+      "Bash(npx prettier *)",
+      "Bash(npx eslint *)",
+      "Bash(npx tsc *)",
+      "Bash(npx playwright test *)",
+      "Bash(git status *)",
+      "Bash(git status)",
+      "Bash(git diff *)",
+      "Bash(git diff)",
+      "Bash(git log *)",
+      "Bash(git show *)",
+      "Bash(git rev-parse *)",
+      "Bash(git branch --show-current)",
+      "Bash(git ls-files *)",
+      "Bash(git switch *)",
+      "Bash(git add *)",
+      "Bash(git commit *)",
+      "Bash(git merge *)",
+      "Bash(git checkout ticket/*)",
+      "Bash(cd *)",
+      "Bash(cat *)",
+      "Bash(head *)",
+      "Bash(tail *)",
+      "Bash(ls *)",
+      "Bash(grep *)",
+      "Bash(wc *)",
+      "Bash(sed -n *)",
+      "Bash(ls)",
+      "Bash(pwd)"
+    ],
+    "ask": ["Bash(git push *)", "Bash(git push)"],
+    "deny": [
+      "Read(./.env)",
+      "Read(./.env.local)",
+      "Read(./clients.csv)",
+      "Read(./data/**)",
+      "Read(~/Documents/Darina-private/**)",
+      "Bash(npx firebase deploy *)",
+      "Bash(npx clasp *)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell|Read|Grep|Glob|Edit|Write|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/harness/bin/guard.ts\"",
+            "timeout": 20
+          }
+        ]
+      }
+    ]
+  }
+}
