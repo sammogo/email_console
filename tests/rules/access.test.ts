@@ -18,6 +18,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { FIRESTORE, PROJECT_ID } from '../support/emulators.ts';
 
 const OWNER = 'owner@example.com';
+const SHOP = { name: 'Shop', address: '', email: '', phone: '' };
+/** The rules accept these fields, so only the visitor can be the reason for a refusal. */
+const CHANGED = { ...SHOP, name: 'Changed' };
 let environment: RulesTestEnvironment;
 
 beforeAll(async () => {
@@ -32,7 +35,7 @@ beforeEach(async () => {
   await asAdmin(async (database) => {
     await setDoc(doc(database, 'allowedUsers', OWNER), {});
     await setDoc(doc(database, 'allowedUsers', 'helper@example.com'), {});
-    await setDoc(doc(database, 'settings', 'business'), { name: 'Shop' });
+    await setDoc(doc(database, 'settings', 'business'), SHOP);
   });
 });
 
@@ -53,7 +56,7 @@ describe('AC-1: without approval', () => {
   ])('%s cannot read or write the settings', async (_name, visitor) => {
     const settings = doc(visitor(), 'settings', 'business');
     await assertFails(getDoc(settings));
-    await assertFails(setDoc(settings, { name: 'Changed' }));
+    await assertFails(setDoc(settings, CHANGED));
     await assertFails(deleteDoc(settings));
   });
 });
@@ -61,9 +64,9 @@ describe('AC-1: without approval', () => {
 describe('AC-2: with approval', () => {
   it.each([OWNER, 'Owner@Example.COM'])('%s reads and writes the settings', async (address) => {
     const settings = doc(signedIn(address), 'settings', 'business');
-    expect((await assertSucceeds(getDoc(settings))).data()).toEqual({ name: 'Shop' });
-    await assertSucceeds(setDoc(settings, { name: 'New name' }));
-    expect((await getDoc(settings)).data()).toEqual({ name: 'New name' });
+    expect((await assertSucceeds(getDoc(settings))).data()).toEqual(SHOP);
+    await assertSucceeds(setDoc(settings, CHANGED));
+    expect((await getDoc(settings)).data()).toEqual(CHANGED);
   });
 
   it('loses access at the next request when the entry is removed', async () => {
@@ -71,7 +74,7 @@ describe('AC-2: with approval', () => {
     await assertSucceeds(getDoc(settings));
     await asAdmin((database) => deleteDoc(doc(database, 'allowedUsers', OWNER)));
     await assertFails(getDoc(settings));
-    await assertFails(setDoc(settings, { name: 'Changed' }));
+    await assertFails(setDoc(settings, CHANGED));
   });
 });
 

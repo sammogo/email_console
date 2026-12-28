@@ -45,7 +45,6 @@ it.each([
   ['#/', 'Home'],
   ['#/templates', 'Templates'],
   ['#/campaigns', 'Campaigns'],
-  ['#/settings', 'Settings'],
 ])('opens the address "%s" as %s and marks it in the menu', (hash, name) => {
   open(hash);
   expect(heading()).toBe(name);
@@ -115,6 +114,14 @@ it('EC-011: opens the groups, and each group at its own address', async () => {
   goTo(`#/groups/${summer}`);
   expect(screen.queryByRole('heading', { name: 'Loyal customers' })).toBeNull();
   expect(await screen.findByRole('heading', { name: 'Summer guests' })).toBeTruthy();
+});
+
+it('EC-015: opens the settings', async () => {
+  open('#/settings');
+  expect(heading()).toBe('Settings');
+  expect(current()).toEqual(['Settings']);
+  expect(await screen.findByLabelText('Business name')).toBeTruthy();
+  expect(screen.queryByText('Coming soon')).toBeNull();
 });
 
 it.each(['#/groups/', '#/groups/loyal', `#/groups/${'a'.repeat(33)}`])(

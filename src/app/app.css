@@ -45,7 +45,8 @@ nav a[aria-current='page'] {
 
 button,
 input,
-select {
+select,
+textarea {
   min-height: 44px;
   max-width: 100%;
   padding: 0.25rem 0.75rem;
@@ -58,9 +59,15 @@ select {
 }
 
 .field input,
-.field select {
+.field select,
+.field textarea {
   display: block;
   width: 24rem;
+}
+
+/* Shows the line breaks and spaces of a text. */
+.as-typed {
+  white-space: pre-wrap;
 }
 
 fieldset {

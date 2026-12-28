@@ -18,8 +18,18 @@ service cloud.firestore {
       allow get: if isApproved() && address == ownAddress();
     }
 
+    // The business details at the end of every email. A text is empty when it was not entered.
+    function isBusiness(data) {
+      return data.keys().hasOnly(['name', 'address', 'email', 'phone'])
+        && data.name is string && data.name.size() <= 100
+        && data.address is string && data.address.size() <= 500
+        && data.email is string && data.email.size() <= 254
+        && data.phone is string && data.phone.size() <= 50;
+    }
+
     match /settings/business {
-      allow read, write: if isApproved();
+      allow read: if isApproved();
+      allow create, update: if isApproved() && isBusiness(request.resource.data);
     }
 
     // At least 128 random bits as hexadecimal text.

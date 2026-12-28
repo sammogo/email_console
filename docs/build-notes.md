@@ -26,3 +26,5 @@ Points that agents noticed while building, to check before the first real use (E
 | EC-021 | Reuse `useSelection`, `SelectCustomers`, `CustomerList` and `SearchCustomers`. "Clear selection" still works while a save is running, so the message afterwards can name customers who are no longer selected. |
 | EC-026 | `fillIn()` uses a regular expression with a lookbehind. Check that Apps Script accepts it when the worker first uses it. |
 | EC-016 | Call `fieldMistakes()` for the subject, heading, text and button label. Show a repeated mistake once. Names in single braces, such as `{firstName}`, are not reported by it. |
+| EC-017, EC-023, EC-024, EC-030 | Use `footerText()` and `checkDetails()` from `src/modules/campaigns/business-details.ts`. The footer is plain text, so make it safe before using it in HTML. |
+| All with a text area | In browser tests, find a text area with `getByRole('textbox', { name })`. An exact `getByLabel()` stops finding it when it holds text. |

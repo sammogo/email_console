@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Services } from '../connect.ts';
 import { FakeAccess } from './fake-access.ts';
+import { FakeBusiness } from './fake-business.ts';
 import { FakeClock } from './fake-clock.ts';
 import { FakeCustomers } from './fake-customers.ts';
 import { FakeGroups } from './fake-groups.ts';
@@ -13,6 +14,7 @@ export function fakeServices(access = new FakeAccess(['owner@example.com'])) {
   const groups = new FakeGroups();
   return {
     access,
+    business: new FakeBusiness(),
     customers: new FakeCustomers(suppressions, groups),
     groups,
     suppressions,
