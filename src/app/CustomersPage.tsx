@@ -1,12 +1,9 @@
 import { useCallback, useState } from 'react';
-import {
-  fullName,
-  type AddServices,
-  type Customer,
-  type CustomerStore,
-} from '../modules/contacts/customers.ts';
+import type { AddServices, Customer, CustomerStore } from '../modules/contacts/customers.ts';
 import { AddCustomer } from './AddCustomer.tsx';
+import { CustomerList } from './CustomerList.tsx';
 import { EmptyState, ErrorMessage } from './parts.tsx';
+import { SearchCustomers } from './SearchCustomers.tsx';
 import { useAction } from './use-action.ts';
 import { useTask } from './use-task.ts';
 import { Waiting } from './Waiting.tsx';
@@ -50,20 +47,12 @@ function AddAndList({ services, loaded }: { services: AddServices; loaded: Loade
           file will be possible soon.
         </EmptyState>
       ) : (
-        <>
+        // Adding a customer changes the key. That ends a search, so that the list shows her.
+        <SearchCustomers key={customers[0]?.id} store={services.customers}>
           <p>
             {total.toLocaleString('en-US')} {total === 1 ? 'customer' : 'customers'}
           </p>
-          <ul className="list" aria-label="Customers">
-            {customers.map((customer) => (
-              <li key={customer.id}>
-                <a href={`#/customers/${customer.id}`}>
-                  {fullName(customer) && <div>{fullName(customer)}</div>}
-                  <div>{customer.email}</div>
-                </a>
-              </li>
-            ))}
-          </ul>
+          <CustomerList customers={customers} />
           {customers.length < total && (
             <ShowMore
               store={services.customers}
@@ -82,7 +71,7 @@ function AddAndList({ services, loaded }: { services: AddServices; loaded: Loade
               }
             />
           )}
-        </>
+        </SearchCustomers>
       )}
     </>
   );

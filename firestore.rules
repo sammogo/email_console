@@ -29,12 +29,17 @@ service cloud.firestore {
 
     // The ID is calculated from the address, so an address cannot belong to two customers.
     function isCustomer(id, data) {
-      return data.keys().hasOnly(['email', 'firstName', 'lastName', 'linkCode', 'createdAt'])
+      return data.keys().hasOnly(['email', 'firstName', 'lastName', 'firstNameLower',
+          'lastNameLower', 'linkCode', 'createdAt'])
         && data.email is string && data.email.size() <= 254
         && data.email == data.email.lower()
         && id == hashing.sha256(data.email).toHexString().lower()
         && data.firstName is string && data.firstName.size() <= 100
         && data.lastName is string && data.lastName.size() <= 100
+        // For searching. The app makes them, because lower() does not change letters with accents.
+        // Some letters become two when they lose their capital.
+        && data.firstNameLower is string && data.firstNameLower.size() <= 200
+        && data.lastNameLower is string && data.lastNameLower.size() <= 200
         && isLinkCode(data.linkCode)
         && data.createdAt is timestamp;
     }
@@ -42,6 +47,11 @@ service cloud.firestore {
     match /customers/{id} {
       allow read: if isApproved();
       allow create: if isApproved() && isCustomer(id, request.resource.data);
+      // Another link code would break the links in old emails.
+      allow update: if isApproved()
+        && isCustomer(id, request.resource.data)
+        && request.resource.data.linkCode == resource.data.linkCode;
+      allow delete: if isApproved();
     }
 
     // Whoever knows a code can unsubscribe its customers, so nobody can list the codes.
@@ -51,6 +61,12 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['customerIds'])
         && request.resource.data.customerIds is list
         && request.resource.data.customerIds.size() > 0;
+      // A new address adds one customer ID. The earlier ones stay, for links in old emails.
+      allow update: if isApproved()
+        && request.resource.data.keys().hasOnly(['customerIds'])
+        && request.resource.data.customerIds is list
+        && request.resource.data.customerIds.hasAll(resource.data.customerIds)
+        && request.resource.data.customerIds.size() <= resource.data.customerIds.size() + 1;
     }
 
     // Only these fields are allowed, so that no name or address can end up in the list.

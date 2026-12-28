@@ -118,14 +118,39 @@
     ]
   },
   "EC-007": {
-    "status": "approved",
-    "failures": 0,
+    "status": "done",
+    "failures": 1,
     "ticketHash": "dc3275379974e58fe448105d5600bd0183bd1d012f5ca5659d0c5a85d9decf40",
     "history": [
       {
         "at": "2026-12-28T17:35:52.018Z",
         "status": "approved",
         "note": "Approved by the project owner."
+      },
+      {
+        "at": "2026-12-28T18:52:31.553Z",
+        "status": "in_progress",
+        "note": "Work started."
+      },
+      {
+        "at": "2026-12-28T19:11:04.609Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code e13d3ba699ab."
+      },
+      {
+        "at": "2026-12-28T19:20:41.650Z",
+        "status": "in_progress",
+        "note": "An 'Undo bounced' that fails while the Unsubscribe dialog is open leaves its error on screen after the unsubscribe succeeds. Failing test: src/app/CustomerPage.test.tsx 'EC-007 QA: forgets an undo that failed while the next question was already open'"
+      },
+      {
+        "at": "2026-12-28T19:25:11.550Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code 78f9098d8f8e."
+      },
+      {
+        "at": "2026-12-28T19:41:30.500Z",
+        "status": "done",
+        "note": "QA passed. Gates passed (full) for code e16d65866822."
       }
     ]
   },

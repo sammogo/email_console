@@ -63,7 +63,20 @@ export function readEntry(data: Record<string, unknown>): Suppression | 'damaged
   return Object.keys(entry).length > 0 ? entry : 'damaged';
 }
 
-/** Blocks a customer whose address bounced. The first date stays. */
+/**
+ * The entry for the new address of a customer, so that a change never makes her reachable again.
+ * What the new address already has stays. With a damaged entry the reasons are not certain, so the
+ * address must not change then.
+ */
+export function carryOver(from: Entry, to: Entry): Entry {
+  if (from === 'damaged' || to === 'damaged') return 'damaged';
+  return from ? { ...from, ...to } : to;
+}
+
+/**
+ * Blocks an address that bounced. The first date stays. It belongs to this address only, so it is
+ * also right when the customer has another address by now.
+ */
 export const markBounced = ({ suppressions, clock }: SuppressionServices, customerId: string) =>
   suppressions.update(customerId, (entry) =>
     entry === 'damaged' || entry?.bouncedAt ? entry : { ...entry, bouncedAt: clock.now() },
@@ -77,9 +90,32 @@ export const undoBounced = ({ suppressions }: SuppressionServices, customerId: s
     return rest.unsubscribedAt ? rest : undefined;
   });
 
-/** Blocks a customer who asked the owner to stop. This is permanent, and the first date stays. */
-export const unsubscribe = ({ suppressions, clock }: SuppressionServices, customerId: string) =>
-  suppressions.update(customerId, (entry) =>
+/** The link code tells whether an ID still belongs to her, because her address can change. */
+export interface CustomerKey {
+  id: string;
+  linkCode: string;
+}
+
+export interface CurrentCustomers {
+  /**
+   * Like SuppressionStore.update(), but in the same step it checks that the customer still has this
+   * ID. If not, it saves nothing and returns "changed-elsewhere".
+   */
+  changeEntry(
+    customer: CustomerKey,
+    change: (entry: Entry) => Entry,
+  ): Promise<Entry | 'changed-elsewhere'>;
+}
+
+/**
+ * Blocks a customer who asked the owner to stop. This is permanent, and the first date stays.
+ * It is refused when her address was changed meanwhile, because she would stay reachable there.
+ */
+export const unsubscribe = (
+  { customers, clock }: { customers: CurrentCustomers; clock: Clock },
+  customer: CustomerKey,
+) =>
+  customers.changeEntry(customer, (entry) =>
     entry === 'damaged' || entry?.unsubscribedAt
       ? entry
       : { ...entry, unsubscribedAt: clock.now(), unsubscribedVia: 'owner' },

@@ -123,6 +123,90 @@ describe('EC-004 AC-7: the list', () => {
   });
 });
 
+describe('searching', () => {
+  const LABEL = 'Search by first name, last name or email';
+  const setUp = async () => {
+    const services = fakeServices();
+    await addCustomer(services, { email: 'ana@example.com', firstName: 'Ana', lastName: 'Lopez' });
+    await addCustomer(services, { email: 'mia@example.com', firstName: 'Mia', lastName: 'Stone' });
+    open(services);
+    await list();
+    return services;
+  };
+  const search = async (text: string) => {
+    await userEvent.clear(screen.getByLabelText(LABEL));
+    await userEvent.type(screen.getByLabelText(LABEL), `${text}{Enter}`);
+  };
+  const status = () => screen.getByRole('status').textContent;
+
+  it.each(['lop', 'ANA', 'ana@'])('EC-007 AC-1: lists only Ana for "%s"', async (text) => {
+    await setUp();
+    await search(text);
+    expect(await rows()).toEqual(['Ana Lopezana@example.com']);
+    expect(status()).toBe('1 customer found');
+    expect(screen.queryByText('2 customers')).toBeNull();
+  });
+
+  it('says when nobody was found, and goes back to the list', async () => {
+    const services = await setUp();
+    const { reads } = services.customers;
+    await search('nobody');
+    expect(status()).toBe('No customers found');
+    expect(screen.queryByRole('list')).toBeNull();
+
+    await userEvent.click(button('Clear search'));
+    expect(await rows()).toHaveLength(2);
+    expect(screen.getByText('2 customers')).toBeTruthy();
+    expect(value(LABEL)).toBe('');
+    expect(document.activeElement).toBe(screen.getByLabelText(LABEL));
+    expect(screen.queryByRole('button', { name: 'Clear search' })).toBeNull();
+    expect(services.customers.reads).toBe(reads);
+  });
+
+  it('shows the normal list for only spaces', async () => {
+    await setUp();
+    await search('ana');
+    await search('   ');
+    expect(await rows()).toHaveLength(2);
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('EC-007 AC-2: says when there can be more matches than it read', async () => {
+    const services = await withCustomers(60);
+    open(services);
+    await list();
+    const { reads } = services.customers;
+    await search('c');
+    expect(status()).toMatch(
+      /^The first \d+ matches are shown\. Type more letters to find the others\.$/,
+    );
+    expect(services.customers.reads - reads).toBe(100);
+    await search('c1');
+    expect(status()).toBe('11 customers found');
+  });
+
+  it('explains a failure, keeps the last result, and forgets it when cleared', async () => {
+    const services = await setUp();
+    await search('ana');
+    services.customers.offline = true;
+    await search('mia');
+    expect(screen.getByRole('alert').textContent).toContain('internet connection');
+    expect(await rows()).toEqual(['Ana Lopezana@example.com']);
+    await userEvent.click(button('Clear search'));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(await rows()).toHaveLength(2);
+  });
+
+  it('ends when a customer is added, so that the list shows her', async () => {
+    await setUp();
+    await search('zoe');
+    await add('zoe@example.com', 'Zoe');
+    expect(status()).toBe('Zoe was added.');
+    expect(value(LABEL)).toBe('');
+    expect((await rows())[0]).toBe('Zoezoe@example.com');
+  });
+});
+
 describe('adding a customer', () => {
   it('explains an empty list, and replaces it with the first customer', async () => {
     const services = fakeServices();

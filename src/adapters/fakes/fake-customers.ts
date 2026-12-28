@@ -1,5 +1,14 @@
-import type { Customer, CustomerStore } from '../../modules/contacts/customers.ts';
+import {
+  searchText,
+  type Customer,
+  type CustomerStore,
+  type EditedCustomer,
+  type EditStatus,
+  type SearchField,
+} from '../../modules/contacts/customers.ts';
+import { carryOver, type CustomerKey, type Entry } from '../../modules/suppression/do-not-send.ts';
 import { fakeError } from './fake-error.ts';
+import { FakeSuppressions } from './fake-suppressions.ts';
 
 const newestFirst = (a: Customer, b: Customer) =>
   b.createdAt.getTime() - a.createdAt.getTime() || b.id.localeCompare(a.id);
@@ -12,6 +21,11 @@ export class FakeCustomers implements CustomerStore {
   /** The customer IDs behind each unsubscribe code. */
   readonly links = new Map<string, string[]>();
   readonly #customers = new Map<string, Customer>();
+  readonly #suppressions: FakeSuppressions;
+
+  constructor(suppressions = new FakeSuppressions()) {
+    this.#suppressions = suppressions;
+  }
 
   async add(customer: Customer): Promise<boolean> {
     await this.#connect();
@@ -40,6 +54,61 @@ export class FakeCustomers implements CustomerStore {
       .slice(0, limit);
     this.reads += page.length;
     return page;
+  }
+
+  async startingWith(field: SearchField, text: string, limit: number): Promise<Customer[]> {
+    await this.#connect();
+    const matches = [...this.#customers.values()]
+      .filter((customer) => searchText(customer[field]).startsWith(text))
+      .slice(0, limit);
+    this.reads += matches.length;
+    return matches;
+  }
+
+  async edit(before: Customer, after: EditedCustomer): Promise<EditStatus> {
+    await this.#connect();
+    const target = this.#customers.get(after.id);
+    if (target) {
+      if (target.linkCode !== before.linkCode) return 'exists';
+      this.#customers.set(after.id, { ...target, ...after });
+      return 'saved';
+    }
+    const old = this.#current(before);
+    if (!old) return 'missing';
+    const { entries } = this.#suppressions;
+    const entry = carryOver(entries.get(before.id), entries.get(after.id));
+    if (entry === 'damaged') return 'damaged-entry';
+    if (entry) entries.set(after.id, entry);
+    this.#customers.set(after.id, { ...old, ...after });
+    this.#customers.delete(before.id);
+    const ids = new Set(this.links.get(old.linkCode)).add(before.id).add(after.id);
+    this.links.set(old.linkCode, [...ids]);
+    return 'saved';
+  }
+
+  async remove(customer: CustomerKey): Promise<boolean> {
+    await this.#connect();
+    return this.#current(customer) !== undefined && this.#customers.delete(customer.id);
+  }
+
+  async withLinkCode(linkCode: string): Promise<Customer | undefined> {
+    await this.#connect();
+    return [...this.#customers.values()].find((customer) => customer.linkCode === linkCode);
+  }
+
+  async changeEntry(
+    customer: CustomerKey,
+    change: (entry: Entry) => Entry,
+  ): Promise<Entry | 'changed-elsewhere'> {
+    await this.#connect();
+    return this.#current(customer)
+      ? this.#suppressions.update(customer.id, change)
+      : 'changed-elsewhere';
+  }
+
+  #current({ id, linkCode }: CustomerKey): Customer | undefined {
+    const customer = this.#customers.get(id);
+    return customer?.linkCode === linkCode ? customer : undefined;
   }
 
   #connect(): Promise<void> {
