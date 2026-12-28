@@ -22,16 +22,16 @@ Each email address belongs to one customer. When the names differ, the owner cho
 ### REQ-004 (must): Manage customers
 The owner can search, add, edit and delete customers.
 
-### REQ-005 (must): Record consent
-Each customer has a consent status, source and date. Customers without recorded consent never receive a campaign.
-
 ### REQ-006 (must): Manage groups
 The owner can create, rename and delete groups, such as "Loyal customers". A customer can be in several groups. Many customers can be added or removed at once. Deleting a group does not delete its customers.
+
+### REQ-028 (must): Erase a deleted customer
+Deleting a customer also removes her name and address from campaign records. The totals stay correct, and an earlier unsubscribe still counts.
 
 ## Templates
 
 ### REQ-007 (must): Manage email templates
-The owner can create, edit, copy and delete several templates. Changing a template does not change a campaign that has already been confirmed.
+The owner can create, edit, copy and delete several templates. She can also create one while she makes a campaign. Changing a template does not change a campaign that has already been confirmed.
 
 ### REQ-008 (must): Personalize with the customer's name
 Templates can contain `{{firstName}}`, `{{lastName}}` and `{{fullName}}`, each with a fallback for missing names.
@@ -42,6 +42,9 @@ The owner can preview an email as a real customer would see it, and send a test 
 ### REQ-010 (must): Starter templates
 Four examples are included: announcement, promotion, new product and loyalty thank-you.
 
+### REQ-027 (must): Pictures in emails
+The owner can add pictures to a template. Customers see them inside the email, without paid storage or a public web address.
+
 ## Campaigns
 
 ### REQ-011 (must): Choose recipients
@@ -51,7 +54,10 @@ The owner can send to everyone, one or more groups, or selected customers. A gro
 Before confirming, the owner sees the template, final count, skipped customers with reasons, and the expected finish date.
 
 ### REQ-013 (must): Send from the cloud
-Sending continues when the owner's computer is off. It goes through the owner's Gmail account, respects a daily limit and continues the next day.
+Sending continues when the owner's computer is off. It goes through the chosen Gmail account (REQ-026), respects a daily limit and continues the next day.
+
+### REQ-026 (must): Choose the sending account
+The owner chooses in the admin panel which connected Gmail account sends. Each account is connected once by hand. Exactly one account sends at a time, and no Gmail password or token is stored in the app.
 
 ### REQ-014 (must): Never send twice
 A crash, retry or overlapping run does not send the same campaign twice to one address. If the result of a send is uncertain, it is reported and not repeated automatically.
@@ -60,7 +66,7 @@ A crash, retry or overlapping run does not send the same campaign twice to one a
 The owner can pause, resume and cancel. She sees how many emails are sent, failed, uncertain and remaining, from any device.
 
 ### REQ-016 (must): Unsubscribe
-Every campaign email has a working unsubscribe link that needs no sign-in. It takes effect before the next email is sent.
+Every campaign email has a working unsubscribe link that needs no sign-in. It takes effect before the next email is sent. An unsubscribe cannot be undone in the app.
 
 ### REQ-017 (must): Sender details
 Every campaign email shows the business name, mailing address and contact details.
@@ -97,6 +103,8 @@ Bounced addresses are found without manual work.
 
 ## Not planned
 SMS, automated email sequences and online store features.
+
+REQ-005 (consent) was removed by the project owner on 2026-12-28. Its number is not used again.
 
 ## What is known about the customer list
 Totals only, from the first review of the file:

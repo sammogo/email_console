@@ -9,10 +9,12 @@ Admin panel (Firebase Hosting) ──→ Firestore ←── Unsubscribe page (F
                         Cloud worker (Google Apps Script, on a timer)
                                       │
                                       ↓
-                              Owner's Gmail → customer
+                         Chosen Gmail account → customer
 ```
 
 Everything runs on free plans without a payment card. No product features exist yet, and the cloud path still needs to be proven with real accounts.
+
+Each Gmail account that may send has its own copy of the cloud worker. The admin panel chooses which one sends (REQ-026). Script locks are not shared between copies, so database checks prevent double sending.
 
 ## Folders
 
