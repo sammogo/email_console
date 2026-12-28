@@ -30,7 +30,10 @@ export class FirebaseGroups implements GroupStore {
   add({ id, name }: Group): Promise<boolean> {
     return saveTogether(this.#database, async (transaction) => {
       const nameEntry = await this.#nameEntry(name);
-      if ((await transaction.get(nameEntry)).exists()) return false;
+      const taken = await transaction.get(nameEntry);
+      // Firestore runs this again when the answer to the first run was lost. The name then already
+      // belongs to this same group, which means that it was saved.
+      if (taken.exists()) return taken.data()['groupId'] === id;
       transaction.set(nameEntry, { groupId: id });
       transaction.set(this.#group(id), { name });
       return true;

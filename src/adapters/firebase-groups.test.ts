@@ -62,6 +62,11 @@ describe('EC-011 AC-4: names', () => {
     expect(await writes(stored, add)).toEqual({ result: false, calls: [] });
   });
 
+  it('EC-011 AC-1: reports a group as added when the first answer was lost', async () => {
+    // Firestore runs the change again, and finds the name in use by this very group.
+    expect((await writes(stored, () => store.add(loyal))).result).toBe(true);
+  });
+
   it('moves the name in the same transaction as the rename', async () => {
     expect(await writes(stored, () => store.rename({ id: 'one', name: 'Regulars' }))).toEqual({
       result: 'saved',

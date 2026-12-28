@@ -50,8 +50,9 @@ async function save(
   { id, name: typed }: Group,
   store: (group: Group) => Promise<RenameStatus>,
 ): Promise<SaveGroupResult> {
-  // A web page shows several spaces as one, so such names would look the same.
-  const name = typed.trim().replace(/\s+/g, ' ');
+  // Names that look the same must be the same. A web page shows several spaces as one, and an accent
+  // can be a part of its letter or a separate character, which NFC joins.
+  const name = typed.normalize('NFC').trim().replace(/\s+/g, ' ');
   if (!name) return { status: 'empty-name' };
   if (name.length > MAX_NAME_LENGTH) return { status: 'name-too-long' };
   const group = { id, name };

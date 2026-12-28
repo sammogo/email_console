@@ -43,6 +43,16 @@ describe('names', () => {
     },
   );
 
+  it('EC-011 AC-4: refuses a name that differs only in how its accent is stored', async () => {
+    const services = fakeServices();
+    const joined = await create(services, 'Caf\u00e9');
+    const other = await create(services, 'Other');
+    expect(await createGroup(services, 'Cafe\u0301')).toEqual({ status: 'taken' });
+    expect(await renameGroup(services, other.id, 'CAFE\u0301')).toEqual({ status: 'taken' });
+    const renamed = await renameGroup(services, joined.id, 'Cafe\u0301');
+    expect(renamed).toEqual({ status: 'saved', group: joined });
+  });
+
   it('EC-011 AC-4: can change the capitals in the name of the same group', async () => {
     const { services, loyal, summer } = await setUp();
     const group = { id: loyal.id, name: 'loyal CUSTOMERS' };
