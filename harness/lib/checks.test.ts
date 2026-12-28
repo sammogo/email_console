@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { report, runChecks, summarize, type CheckResult } from './checks.ts';
+import { browserTestsOf, report, runChecks, summarize, type CheckResult } from './checks.ts';
 
 const result = (name: string, ok: boolean): CheckResult => ({
   name,
@@ -48,7 +48,30 @@ describe('runChecks', () => {
   });
 });
 
+describe('browserTestsOf', () => {
+  const file = (id: string, kind: string) => ({
+    path: `docs/tickets/${id}-x.md`,
+    content: `---\nid: ${id}\n---\n- **AC-1** (unit): x\n- **AC-2** (${kind}): x\n`,
+  });
+  const tickets = [file('EC-001', 'e2e'), file('EC-002', 'unit')];
+
+  it('runs only the tests of the ticket, and needs one when a criterion asks for it', () => {
+    expect(browserTestsOf('EC-001', tickets)).toBe('test:emulated -- --grep EC-001');
+    expect(browserTestsOf('EC-002', tickets)).toBe(
+      'test:emulated -- --grep EC-002 --pass-with-no-tests',
+    );
+  });
+
+  it.each(['EC-009', 'EC-00', '.*', ''])('refuses "%s"', (id) => {
+    expect(() => browserTestsOf(id, tickets)).toThrow(`There is no ticket "${id}".`);
+  });
+});
+
 describe('summarize', () => {
+  it('names the ticket when only its browser tests ran', () => {
+    expect(summarize('full', [result('a', true)], 'x', 'x', 'EC-001').ticket).toBe('EC-001');
+  });
+
   it('passes only when every check passes and no file changed', () => {
     const good = [result('a', true)];
     expect(summarize('quick', good, 'x', 'x')).toEqual({

@@ -166,13 +166,21 @@ describe('evidence', () => {
       'The code changed after the last check. Run "npm run verify" again.',
     );
     expect(fully({ fingerprint: 'old' })).toThrow(
-      'The code changed after the last check. Run "npm run verify:full" again.',
+      'The code changed after the last check. Run "npm run verify:full -- EC-001" again.',
     );
   });
 
   it('needs the full checks before a ticket is done', () => {
     expect(fully({ mode: 'quick' })).toThrow(
-      'E2E and mutation tests are needed too. Run "npm run verify:full".',
+      'E2E and mutation tests are needed too. Run "npm run verify:full -- EC-001".',
+    );
+  });
+
+  it('accepts the browser tests of this ticket, but not of another one', () => {
+    const passWith = (id: string) => pass(inStatus('qa'), a, evidence({ ticket: id }), AT);
+    expect(statusOf(passWith('EC-001'), a)).toBe('done');
+    expect(() => passWith('EC-002')).toThrow(
+      'The browser tests of EC-002 ran. Run "npm run verify:full -- EC-001".',
     );
   });
 });

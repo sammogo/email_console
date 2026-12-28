@@ -1,4 +1,5 @@
 /** Runs the quality checks a few at a time and summarizes the results. */
+import type { FileContent } from './private-data.ts';
 
 export interface Check {
   name: string;
@@ -21,6 +22,8 @@ export interface CommandResult {
 
 export interface VerifySummary {
   mode: string;
+  /** Set when only the browser tests of this ticket ran. */
+  ticket?: string;
   ok: boolean;
   fingerprint: string;
   checks: { name: string; ok: boolean; seconds: number }[];
@@ -47,14 +50,27 @@ export async function runChecks(
   return results;
 }
 
+/**
+ * Limits the browser tests to those with the ticket's ID in their name. When the ticket has a
+ * criterion for browser tests, finding no such test is a failure.
+ */
+export function browserTestsOf(id: string, tickets: readonly FileContent[]): string {
+  const ticket = tickets.find(({ content }) => new RegExp(`^id: ${id}$`, 'm').test(content));
+  if (!/^EC-\d{3}$/.test(id) || !ticket) throw new Error(`There is no ticket "${id}".`);
+  const optional = /^- \*\*AC-\d+\*\* \(e2e\)/m.test(ticket.content) ? '' : ' --pass-with-no-tests';
+  return `test:emulated -- --grep ${id}${optional}`;
+}
+
 export function summarize(
   mode: string,
   results: readonly CheckResult[],
   before: string,
   after: string,
+  ticket?: string,
 ): VerifySummary {
   return {
     mode,
+    ...(ticket && { ticket }),
     ok: before === after && results.length > 0 && results.every(({ ok }) => ok),
     fingerprint: after,
     checks: results.map(({ name, ok, seconds }) => ({ name, ok, seconds })),

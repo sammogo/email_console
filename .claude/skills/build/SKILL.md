@@ -25,10 +25,13 @@ Use one simple command per Bash call, without `$(...)` or file redirection.
    - Passed: run `npm run ticket -- submit <ID>`.
    - Failed, or files changed outside the role: record a failure (see below).
 5. **Test.** Run `npm run role -- begin qa`. Start a **new** `qa` agent with only the ticket path and the list of changed files. Do not include the Developer's explanations. Then run `npm run role -- end qa`.
-6. **Decide.** If QA reports `VERDICT: PASS`, run `npm run verify:full` yourself, because QA may have added tests.
+6. **Decide.** If QA reports `VERDICT: PASS`, run `npm run verify:full -- <ID>` yourself, because QA may have added tests.
    - Passed: run `npm run ticket -- pass <ID>`.
    - `VERDICT: FAIL`, a failing gate or files changed outside the role: record a failure.
 7. **Save.** Run `git add -A`, `git commit -m "<ID>: <title>"`, `git switch integration`, then `git merge --no-ff ticket/<ID> -m "Merge <ID>"`. Go back to step 1.
+
+## Browser tests
+The project owner decided that each ticket runs only its own browser tests, to save time. Never ask an agent for `npm run verify:full` without a ticket ID, and never ask the Developer for it at all. The complete browser suite runs once in "Finish", and on GitHub after a push.
 
 ## Recording a failure
 Run `npm run ticket -- fail <ID> "<short, exact reason>"` and look at the new status.
@@ -59,6 +62,8 @@ If the answer would cost money, or change who gets an email or what happens to c
 Push, deploy, send email or approve new tickets without the project owner's own message, change the gates, skip QA, or work around the safety check. Unblocking and correcting approved tickets need no message.
 
 ## Finish
+Run `npm run verify:full` once without a ticket ID, so that all browser tests run. If an older one fails, find the ticket that broke it and have a Developer fix it before you report.
+
 Report briefly:
 - **Done:** tickets with one line on what now works.
 - **Blocked:** tickets that still fail after two new approaches, the reason, and what you recommend.

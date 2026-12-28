@@ -1,11 +1,22 @@
-// Usage: node harness/bin/verify.ts [--full]
+// Usage: node harness/bin/verify.ts [--full [ticket]]
 // Runs every quality gate and saves the result for the ticket tracker.
+// With a ticket, only the browser tests of that ticket run. Without one, all of them run.
 import { spawn } from 'node:child_process';
 import { mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { report, runChecks, summarize, type Check, type CommandResult } from '../lib/checks.ts';
+import {
+  browserTestsOf,
+  report,
+  runChecks,
+  summarize,
+  type Check,
+  type CommandResult,
+} from '../lib/checks.ts';
 import { codeFingerprint } from '../lib/workspace.ts';
+import { readTicketFiles } from './ticket-files.ts';
 
 const full = process.argv.includes('--full');
+const ticket = process.argv.slice(2).find((argument) => argument !== '--full');
+const emulated = ticket ? browserTestsOf(ticket, readTicketFiles()) : 'test:emulated';
 const quick: Check[] = [
   { name: 'Format', command: 'check:format', help: 'Run "npm run format".' },
   { name: 'Lint', command: 'check:lint', help: 'Fix the reported lines.' },
@@ -18,7 +29,7 @@ const quick: Check[] = [
   { name: 'Build', command: 'build', help: 'Fix the build error.' },
 ];
 const slow: Check[] = [
-  { name: 'E2E and security rules', command: 'test:emulated', help: 'See playwright-report/.' },
+  { name: 'E2E and security rules', command: emulated, help: 'See playwright-report/.' },
   { name: 'Mutation tests', command: 'test:mutation', help: 'Add checks that catch the changes.' },
 ];
 
@@ -44,9 +55,10 @@ if (full && results.every(({ ok }) => ok)) {
 }
 const after = codeFingerprint('.');
 
-const summary = summarize(full ? 'full' : 'quick', results, before, after);
+const summary = summarize(full ? 'full' : 'quick', results, before, after, ticket);
 mkdirSync('harness/state', { recursive: true });
 writeFileSync('harness/state/verify.json', `${JSON.stringify(summary, null, 2)}\n`);
 console.log(report(results, before !== after));
+if (full && ticket) console.log(`\nBrowser tests: only those of ${ticket}.`);
 console.log(summary.ok ? '\nAll checks passed.' : '\nSome checks failed.');
 process.exit(summary.ok ? 0 : 1);

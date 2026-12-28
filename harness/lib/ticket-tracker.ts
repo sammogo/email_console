@@ -40,8 +40,8 @@ function requireStatus(tracker: Tracker, ticket: Ticket, ...allowed: Status[]): 
   }
 }
 
-function requireGates({ verify, fingerprint }: Evidence, full: boolean): string {
-  const command = full ? 'npm run verify:full' : 'npm run verify';
+function requireGates({ verify, fingerprint }: Evidence, id: string, full: boolean): string {
+  const command = full ? `npm run verify:full -- ${id}` : 'npm run verify';
   if (!verify) throw new TicketError(`Run "${command}" first.`);
   if (!verify.ok) throw new TicketError(`The quality gates failed. Fix them and run "${command}".`);
   if (verify.fingerprint !== fingerprint) {
@@ -49,6 +49,9 @@ function requireGates({ verify, fingerprint }: Evidence, full: boolean): string 
   }
   if (full && verify.mode !== 'full') {
     throw new TicketError(`E2E and mutation tests are needed too. Run "${command}".`);
+  }
+  if (full && verify.ticket && verify.ticket !== id) {
+    throw new TicketError(`The browser tests of ${verify.ticket} ran. Run "${command}".`);
   }
   return `Gates passed (${verify.mode}) for code ${fingerprint.slice(0, 12)}.`;
 }
@@ -89,13 +92,13 @@ export function start(
 
 export function submit(tracker: Tracker, ticket: Ticket, evidence: Evidence, at: string): Tracker {
   requireStatus(tracker, ticket, 'in_progress');
-  const note = requireGates(evidence, false);
+  const note = requireGates(evidence, ticket.id, false);
   return move(tracker, ticket, 'qa', at, note, tracker[ticket.id]!.failures);
 }
 
 export function pass(tracker: Tracker, ticket: Ticket, evidence: Evidence, at: string): Tracker {
   requireStatus(tracker, ticket, 'qa');
-  const note = `QA passed. ${requireGates(evidence, true)}`;
+  const note = `QA passed. ${requireGates(evidence, ticket.id, true)}`;
   return move(tracker, ticket, 'done', at, note, tracker[ticket.id]!.failures);
 }
 
