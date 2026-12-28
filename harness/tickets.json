@@ -1,0 +1,506 @@
+{
+  "EC-002": {
+    "status": "approved",
+    "failures": 0,
+    "ticketHash": "9418065e1a2ad44500402e5ad16d66309cda65174ebfda71384b4487cd97cd98",
+    "history": [
+      {
+        "at": "2026-12-28T17:35:52.017Z",
+        "status": "approved",
+        "note": "Approved by the project owner."
+      }
+    ]
+  },
+  "EC-003": {
+    "status": "approved",
+    "failures": 0,
+    "ticketHash": "b31e05880c61a265e71e9eb82d22de8c8eb1a7e62e7335aaf1a0af4a62250960",
+    "history": [
+      {
+        "at": "2026-12-28T17:35:52.018Z",
+        "status": "approved",
+        "note": "Approved by the project owner."
+      }
+    ]
+  },
+  "EC-004": {
+    "status": "approved",
+    "failures": 0,
+    "ticketHash": "9111951de423020fb3100d87bfa61f5cb5db99a4519c7a7743aa3c9e16e0a935",
+    "history": [
+      {
+        "at": "2026-12-28T17:35:52.018Z",
+        "status": "approved",
+        "note": "Approved by the project owner."
+      }
+    ]
+  },
+  "EC-006": {
+    "status": "approved",
+    "failures": 0,
+    "ticketHash": "fc0f56c9cd6cdd6f7f343ec8cf170dd0f82e72fc29e8ca9d1b51a18220c8f25e",
+    "history": [
+      {
+        "at": "2026-12-28T17:35:52.018Z",
+        "status": "approved",
+        "note": "Approved by the project owner."
+      }
+    ]
+  },
+  "EC-007": {
+    "status": "approved",
+    "failures": 0,
+    "ticketHash": "dc3275379974e58fe448105d5600bd0183bd1d012f5ca5659d0c5a85d9decf40",
+    "history": [
+      {
+        "at": "2026-12-28T17:35:52.018Z",
+        "status": "approved",
+        "note": "Approved by the project owner."
+      }
+    ]
+  },
+  "EC-008": {
+    "status": "approved",
+    "failures": 0,
+    "ticketHash": "d296113939fa65b5f009f1e104c719d9d91ef3eca7ddf1e7550197e57be37c32",
+    "history": [
+      {
+        "at": "2026-12-28T17:35:52.018Z",
+        "status": "approved",
+        "note": "Approved by the project owner."
+      }
+    ]
+  },
+  "EC-009": {
+    "status": "approved",
+    "failures": 0,
+    "ticketHash": "ccd063010b1c419e18cedc4c5820057796afe393b2604e0de5895870f51a4a20",
+    "history": [
+      {
+        "at": "2026-12-28T17:35:52.018Z",
+        "status": "approved",
+        "note": "Approved by the project owner."
+      }
+    ]
+  },
+  "EC-010": {
+    "status": "approved",
+    "failures": 0,
+    "ticketHash": "ee25681e9f80b5e9c56b8ba375de64023713a302628f0af5a2a6538a6f6ad0a5",
+    "history": [
+      {
+        "at": "2026-12-28T17:35:52.018Z",
+        "status": "approved",
+        "note": "Approved by the project owner."
+      }
+    ]
+  },
+  "EC-011": {
+    "status": "approved",
+    "failures": 0,
+    "ticketHash": "a86fa3f298c7120de7fbc07726b8719cbbeb251d47a0ac171ec91223de50fb7c",
+    "history": [
+      {
+        "at": "2026-12-28T17:35:52.018Z",
+        "status": "approved",
+        "note": "Approved by the project owner."
+      }
+    ]
+  },
+  "EC-012": {
+    "status": "approved",
+    "failures": 0,
+    "ticketHash": "39bca957785f6642ed222d982f59fbcf3a39df16e60847b36f97cfb2f6f4eaaa",
+    "history": [
+      {
+        "at": "2026-12-28T17:35:52.018Z",
+        "status": "approved",
+        "note": "Approved by the project owner."
+      }
+    ]
+  },
+  "EC-014": {
+    "status": "approved",
+    "failures": 0,
+    "ticketHash": "9b207d91fe12af018ec7017416f427d504b81fda68e1d3303da412bc79300e6b",
+    "history": [
+      {
+        "at": "2026-12-28T17:35:52.018Z",
+        "status": "approved",
+        "note": "Approved by the project owner."
+      }
+    ]
+  },
+  "EC-015": {
+    "status": "approved",
+    "failures": 0,
+    "ticketHash": "da125bc1bd840b4c482b9ddd13e86f81a0c50a4f63d08bf545b64d2831a38803",
+    "history": [
+      {
+        "at": "2026-12-28T17:35:52.018Z",
+        "status": "approved",
+        "note": "Approved by the project owner."
+      }
+    ]
+  },
+  "EC-016": {
+    "status": "approved",
+    "failures": 0,
+    "ticketHash": "a95b50c44cca034662bf1781aa03b516bdb9e8359f9be4dae12a1f57826223de",
+    "history": [
+      {
+        "at": "2026-12-28T17:35:52.018Z",
+        "status": "approved",
+        "note": "Approved by the project owner."
+      }
+    ]
+  },
+  "EC-017": {
+    "status": "approved",
+    "failures": 0,
+    "ticketHash": "9879c494ffdbc1ba4ec3b60629048b2fed429246a08fb0775e09fccaed24b7e2",
+    "history": [
+      {
+        "at": "2026-12-28T17:35:52.018Z",
+        "status": "approved",
+        "note": "Approved by the project owner."
+      }
+    ]
+  },
+  "EC-018": {
+    "status": "approved",
+    "failures": 0,
+    "ticketHash": "32e4e5c838922492797445dd2d529941b5e34128a9aff25a1d2c3f8d52bebc11",
+    "history": [
+      {
+        "at": "2026-12-28T17:35:52.018Z",
+        "status": "approved",
+        "note": "Approved by the project owner."
+      }
+    ]
+  },
+  "EC-019": {
+    "status": "approved",
+    "failures": 0,
+    "ticketHash": "7352cf14c0935e9a59c7309699625ae8e867601821a212da87286d7540153bd6",
+    "history": [
+      {
+        "at": "2026-12-28T17:35:52.018Z",
+        "status": "approved",
+        "note": "Approved by the project owner."
+      }
+    ]
+  },
+  "EC-020": {
+    "status": "approved",
+    "failures": 0,
+    "ticketHash": "dcd39b92c92bee4bc2ae19004dbfdff273e64f0370e2d09676c16521b7faf747",
+    "history": [
+      {
+        "at": "2026-12-28T17:35:52.018Z",
+        "status": "approved",
+        "note": "Approved by the project owner."
+      }
+    ]
+  },
+  "EC-021": {
+    "status": "approved",
+    "failures": 0,
+    "ticketHash": "386c44897bc4f638d9d37c5798129fd01d070a654b0cb362f0faaf9b4494c51a",
+    "history": [
+      {
+        "at": "2026-12-28T17:35:52.018Z",
+        "status": "approved",
+        "note": "Approved by the project owner."
+      }
+    ]
+  },
+  "EC-022": {
+    "status": "approved",
+    "failures": 0,
+    "ticketHash": "bb1b44c181500fbf6881c13c6404f279e71c373f362b4469d31f5a0e9eb6609f",
+    "history": [
+      {
+        "at": "2026-12-28T17:35:52.018Z",
+        "status": "approved",
+        "note": "Approved by the project owner."
+      }
+    ]
+  },
+  "EC-023": {
+    "status": "approved",
+    "failures": 0,
+    "ticketHash": "c9797fe2ccc99f452f6587226bbd33a6bad21c4ba6b8aacd2d21dcd950bc22c2",
+    "history": [
+      {
+        "at": "2026-12-28T17:35:52.018Z",
+        "status": "approved",
+        "note": "Approved by the project owner."
+      }
+    ]
+  },
+  "EC-024": {
+    "status": "approved",
+    "failures": 0,
+    "ticketHash": "00ed9aef6aed21d7bb49196b83ee21fa1b9c82011e612db7e52753c81fd74e45",
+    "history": [
+      {
+        "at": "2026-12-28T17:35:52.018Z",
+        "status": "approved",
+        "note": "Approved by the project owner."
+      }
+    ]
+  },
+  "EC-025": {
+    "status": "approved",
+    "failures": 0,
+    "ticketHash": "406a38e835c85b3a0e1163a2b7e514d8c7350e59e1d91beea9a606cf7a1b1dbe",
+    "history": [
+      {
+        "at": "2026-12-28T17:35:52.018Z",
+        "status": "approved",
+        "note": "Approved by the project owner."
+      }
+    ]
+  },
+  "EC-026": {
+    "status": "approved",
+    "failures": 0,
+    "ticketHash": "bcdf0007d9cbfab6b02d70c91b67d785ce1957406a75476e636684d70b8d3bf4",
+    "history": [
+      {
+        "at": "2026-12-28T17:35:52.018Z",
+        "status": "approved",
+        "note": "Approved by the project owner."
+      }
+    ]
+  },
+  "EC-027": {
+    "status": "approved",
+    "failures": 0,
+    "ticketHash": "935402267c30ea2b230f21da46a01ebeda5492704d9b04ef600f736ca9fa2cb6",
+    "history": [
+      {
+        "at": "2026-12-28T17:35:52.018Z",
+        "status": "approved",
+        "note": "Approved by the project owner."
+      }
+    ]
+  },
+  "EC-028": {
+    "status": "approved",
+    "failures": 0,
+    "ticketHash": "8a193a1e01e30129fcbffeed6c818aa375bc9f4509a58602cc847b4101da6ba3",
+    "history": [
+      {
+        "at": "2026-12-28T17:35:52.018Z",
+        "status": "approved",
+        "note": "Approved by the project owner."
+      }
+    ]
+  },
+  "EC-029": {
+    "status": "approved",
+    "failures": 0,
+    "ticketHash": "b11aa04a8b665c15ab4cfe0bae76d0035a5e82f2c7ad462e353d7337cbb00a5c",
+    "history": [
+      {
+        "at": "2026-12-28T17:35:52.018Z",
+        "status": "approved",
+        "note": "Approved by the project owner."
+      }
+    ]
+  },
+  "EC-030": {
+    "status": "approved",
+    "failures": 0,
+    "ticketHash": "092fdb3eb01e8a7600a5d3ef6ef02838d54434702c9a910161b4f9b89fa8cbd0",
+    "history": [
+      {
+        "at": "2026-12-28T17:35:52.018Z",
+        "status": "approved",
+        "note": "Approved by the project owner."
+      }
+    ]
+  },
+  "EC-031": {
+    "status": "approved",
+    "failures": 0,
+    "ticketHash": "fc1fc12862cd9ecb1b2f2d3912f2903ba9d5be55ee53373b2d9bce3b2bd5b725",
+    "history": [
+      {
+        "at": "2026-12-28T17:35:52.018Z",
+        "status": "approved",
+        "note": "Approved by the project owner."
+      }
+    ]
+  },
+  "EC-032": {
+    "status": "approved",
+    "failures": 0,
+    "ticketHash": "585dd70669235fc5105ce35ee13ad46ed72e93925849211c12306ec1c7b9478a",
+    "history": [
+      {
+        "at": "2026-12-28T17:35:52.018Z",
+        "status": "approved",
+        "note": "Approved by the project owner."
+      }
+    ]
+  },
+  "EC-033": {
+    "status": "approved",
+    "failures": 0,
+    "ticketHash": "1a6b3326a5de806a119ff3871daf7649189569ee5eb9e00131543c304e7557b9",
+    "history": [
+      {
+        "at": "2026-12-28T17:35:52.018Z",
+        "status": "approved",
+        "note": "Approved by the project owner."
+      }
+    ]
+  },
+  "EC-034": {
+    "status": "approved",
+    "failures": 0,
+    "ticketHash": "c76f4fb127e672fc93f50d86c9e831811b55e9d211480a682f788666e0e2dd3a",
+    "history": [
+      {
+        "at": "2026-12-28T17:35:52.018Z",
+        "status": "approved",
+        "note": "Approved by the project owner."
+      }
+    ]
+  },
+  "EC-035": {
+    "status": "approved",
+    "failures": 0,
+    "ticketHash": "1381edd97e157b6382c9844b742d033060a1815a8aa0e33c025e79c00a0a76d8",
+    "history": [
+      {
+        "at": "2026-12-28T17:35:52.018Z",
+        "status": "approved",
+        "note": "Approved by the project owner."
+      }
+    ]
+  },
+  "EC-036": {
+    "status": "approved",
+    "failures": 0,
+    "ticketHash": "2dae503c63711b434dd65d7cc3e715fb9c18be3b35c2661f0eac531019522ab5",
+    "history": [
+      {
+        "at": "2026-12-28T17:35:52.018Z",
+        "status": "approved",
+        "note": "Approved by the project owner."
+      }
+    ]
+  },
+  "EC-037": {
+    "status": "approved",
+    "failures": 0,
+    "ticketHash": "11da5a5a03bdacc11863bf1a55035a9010ae26940b928e92aa6cf4f38aada639",
+    "history": [
+      {
+        "at": "2026-12-28T17:35:52.018Z",
+        "status": "approved",
+        "note": "Approved by the project owner."
+      }
+    ]
+  },
+  "EC-040": {
+    "status": "approved",
+    "failures": 0,
+    "ticketHash": "61f40363649809475bd2c0daa39d7b686bf7fa63f113aa088597016019c7da58",
+    "history": [
+      {
+        "at": "2026-12-28T17:35:52.018Z",
+        "status": "approved",
+        "note": "Approved by the project owner."
+      }
+    ]
+  },
+  "EC-041": {
+    "status": "approved",
+    "failures": 0,
+    "ticketHash": "6b2b2d8f1dd1a4a1ab1db0416c46f9ba641f2b10a5e81b6f0636dbe784f1ff67",
+    "history": [
+      {
+        "at": "2026-12-28T17:35:52.018Z",
+        "status": "approved",
+        "note": "Approved by the project owner."
+      }
+    ]
+  },
+  "EC-042": {
+    "status": "approved",
+    "failures": 0,
+    "ticketHash": "c2215a900566dff4b60c3f173075d1fdec95b4f3204c82fa80b3e839883ea986",
+    "history": [
+      {
+        "at": "2026-12-28T17:35:52.018Z",
+        "status": "approved",
+        "note": "Approved by the project owner."
+      }
+    ]
+  },
+  "EC-043": {
+    "status": "approved",
+    "failures": 0,
+    "ticketHash": "6d19babb7401fba4ab6d8af4c0b63a53c5ccab6cd07a3d906db406d2de82f4e1",
+    "history": [
+      {
+        "at": "2026-12-28T17:35:52.018Z",
+        "status": "approved",
+        "note": "Approved by the project owner."
+      }
+    ]
+  },
+  "EC-044": {
+    "status": "approved",
+    "failures": 0,
+    "ticketHash": "5bf7b4d5cc1b041e080a73df71eff4eaa51cf030532c29ccf7bf95027e6db411",
+    "history": [
+      {
+        "at": "2026-12-28T17:35:52.018Z",
+        "status": "approved",
+        "note": "Approved by the project owner."
+      }
+    ]
+  },
+  "EC-045": {
+    "status": "approved",
+    "failures": 0,
+    "ticketHash": "7a3a5db0600f1bd479539884b5954d097e170df6363913ddc05cb70859ef085e",
+    "history": [
+      {
+        "at": "2026-12-28T17:35:52.018Z",
+        "status": "approved",
+        "note": "Approved by the project owner."
+      }
+    ]
+  },
+  "EC-046": {
+    "status": "approved",
+    "failures": 0,
+    "ticketHash": "c3cc5983b8e56f5d6ea17b95406a853dc330d4e071e42712265337bebfa7e98f",
+    "history": [
+      {
+        "at": "2026-12-28T17:35:52.018Z",
+        "status": "approved",
+        "note": "Approved by the project owner."
+      }
+    ]
+  },
+  "EC-047": {
+    "status": "approved",
+    "failures": 0,
+    "ticketHash": "adc0e6eef4bcf24bf54fe37f0c883845eff6bdad23ee7744b9f68fc78ccf55a6",
+    "history": [
+      {
+        "at": "2026-12-28T17:35:52.018Z",
+        "status": "approved",
+        "note": "Approved by the project owner."
+      }
+    ]
+  }
+}
