@@ -1,4 +1,5 @@
 import type { Access } from '../../modules/access/access.ts';
+import { fakeError } from './fake-error.ts';
 
 /** Signs in without Firebase, and can imitate a lost connection. */
 export class FakeAccess implements Access {
@@ -18,12 +19,12 @@ export class FakeAccess implements Access {
   }
 
   isApproved(address: string): Promise<boolean> {
-    if (this.offline) return Promise.reject(new Error('No connection.'));
+    if (this.offline) return Promise.reject(fakeError('unavailable', 'No connection.'));
     return Promise.resolve(this.#approved.has(address));
   }
 
   signIn(address = 'owner@example.com'): Promise<void> {
-    if (this.offline) return Promise.reject(new Error('No connection.'));
+    if (this.offline) return Promise.reject(fakeError('unavailable', 'No connection.'));
     this.#change(address.toLowerCase());
     return Promise.resolve();
   }

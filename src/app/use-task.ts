@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 
-export type Outcome<T> =
-  { status: 'loading' } | { status: 'failed' } | { status: 'done'; value: T };
+export type Unfinished = { status: 'loading' } | { status: 'failed'; error: unknown };
+export type Outcome<T> = Unfinished | { status: 'done'; value: T };
 
 /** Runs a task when the screen opens, and again after retry(). Pass the same function each time. */
 export function useTask<T>(task: () => Promise<T>): { outcome: Outcome<T>; retry: () => void } {
@@ -15,7 +15,7 @@ export function useTask<T>(task: () => Promise<T>): { outcome: Outcome<T>; retry
     };
     task().then(
       (value) => finish({ status: 'done', value }),
-      () => finish({ status: 'failed' }),
+      (error: unknown) => finish({ status: 'failed', error }),
     );
     return () => {
       current = false;

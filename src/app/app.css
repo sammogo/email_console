@@ -1,0 +1,70 @@
+/* Sizes use rem, so that the screens grow with the text size chosen on the phone. */
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: system-ui, sans-serif;
+  line-height: 1.5;
+  /* A long address or word must not make the page scroll sideways. */
+  overflow-wrap: anywhere;
+}
+
+header,
+main {
+  max-width: 60rem;
+  margin: 0 auto;
+  padding: 1rem;
+}
+
+header {
+  border-bottom: 1px solid #767676;
+}
+
+nav,
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+/* 44 pixels is the smallest size that is easy to press with a finger. */
+nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0.25rem 0.75rem;
+}
+
+nav a[aria-current='page'] {
+  font-weight: bold;
+  text-decoration: none;
+  border-bottom: 3px solid;
+}
+
+button,
+input {
+  min-height: 44px;
+  max-width: 100%;
+  padding: 0.25rem 0.75rem;
+  font: inherit;
+}
+
+[aria-disabled='true'] {
+  opacity: 0.6;
+}
+
+.error {
+  padding: 0.75rem;
+  border-left: 4px solid #b00020;
+}
+
+.empty {
+  padding: 2rem 0;
+}
+
+dialog {
+  width: 30rem;
+  max-width: calc(100% - 2rem);
+}

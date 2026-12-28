@@ -1,4 +1,4 @@
-import { initializeApp } from 'firebase/app';
+import { initializeApp, setLogLevel } from 'firebase/app';
 import {
   connectAuthEmulator,
   getAuth,
@@ -15,6 +15,7 @@ import { connect } from './connect.ts';
 vi.mock('firebase/app', async (original) => ({
   ...(await original<typeof import('firebase/app')>()),
   initializeApp: vi.fn(() => 'app'),
+  setLogLevel: vi.fn(),
 }));
 vi.mock('firebase/auth', async (original) => ({
   ...(await original<typeof import('firebase/auth')>()),
@@ -75,7 +76,23 @@ describe('AC-6: the hosted site', () => {
     await expect(connect()).rejects.toThrow('Could not load the Firebase settings: 404');
     expect(initializeApp).not.toHaveBeenCalled();
   });
+
+  it('EC-003 AC-5: reports a lost connection as one', async () => {
+    fetchMock.mockRejectedValue(new TypeError('Failed to fetch'));
+    await expect(connect()).rejects.toMatchObject({ code: 'unavailable' });
+  });
 });
+
+it.each([true, false])(
+  'EC-003 AC-6: Firebase writes nothing to the console (development: %s)',
+  async (development) => {
+    vi.stubEnv('DEV', development);
+    fetchMock.mockResolvedValue(Response.json({}));
+    await connect();
+    vi.unstubAllEnvs();
+    expect(setLogLevel).toHaveBeenCalledExactlyOnceWith('silent');
+  },
+);
 
 describe('AC-7: the local development site', () => {
   const { auth, firestore } = firebaseConfig.emulators;

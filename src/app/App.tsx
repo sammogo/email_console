@@ -1,32 +1,23 @@
 import type { Services } from '../adapters/connect.ts';
-import { pageTitle } from '../shared/page-title.ts';
 import { ApprovedOnly } from './ApprovedOnly.tsx';
+import { Panel } from './Panel.tsx';
+import { FrontPage } from './parts.tsx';
 import { useTask } from './use-task.ts';
 import { Waiting } from './Waiting.tsx';
 
 export function App({ connect }: { connect: () => Promise<Services> }) {
   const { outcome, retry } = useTask(connect);
+  if (outcome.status !== 'done') {
+    return (
+      <FrontPage>
+        <Waiting outcome={outcome} retry={retry} />
+      </FrontPage>
+    );
+  }
+  const { access } = outcome.value;
   return (
-    <main>
-      <h1>{pageTitle()}</h1>
-      {outcome.status === 'done' ? (
-        <ApprovedOnly access={outcome.value.access}>
-          {(address) => <Panel address={address} services={outcome.value} />}
-        </ApprovedOnly>
-      ) : (
-        <Waiting failed={outcome.status === 'failed'} retry={retry} />
-      )}
-    </main>
-  );
-}
-
-function Panel({ address, services }: { address: string; services: Services }) {
-  return (
-    <>
-      <p>Signed in as {address}</p>
-      <button type="button" onClick={() => void services.access.signOut()}>
-        Sign out
-      </button>
-    </>
+    <ApprovedOnly access={access}>
+      {(address) => <Panel address={address} access={access} />}
+    </ApprovedOnly>
   );
 }

@@ -27,14 +27,39 @@
     ]
   },
   "EC-003": {
-    "status": "approved",
-    "failures": 0,
+    "status": "done",
+    "failures": 1,
     "ticketHash": "b31e05880c61a265e71e9eb82d22de8c8eb1a7e62e7335aaf1a0af4a62250960",
     "history": [
       {
         "at": "2026-12-28T17:35:52.018Z",
         "status": "approved",
         "note": "Approved by the project owner."
+      },
+      {
+        "at": "2026-12-28T17:46:55.143Z",
+        "status": "in_progress",
+        "note": "Work started."
+      },
+      {
+        "at": "2026-12-28T17:52:09.955Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code 13c081eb3110."
+      },
+      {
+        "at": "2026-12-28T17:56:00.507Z",
+        "status": "in_progress",
+        "note": "ConfirmDialog closes when Escape is pressed repeatedly while its action is still running. Failing test: tests/e2e/menu.spec.ts 'Escape, also pressed repeatedly, does not hide a running action'"
+      },
+      {
+        "at": "2026-12-28T17:57:56.140Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code 55f5f18a338c."
+      },
+      {
+        "at": "2026-12-28T18:08:06.061Z",
+        "status": "done",
+        "note": "QA passed. Gates passed (full) for code 3a575854ebf3."
       }
     ]
   },
