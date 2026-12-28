@@ -57,8 +57,10 @@ function AddAndList({ services, loaded }: { services: AddServices; loaded: Loade
           <ul className="list" aria-label="Customers">
             {customers.map((customer) => (
               <li key={customer.id}>
-                {fullName(customer) && <div>{fullName(customer)}</div>}
-                <div>{customer.email}</div>
+                <a href={`#/customers/${customer.id}`}>
+                  {fullName(customer) && <div>{fullName(customer)}</div>}
+                  <div>{customer.email}</div>
+                </a>
               </li>
             ))}
           </ul>

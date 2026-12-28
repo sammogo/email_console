@@ -59,6 +59,16 @@ describe('EC-004 AC-7: the list', () => {
     expect(services.customers.reads).toBe(100);
   });
 
+  it('EC-006: links every customer to her own page', async () => {
+    const services = await withCustomers(2);
+    open(services);
+    const links = within(await list()).getAllByRole('link');
+    expect(links.map((link) => link.getAttribute('href'))).toEqual([
+      `#/customers/${await services.sha256('c2@example.com')}`,
+      `#/customers/${await services.sha256('c1@example.com')}`,
+    ]);
+  });
+
   it.each([
     [1, '1 customer'],
     [50, '50 customers'],

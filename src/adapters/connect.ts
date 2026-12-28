@@ -1,14 +1,16 @@
 import { setLogLevel } from 'firebase/app';
 import type { Access } from '../modules/access/access.ts';
 import type { AddServices } from '../modules/contacts/customers.ts';
+import type { SuppressionServices } from '../modules/suppression/do-not-send.ts';
 import { connectHosted } from './connect-hosted.ts';
 import { FirebaseAccess } from './firebase-access.ts';
 import { FirebaseCustomers } from './firebase-customers.ts';
+import { FirebaseSuppressions } from './firebase-suppressions.ts';
 import { systemClock } from './system-clock.ts';
 import { randomBytes, sha256 } from './web-crypto.ts';
 
 /** The outside services that the screens use. */
-export interface Services extends AddServices {
+export interface Services extends AddServices, SuppressionServices {
   access: Access;
 }
 
@@ -22,6 +24,7 @@ export async function connect(): Promise<Services> {
   return {
     access: new FirebaseAccess(connection),
     customers: new FirebaseCustomers(connection.firestore),
+    suppressions: new FirebaseSuppressions(connection.firestore),
     clock: systemClock,
     sha256,
     randomBytes,

@@ -48,7 +48,7 @@ export function Panel({ address: account, services }: { address: string; service
         {customerId ? (
           <>
             <PageHeading name="Customer" />
-            <CustomerPage key={customerId} customers={services.customers} id={customerId} />
+            <CustomerPage key={customerId} services={services} id={customerId} />
           </>
         ) : (
           <MenuScreen address={address} services={services} />
