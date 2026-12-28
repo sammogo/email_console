@@ -350,14 +350,39 @@
     ]
   },
   "EC-014": {
-    "status": "approved",
-    "failures": 0,
+    "status": "done",
+    "failures": 1,
     "ticketHash": "9b207d91fe12af018ec7017416f427d504b81fda68e1d3303da412bc79300e6b",
     "history": [
       {
         "at": "2026-12-28T17:35:52.018Z",
         "status": "approved",
         "note": "Approved by the project owner."
+      },
+      {
+        "at": "2026-12-28T22:58:08.804Z",
+        "status": "in_progress",
+        "note": "Work started."
+      },
+      {
+        "at": "2026-12-28T23:01:09.922Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code d40ebc2f8c6e."
+      },
+      {
+        "at": "2026-12-28T23:07:49.381Z",
+        "status": "in_progress",
+        "note": "Goal: an empty name leaves a gap next to a straight apostrophe or quotation mark, such as Ana 's gift"
+      },
+      {
+        "at": "2026-12-28T23:10:06.664Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code 9de4e8a46b3f."
+      },
+      {
+        "at": "2026-12-28T23:25:57.756Z",
+        "status": "done",
+        "note": "QA passed. Gates passed (full) for code 445f1630ec08."
       }
     ]
   },
