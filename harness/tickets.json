@@ -155,9 +155,9 @@
     ]
   },
   "EC-008": {
-    "status": "blocked",
-    "failures": 3,
-    "ticketHash": "d296113939fa65b5f009f1e104c719d9d91ef3eca7ddf1e7550197e57be37c32",
+    "status": "approved",
+    "failures": 0,
+    "ticketHash": "6e080e0baf0909357b25278deb6cf816f4d4f33cc40e7398b6c8f6152c64e451",
     "history": [
       {
         "at": "2026-12-28T17:35:52.018Z",
@@ -198,6 +198,11 @@
         "at": "2026-12-28T20:16:41.943Z",
         "status": "blocked",
         "note": "AC-1 and AC-2: findSeparator can choose a separator that is not in the headings, when a field holds two addresses or a quoted note has addresses on lines of their own. 7 unit tests in csv.test.ts show it."
+      },
+      {
+        "at": "2026-12-28T20:59:27.473Z",
+        "status": "approved",
+        "note": "Corrected: AC-2 asked for equal results where a file has two valid readings. The headings now decide, and AC-8 covers headings with several kinds of separator."
       }
     ]
   },

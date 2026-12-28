@@ -18,7 +18,6 @@ Points that agents noticed while building, to check before the first real use (E
 | EC-010 | The rules do not check that a new customer has an `unsubscribeLinks` entry. Code that adds customers must always save both together. |
 | EC-010 | Customers also need `firstNameLower` and `lastNameLower`, which `FirebaseCustomers.add` saves. |
 | EC-025, EC-028 | The panel's `unsubscribe()` needs the customer's record. A request from an email link must also work for deleted customers, so it must block every ID in `unsubscribeLinks/{code}` in its own way. |
-| EC-008 | Blocked after three QA rounds, all on how the reader finds the separator. Proposed rule: only a separator that stands between the headings may be chosen, and data rows decide only when the headings contain several kinds. |
 | EC-009, EC-010 | A row with a problem does not carry its status. A row that says "Unsubscribed" and also has a mistake must still block the address. |
 | EC-010 | Change the wording on the import page that says nothing is saved. |
 | EC-010 | A file without headings loses its first row, because that row is read as the headings. |
