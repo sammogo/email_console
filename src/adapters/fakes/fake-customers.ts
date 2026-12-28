@@ -4,10 +4,12 @@ import {
   type CustomerStore,
   type EditedCustomer,
   type EditStatus,
+  type InGroupStatus,
   type SearchField,
 } from '../../modules/contacts/customers.ts';
 import { carryOver, type CustomerKey, type Entry } from '../../modules/suppression/do-not-send.ts';
 import { fakeError } from './fake-error.ts';
+import { FakeGroups } from './fake-groups.ts';
 import { FakeSuppressions } from './fake-suppressions.ts';
 
 const newestFirst = (a: Customer, b: Customer) =>
@@ -22,9 +24,11 @@ export class FakeCustomers implements CustomerStore {
   readonly links = new Map<string, string[]>();
   readonly #customers = new Map<string, Customer>();
   readonly #suppressions: FakeSuppressions;
+  readonly #groups: FakeGroups;
 
-  constructor(suppressions = new FakeSuppressions()) {
+  constructor(suppressions = new FakeSuppressions(), groups = new FakeGroups()) {
     this.#suppressions = suppressions;
+    this.#groups = groups;
   }
 
   async add(customer: Customer): Promise<boolean> {
@@ -94,6 +98,52 @@ export class FakeCustomers implements CustomerStore {
   async withLinkCode(linkCode: string): Promise<Customer | undefined> {
     await this.#connect();
     return [...this.#customers.values()].find((customer) => customer.linkCode === linkCode);
+  }
+
+  async countInGroup(groupId: string): Promise<number> {
+    await this.#connect();
+    return this.#inGroup(groupId).length;
+  }
+
+  async listInGroup(groupId: string, limit: number, after?: Customer): Promise<Customer[]> {
+    await this.#connect();
+    const page = this.#inGroup(groupId)
+      .filter(({ id }) => !after || id > after.id)
+      .slice(0, limit);
+    this.reads += page.length;
+    return page;
+  }
+
+  async setInGroup(
+    customer: CustomerKey,
+    groupId: string,
+    isMember: boolean,
+  ): Promise<InGroupStatus> {
+    await this.#connect();
+    const current = this.#current(customer);
+    if (!current) return 'changed-elsewhere';
+    if (isMember && !(await this.#groups.get(groupId))) return 'group-missing';
+    this.#setGroup(current, groupId, isMember);
+    return 'saved';
+  }
+
+  async emptyGroup(groupId: string, limit: number): Promise<number> {
+    const members = await this.listInGroup(groupId, limit);
+    for (const customer of members) this.#setGroup(customer, groupId, false);
+    return members.length;
+  }
+
+  /** Sorted by ID, as in the database. */
+  #inGroup(groupId: string): Customer[] {
+    return [...this.#customers.values()]
+      .filter(({ groupIds }) => groupIds?.includes(groupId))
+      .sort((a, b) => a.id.localeCompare(b.id));
+  }
+
+  #setGroup(customer: Customer, groupId: string, isMember: boolean): void {
+    const others = (customer.groupIds ?? []).filter((id) => id !== groupId);
+    const groupIds = isMember ? [...others, groupId] : others;
+    this.#customers.set(customer.id, { ...customer, groupIds });
   }
 
   async changeEntry(

@@ -1,4 +1,5 @@
 import {
+  arrayRemove,
   arrayUnion,
   collection,
   doc,
@@ -24,6 +25,7 @@ import {
   type CustomerStore,
   type EditedCustomer,
   type EditStatus,
+  type InGroupStatus,
   type SearchField,
   type TypedCustomer,
 } from '../modules/contacts/customers.ts';
@@ -142,6 +144,55 @@ export class FirebaseCustomers implements CustomerStore {
     return (await getDocsFromServer(matches)).docs.map(toCustomer)[0];
   }
 
+  async countInGroup(groupId: string): Promise<number> {
+    return (await getCountFromServer(this.#inGroup(groupId))).data().count;
+  }
+
+  async listInGroup(groupId: string, limit: number, after?: Customer): Promise<Customer[]> {
+    const page = query(
+      this.#inGroup(groupId),
+      // Any other order needs an index that must first be added to the database.
+      orderBy(documentId()),
+      ...(after ? [startAfter(after.id)] : []),
+      atMost(limit),
+    );
+    return (await getDocsFromServer(page)).docs.map(toCustomer);
+  }
+
+  setInGroup(customer: CustomerKey, groupId: string, isMember: boolean): Promise<InGroupStatus> {
+    return saveTogether(this.#database, async (transaction) => {
+      const entry = doc(this.#database, 'customers', customer.id);
+      if (!isCurrent(await transaction.get(entry), customer)) return 'changed-elsewhere';
+      if (isMember) {
+        const group = await transaction.get(doc(this.#database, 'groups', groupId));
+        if (!group.exists()) return 'group-missing';
+      }
+      transaction.update(entry, {
+        groupIds: isMember ? arrayUnion(groupId) : arrayRemove(groupId),
+      });
+      return 'saved';
+    });
+  }
+
+  async emptyGroup(groupId: string, limit: number): Promise<number> {
+    const { docs } = await getDocsFromServer(query(this.#inGroup(groupId), atMost(limit)));
+    if (docs.length === 0) return 0;
+    // When one of them was deleted or got another address meanwhile, the whole step fails. Deleting
+    // the group again then finds her at her new address.
+    await saveTogether(this.#database, (transaction) => {
+      for (const { ref } of docs) transaction.update(ref, { groupIds: arrayRemove(groupId) });
+      return Promise.resolve();
+    });
+    return docs.length;
+  }
+
+  #inGroup(groupId: string) {
+    return query(
+      collection(this.#database, 'customers'),
+      where('groupIds', 'array-contains', groupId),
+    );
+  }
+
   changeEntry(
     customer: CustomerKey,
     change: (entry: Entry) => Entry,
@@ -166,9 +217,17 @@ const searchFields = ({ firstName, lastName }: Pick<TypedCustomer, 'firstName' |
 });
 
 function toCustomer(entry: DocumentSnapshot): Customer {
-  const { email, firstName, lastName, linkCode, createdAt } = entry.data() as Omit<
+  const { email, firstName, lastName, linkCode, createdAt, groupIds } = entry.data() as Omit<
     Customer,
     'id' | 'createdAt'
   > & { createdAt: Timestamp };
-  return { id: entry.id, email, firstName, lastName, linkCode, createdAt: createdAt.toDate() };
+  return {
+    id: entry.id,
+    email,
+    firstName,
+    lastName,
+    linkCode,
+    createdAt: createdAt.toDate(),
+    ...(groupIds && { groupIds }),
+  };
 }

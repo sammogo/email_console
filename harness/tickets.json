@@ -226,7 +226,7 @@
     ]
   },
   "EC-011": {
-    "status": "approved",
+    "status": "in_progress",
     "failures": 0,
     "ticketHash": "a86fa3f298c7120de7fbc07726b8719cbbeb251d47a0ac171ec91223de50fb7c",
     "history": [
@@ -234,6 +234,11 @@
         "at": "2026-12-28T17:35:52.018Z",
         "status": "approved",
         "note": "Approved by the project owner."
+      },
+      {
+        "at": "2026-12-28T20:16:56.049Z",
+        "status": "in_progress",
+        "note": "Work started."
       }
     ]
   },

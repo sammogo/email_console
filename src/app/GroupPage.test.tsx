@@ -1,0 +1,183 @@
+// @vitest-environment jsdom
+import { cleanup, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fakeError } from '../adapters/fakes/fake-error.ts';
+import { fakeServices } from '../adapters/fakes/fake-services.ts';
+import { addCustomer } from '../modules/contacts/customers.ts';
+import { GroupPage } from './GroupPage.tsx';
+
+beforeEach(() => {
+  window.history.replaceState(null, '', '/#/groups/loyal');
+  // jsdom does not have these two functions of the browser.
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+    this.dispatchEvent(new Event('close'));
+  };
+});
+afterEach(cleanup);
+
+const setUp = async (members: number) => {
+  const services = fakeServices();
+  await services.groups.add({ id: 'loyal', name: 'Loyal customers' });
+  await services.groups.add({ id: 'summer', name: 'Summer guests' });
+  for (let number = 0; number < members; number++) {
+    const typed = { email: `c${number}@example.com`, firstName: '', lastName: '' };
+    const added = await addCustomer(services, typed);
+    if (added.status !== 'added') throw new Error('The customer was not added.');
+    await services.customers.setInGroup(added.customer, 'loyal', true);
+  }
+  services.customers.reads = 0;
+  return services;
+};
+const open = async (members: number) => {
+  const services = await setUp(members);
+  render(<GroupPage services={services} id="loyal" />);
+  await screen.findByRole('heading', { name: 'Loyal customers' });
+  return services;
+};
+const headings = () => screen.getAllByRole('heading').map(({ textContent }) => textContent);
+const rows = () => within(screen.getByRole('list', { name: 'Customers' })).getAllByRole('listitem');
+const press = (name: string) => userEvent.click(screen.getByRole('button', { name }));
+const confirm = (name: string) =>
+  userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name }));
+const rename = async (name: string) => {
+  const input = screen.getByLabelText('Group name');
+  await userEvent.clear(input);
+  await userEvent.type(input, `${name}{Enter}`);
+};
+const alert = () => screen.getByRole('alert').textContent;
+
+describe('the customers of a group', () => {
+  it('EC-011: reads 50 at a time, and shows each once', async () => {
+    const services = await open(120);
+    expect(screen.getByText('120 customers')).toBeTruthy();
+    expect(rows()).toHaveLength(50);
+    expect(services.customers.reads).toBe(50);
+    await press('Show more');
+    expect(rows()).toHaveLength(100);
+    await press('Show more');
+    expect(new Set(rows().map(({ textContent }) => textContent)).size).toBe(120);
+    expect(rows()).toHaveLength(120);
+    expect(services.customers.reads).toBe(120);
+    expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
+  });
+
+  it('explains an empty group', async () => {
+    await open(0);
+    expect(screen.getByText(/^This group has no customers yet/).textContent).toBe(
+      'This group has no customers yet. To add one, open her page in Customers.',
+    );
+    expect(screen.queryByRole('list')).toBeNull();
+  });
+
+  it('explains that a group does not exist', async () => {
+    render(<GroupPage services={fakeServices()} id="unknown" />);
+    expect(await screen.findByText('This group does not exist.')).toBeTruthy();
+    expect(screen.queryAllByRole('button')).toEqual([]);
+    expect(screen.getByRole('link', { name: 'Back to Groups' }).getAttribute('href')).toBe(
+      '#/groups',
+    );
+  });
+
+  it('names the free limit, which only counting reports reliably', async () => {
+    const services = await setUp(1);
+    vi.spyOn(services.customers, 'countInGroup').mockRejectedValueOnce(
+      fakeError('resource-exhausted'),
+    );
+    services.groups.offline = true;
+    render(<GroupPage services={services} id="loyal" />);
+    expect((await screen.findByRole('alert')).textContent).toContain("Today's free limit");
+    services.groups.offline = false;
+    await press('Try again');
+    expect(await screen.findByText('1 customer')).toBeTruthy();
+  });
+});
+
+describe('renaming', () => {
+  it('EC-011 AC-3: shows the new name, and changes nothing at the customers', async () => {
+    const services = await open(1);
+    const before = await services.customers.list(50);
+    await rename(' Regulars ');
+    expect(screen.getByRole('status').textContent).toBe('The group is now called Regulars.');
+    expect(headings()).toEqual(['Regulars', 'Rename or delete']);
+    expect(screen.getByLabelText<HTMLInputElement>('Group name').value).toBe('Regulars');
+    expect(await services.groups.get('loyal')).toEqual({ id: 'loyal', name: 'Regulars' });
+    expect(await services.customers.list(50)).toEqual(before);
+  });
+
+  it('EC-011 AC-4: explains that a name is taken, and keeps the old one', async () => {
+    await open(0);
+    await rename('summer GUESTS');
+    expect(alert()).toBe('There is already a group with this name.');
+    expect(headings()).toEqual(['Loyal customers', 'Rename or delete']);
+    await press('Delete group');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('explains that the group was deleted meanwhile', async () => {
+    const services = await open(0);
+    await services.groups.remove('loyal');
+    await rename('Regulars');
+    expect(alert()).toBe('Nothing was saved. This group was deleted on another device.');
+  });
+
+  it('explains a failure, and forgets it when something else is done', async () => {
+    const services = await open(0);
+    services.groups.offline = true;
+    await rename('Regulars');
+    expect(alert()).toContain('internet connection');
+    await press('Delete group');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
+describe('deleting', () => {
+  it('EC-011 AC-5: deletes after confirming, keeps the customers and returns to the list', async () => {
+    const services = await open(2);
+    await press('Delete group');
+    expect(screen.getByRole('dialog', { name: 'Delete group?' }).textContent).toContain(
+      'Loyal customers will be deleted. This cannot be undone. Its customers are not deleted.',
+    );
+    expect(await services.customers.countInGroup('loyal')).toBe(2);
+    await confirm('Delete');
+    expect(window.location.hash).toBe('#/groups');
+    expect(await services.groups.get('loyal')).toBeUndefined();
+    const customers = await services.customers.list(50);
+    expect(customers.map(({ groupIds }) => groupIds)).toEqual([[], []]);
+  });
+
+  it('changes nothing when cancelled', async () => {
+    const services = await open(2);
+    await press('Delete group');
+    await confirm('Cancel');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(rows()).toHaveLength(2);
+    expect(services.customers.reads).toBe(2);
+    expect(await services.customers.countInGroup('loyal')).toBe(2);
+  });
+
+  it('EC-011 AC-6: shows what is left after stopping halfway, and can then finish', async () => {
+    const services = await open(251);
+    const { customers } = services;
+    const realStep = customers.emptyGroup.bind(customers);
+    vi.spyOn(customers, 'emptyGroup')
+      .mockImplementationOnce(realStep)
+      .mockRejectedValueOnce(fakeError('unavailable'));
+    await press('Delete group');
+    await confirm('Delete');
+    expect(alert()).toContain('internet connection');
+    await confirm('Cancel');
+    expect(await screen.findByText('1 customer')).toBeTruthy();
+    expect(window.location.hash).toBe('#/groups/loyal');
+
+    await press('Delete group');
+    await confirm('Delete');
+    expect(window.location.hash).toBe('#/groups');
+    expect(await customers.countInGroup('loyal')).toBe(0);
+    expect(await services.groups.get('loyal')).toBeUndefined();
+  });
+});

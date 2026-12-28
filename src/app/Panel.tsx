@@ -3,16 +3,20 @@ import type { Services } from '../adapters/connect.ts';
 import { CustomerPage } from './CustomerPage.tsx';
 import { CustomersPage } from './CustomersPage.tsx';
 import { EditCustomerPage } from './EditCustomerPage.tsx';
+import { GroupPage } from './GroupPage.tsx';
+import { GroupsPage } from './GroupsPage.tsx';
 import { EmptyState, PageHeading } from './parts.tsx';
 import { SignOutButton } from './SignOutButton.tsx';
 
 const HOME = '#/';
 const CUSTOMERS = '#/customers';
+const GROUPS = '#/groups';
 const ONE_CUSTOMER = /^#\/customers\/([0-9a-f]{64})(\/edit)?$/;
+const ONE_GROUP = /^#\/groups\/([0-9a-f]{32})$/;
 const SCREENS = [
   { address: HOME, name: 'Home' },
   { address: CUSTOMERS, name: 'Customers' },
-  { address: '#/groups', name: 'Groups' },
+  { address: GROUPS, name: 'Groups' },
   { address: '#/templates', name: 'Templates' },
   { address: '#/campaigns', name: 'Campaigns' },
   { address: '#/settings', name: 'Settings' },
@@ -31,7 +35,8 @@ const readAddress = () => window.location.hash || HOME;
 export function Panel({ address: account, services }: { address: string; services: Services }) {
   const address = useSyncExternalStore(watchAddress, readAddress);
   const [, customerId, edit] = ONE_CUSTOMER.exec(address) ?? [];
-  const menuAddress = customerId ? CUSTOMERS : address;
+  const groupId = ONE_GROUP.exec(address)?.[1];
+  const menuAddress = customerId ? CUSTOMERS : groupId ? GROUPS : address;
   return (
     <>
       <header>
@@ -54,6 +59,11 @@ export function Panel({ address: account, services }: { address: string; service
             ) : (
               <CustomerPage key={customerId} services={services} id={customerId} />
             )}
+          </>
+        ) : groupId ? (
+          <>
+            <PageHeading name="Group" />
+            <GroupPage key={groupId} services={services} id={groupId} />
           </>
         ) : (
           <MenuScreen address={address} services={services} />
@@ -79,6 +89,8 @@ function MenuScreen({ address, services }: { address: string; services: Services
       <PageHeading name={screen.name} />
       {address === CUSTOMERS ? (
         <CustomersPage services={services} />
+      ) : address === GROUPS ? (
+        <GroupsPage services={services} />
       ) : (
         <EmptyState>Coming soon</EmptyState>
       )}

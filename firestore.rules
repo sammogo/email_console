@@ -30,7 +30,7 @@ service cloud.firestore {
     // The ID is calculated from the address, so an address cannot belong to two customers.
     function isCustomer(id, data) {
       return data.keys().hasOnly(['email', 'firstName', 'lastName', 'firstNameLower',
-          'lastNameLower', 'linkCode', 'createdAt'])
+          'lastNameLower', 'linkCode', 'createdAt', 'groupIds'])
         && data.email is string && data.email.size() <= 254
         && data.email == data.email.lower()
         && id == hashing.sha256(data.email).toHexString().lower()
@@ -41,7 +41,9 @@ service cloud.firestore {
         && data.firstNameLower is string && data.firstNameLower.size() <= 200
         && data.lastNameLower is string && data.lastNameLower.size() <= 200
         && isLinkCode(data.linkCode)
-        && data.createdAt is timestamp;
+        && data.createdAt is timestamp
+        // Missing when she was never in a group.
+        && (!('groupIds' in data) || data.groupIds is list);
     }
 
     match /customers/{id} {
@@ -52,6 +54,23 @@ service cloud.firestore {
         && isCustomer(id, request.resource.data)
         && request.resource.data.linkCode == resource.data.linkCode;
       allow delete: if isApproved();
+    }
+
+    match /groups/{id} {
+      allow read, delete: if isApproved();
+      allow create, update: if isApproved()
+        && request.resource.data.keys().hasOnly(['name'])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 60;
+    }
+
+    // Which group uses a name. An entry cannot be changed, so no group can take over a name.
+    match /groupNames/{name} {
+      allow get, delete: if isApproved();
+      allow create: if isApproved()
+        && request.resource.data.keys().hasOnly(['groupId'])
+        && request.resource.data.groupId is string;
     }
 
     // Whoever knows a code can unsubscribe its customers, so nobody can list the codes.
