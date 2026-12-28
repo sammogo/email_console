@@ -24,3 +24,5 @@ Points that agents noticed while building, to check before the first real use (E
 | EC-034, EC-035, EC-046 | A backup must include `movedAddresses`, `unsubscribeLinks` and `suppressions`. Otherwise an old file can add people again who unsubscribed. The rules do not allow listing the first two. |
 | EC-037 | The import page is still called "Check a customer file", although it also saves. Older browser tests use this name. |
 | EC-021 | Reuse `useSelection`, `SelectCustomers`, `CustomerList` and `SearchCustomers`. "Clear selection" still works while a save is running, so the message afterwards can name customers who are no longer selected. |
+| EC-026 | `fillIn()` uses a regular expression with a lookbehind. Check that Apps Script accepts it when the worker first uses it. |
+| EC-016 | Call `fieldMistakes()` for the subject, heading, text and button label. Show a repeated mistake once. Names in single braces, such as `{firstName}`, are not reported by it. |
