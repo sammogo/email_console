@@ -22,6 +22,37 @@ service cloud.firestore {
       allow read, write: if isApproved();
     }
 
+    // At least 128 random bits as hexadecimal text.
+    function isLinkCode(code) {
+      return code is string && code.matches('[0-9a-f]{32,}');
+    }
+
+    // The ID is calculated from the address, so an address cannot belong to two customers.
+    function isCustomer(id, data) {
+      return data.keys().hasOnly(['email', 'firstName', 'lastName', 'linkCode', 'createdAt'])
+        && data.email is string && data.email.size() <= 254
+        && data.email == data.email.lower()
+        && id == hashing.sha256(data.email).toHexString().lower()
+        && data.firstName is string && data.firstName.size() <= 100
+        && data.lastName is string && data.lastName.size() <= 100
+        && isLinkCode(data.linkCode)
+        && data.createdAt is timestamp;
+    }
+
+    match /customers/{id} {
+      allow read: if isApproved();
+      allow create: if isApproved() && isCustomer(id, request.resource.data);
+    }
+
+    // Whoever knows a code can unsubscribe its customers, so nobody can list the codes.
+    match /unsubscribeLinks/{code} {
+      allow create: if isApproved()
+        && isLinkCode(code)
+        && request.resource.data.keys().hasOnly(['customerIds'])
+        && request.resource.data.customerIds is list
+        && request.resource.data.customerIds.size() > 0;
+    }
+
     // Everything is closed by default. Tickets open only what they need.
     match /{document=**} {
       allow read, write: if false;

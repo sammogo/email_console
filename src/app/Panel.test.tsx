@@ -2,8 +2,9 @@
 import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { FakeAccess } from '../adapters/fakes/fake-access.ts';
 import { fakeError } from '../adapters/fakes/fake-error.ts';
+import { fakeServices } from '../adapters/fakes/fake-services.ts';
+import { addCustomer } from '../modules/contacts/customers.ts';
 import { Panel } from './Panel.tsx';
 
 const OWNER = 'owner@example.com';
@@ -11,9 +12,9 @@ const OWNER = 'owner@example.com';
 beforeEach(() => window.history.replaceState(null, '', '/'));
 afterEach(cleanup);
 
-const open = (hash: string, access = new FakeAccess([OWNER])) => {
+const open = (hash: string, services = fakeServices()) => {
   window.history.replaceState(null, '', `/${hash}`);
-  return render(<Panel address={OWNER} access={access} />);
+  return render(<Panel address={OWNER} services={services} />);
 };
 const goTo = (hash: string) =>
   act(() => {
@@ -42,7 +43,6 @@ it('lists every screen in the menu', () => {
 it.each([
   ['', 'Home'],
   ['#/', 'Home'],
-  ['#/customers', 'Customers'],
   ['#/groups', 'Groups'],
   ['#/templates', 'Templates'],
   ['#/campaigns', 'Campaigns'],
@@ -53,6 +53,35 @@ it.each([
   expect(current()).toEqual([name]);
   expect(screen.getByText('Coming soon')).toBeTruthy();
 });
+
+it('EC-004: opens the customer list, and one customer at her own address', async () => {
+  const services = fakeServices();
+  await addCustomer(services, { email: 'ana@example.com', firstName: 'Ana', lastName: '' });
+  await addCustomer(services, { email: 'mia@example.com', firstName: 'Mia', lastName: '' });
+  open('#/customers', services);
+  expect(heading()).toBe('Customers');
+  expect(current()).toEqual(['Customers']);
+  expect(await screen.findByText('2 customers')).toBeTruthy();
+
+  goTo(`#/customers/${await services.sha256('ana@example.com')}`);
+  expect(heading()).toBe('Customer');
+  expect(current()).toEqual(['Customers']);
+  expect(await screen.findByText('ana@example.com')).toBeTruthy();
+
+  goTo(`#/customers/${await services.sha256('mia@example.com')}`);
+  expect(screen.queryByText('ana@example.com')).toBeNull();
+  expect(await screen.findByText('mia@example.com')).toBeTruthy();
+});
+
+it.each(['#/customers/', '#/customers/ana', `#/customers/${'a'.repeat(65)}`])(
+  'EC-004: does not look up a customer at "%s"',
+  (hash) => {
+    const services = fakeServices();
+    open(hash, services);
+    expect(heading()).toBe('Page not found');
+    expect(services.customers.reads).toBe(0);
+  },
+);
 
 it('follows the address until it closes', () => {
   const stop = vi.spyOn(window, 'removeEventListener');
@@ -75,9 +104,9 @@ it('offers a way back to Home from an unknown address', () => {
 });
 
 it('explains when signing out fails', async () => {
-  const access = new FakeAccess([OWNER]);
-  vi.spyOn(access, 'signOut').mockRejectedValue(fakeError('internal'));
-  open('', access);
+  const services = fakeServices();
+  vi.spyOn(services.access, 'signOut').mockRejectedValue(fakeError('internal'));
+  open('', services);
   await userEvent.click(screen.getByRole('button', { name: 'Sign out' }));
   expect(screen.getByRole('alert').textContent).toBe(
     'Something went wrong. Reload the page and try again.',

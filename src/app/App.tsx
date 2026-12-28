@@ -14,10 +14,10 @@ export function App({ connect }: { connect: () => Promise<Services> }) {
       </FrontPage>
     );
   }
-  const { access } = outcome.value;
+  const services = outcome.value;
   return (
-    <ApprovedOnly access={access}>
-      {(address) => <Panel address={address} access={access} />}
+    <ApprovedOnly access={services.access}>
+      {(address) => <Panel address={address} services={services} />}
     </ApprovedOnly>
   );
 }
