@@ -12,6 +12,7 @@ import { FirebaseCustomers } from './firebase-customers.ts';
 // Paths and queries become plain text here. tests/rules/customers.test.ts uses a real database.
 vi.mock('firebase/firestore', async (original) => ({
   Timestamp: (await original<typeof import('firebase/firestore')>()).Timestamp,
+  arrayRemove: (...values: unknown[]) => ['remove', ...values],
   arrayUnion: (...values: unknown[]) => ['add', ...values],
   collection: (_database: unknown, name: string) => name,
   doc: (_database: unknown, name: string, id: string) => `${name}/${id}`,
@@ -187,6 +188,73 @@ describe('changing', () => {
     expect(change).not.toHaveBeenCalled();
     vi.mocked(runTransaction).mockClear();
     expect(await writes(documents, () => store.remove(ana))).toEqual({ result: false, calls: [] });
+  });
+});
+
+describe('EC-011: groups', () => {
+  const IN_LOYAL = ['customers', 'groupIds array-contains loyal'];
+  const stored = { 'customers/ana-id': saved, 'groups/loyal': { name: 'Loyal' } };
+
+  it.each([
+    [true, 'add'],
+    [false, 'remove'],
+  ])('AC-2: changes only this one group of hers (member: %s)', async (isMember, change) => {
+    expect(await writes(stored, () => store.setInGroup(ana, 'loyal', isMember))).toEqual({
+      result: 'saved',
+      calls: [['update', 'customers/ana-id', { groupIds: [change, 'loyal'] }]],
+    });
+  });
+
+  it.each([
+    ['group-missing', { 'customers/ana-id': saved }],
+    ['changed-elsewhere', { 'groups/loyal': {} }],
+    ['changed-elsewhere', { ...stored, 'customers/ana-id': { ...saved, linkCode: 'other' } }],
+  ])('writes nothing when the result is "%s"', async (result, documents) => {
+    const add = () => store.setInGroup(ana, 'loyal', true);
+    expect(await writes(documents, add)).toEqual({ result, calls: [] });
+  });
+
+  it('can take her out of a group that is gone', async () => {
+    const documents = { 'customers/ana-id': saved };
+    const { result } = await writes(documents, () => store.setInGroup(ana, 'loyal', false));
+    expect(result).toBe('saved');
+  });
+
+  it('AC-6: takes the customers it found out of the group in one transaction', async () => {
+    const docs = [{ ref: 'customers/ana-id' }, { ref: 'customers/mia-id' }];
+    vi.mocked(getDocsFromServer).mockResolvedValue({ docs } as never);
+    expect(await writes({}, () => store.emptyGroup('loyal', 250))).toEqual({
+      result: 2,
+      calls: [
+        ['update', 'customers/ana-id', { groupIds: ['remove', 'loyal'] }],
+        ['update', 'customers/mia-id', { groupIds: ['remove', 'loyal'] }],
+      ],
+    });
+    expect(getDocsFromServer).toHaveBeenCalledExactlyOnceWith([IN_LOYAL, 'limit 250']);
+  });
+
+  it('AC-6: saves nothing when the group is empty', async () => {
+    vi.mocked(getDocsFromServer).mockResolvedValue({ docs: [] } as never);
+    expect(await store.emptyGroup('loyal', 250)).toBe(0);
+    expect(runTransaction).not.toHaveBeenCalled();
+  });
+
+  it('counts a group without reading its customers', async () => {
+    vi.mocked(getCountFromServer).mockResolvedValue({ data: () => ({ count: 7 }) } as never);
+    expect(await store.countInGroup('loyal')).toBe(7);
+    expect(getCountFromServer).toHaveBeenCalledExactlyOnceWith(IN_LOYAL);
+    expect(getDocsFromServer).not.toHaveBeenCalled();
+  });
+
+  it('lists a group page by page in an order that needs no extra index', async () => {
+    const member = { id, data: () => ({ ...saved, groupIds: ['loyal'] }) };
+    vi.mocked(getDocsFromServer).mockResolvedValue({ docs: [member] } as never);
+    expect(await store.listInGroup('loyal', 50)).toEqual([{ ...ana, groupIds: ['loyal'] }]);
+    await store.listInGroup('loyal', 50, ana);
+    expect(vi.mocked(getDocsFromServer).mock.calls).toEqual([
+      [[IN_LOYAL, 'order id asc', 'limit 50']],
+      [[IN_LOYAL, 'order id asc', ['after', 'ana-id'], 'limit 50']],
+    ]);
   });
 });
 

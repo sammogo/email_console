@@ -79,14 +79,26 @@ describe('actions for the project owner', () => {
   it.each([
     'npm run ticket -- approve all',
     'npm run ticket approve EC-001',
-    'node harness/bin/ticket.ts unblock H-01',
+    'node harness/bin/ticket.ts approve H-01',
   ])('%s is free on the word of the owner and denied for agents', (command) => {
     expect(bash(command)).toBeUndefined();
     for (const role of ['po', 'developer', 'qa', 'orchestrator'] as const) {
       expect(bash(command, role)).toEqual({
         decision: 'deny',
-        reason: 'Only the project owner approves or unblocks tickets.',
+        reason: 'Only the project owner approves tickets.',
       });
+    }
+  });
+
+  it.each([
+    'npm run ticket -- unblock EC-001 "Compare the headings first"',
+    'npm run ticket -- revise EC-001 "AC-2 now matches REQ-004"',
+    'git checkout integration -- harness/tickets.json',
+  ])('%s is free for the orchestrator and denied for the ticket agents', (command) => {
+    expect(bash(command)).toBeUndefined();
+    expect(bash(command, 'orchestrator')).toBeUndefined();
+    for (const role of ['po', 'developer', 'qa'] as const) {
+      expect(bash(command, role)?.decision).toBe('deny');
     }
   });
 

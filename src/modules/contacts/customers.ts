@@ -13,6 +13,8 @@ export interface Customer {
   /** The secret part of her unsubscribe link. */
   linkCode: string;
   createdAt: Date;
+  /** Missing when she was never in a group. IDs of deleted groups can remain, so ignore those. */
+  groupIds?: string[];
 }
 
 export type TypedCustomer = Pick<Customer, 'email' | 'firstName' | 'lastName'>;
@@ -43,10 +45,22 @@ export interface CustomerStore extends CurrentCustomers {
   remove(customer: CustomerKey): Promise<boolean>;
   /** Finds a customer whose address may have changed. */
   withLinkCode(linkCode: string): Promise<Customer | undefined>;
+  /** Counts the customers in a group without reading them. */
+  countInGroup(groupId: string): Promise<number>;
+  /** Reads at most `limit` customers of a group, sorted by ID, starting after the given one. */
+  listInGroup(groupId: string, limit: number, after?: Customer): Promise<Customer[]>;
+  /**
+   * Puts her in a group or takes her out, and leaves her other groups as they are by now.
+   * Changes nothing unless it returns "saved".
+   */
+  setInGroup(customer: CustomerKey, groupId: string, isMember: boolean): Promise<InGroupStatus>;
+  /** Takes at most `limit` customers out of a group in one step, and returns how many. */
+  emptyGroup(groupId: string, limit: number): Promise<number>;
 }
 
 export type SearchField = 'firstName' | 'lastName' | 'email';
 export type EditedCustomer = TypedCustomer & Pick<Customer, 'id'>;
+export type InGroupStatus = 'saved' | 'changed-elsewhere' | 'group-missing';
 export type EditStatus = 'saved' | 'exists' | 'missing' | 'damaged-entry';
 
 interface TypingMistake {

@@ -59,13 +59,25 @@ describe('ticket commands', () => {
     expect(run('next')).toContain('EC-002  approved');
   });
 
-  it('keeps approving and unblocking for the project owner', () => {
+  it('keeps approving for the project owner, but not unblocking and correcting', () => {
     expect(() => run('approve EC-001')).toThrow('Only the project owner can approve a ticket.');
     run('approve EC-001', true);
     run('start EC-001');
     for (const reason of ['a', 'b', 'c']) run(`fail EC-001 ${reason}`);
-    expect(() => run('unblock EC-001')).toThrow('Only the project owner can unblock a ticket');
-    expect(run('unblock EC-001', true)).toContain('in_progress');
+    for (const plan of ['one', 'two']) {
+      expect(run(`unblock EC-001 Plan ${plan}`)).toContain('in_progress');
+      for (const reason of ['a', 'b', 'c']) run(`fail EC-001 ${reason}`);
+    }
+    expect(() => run('unblock EC-001 Plan three')).toThrow('was unblocked 2 times');
+    expect(run('unblock EC-001 Plan three', true)).toContain('in_progress');
+
+    const first = tickets[0]!;
+    tickets[0] = { ...first, hash: 'edited' };
+    try {
+      expect(run('revise EC-001 Clearer words')).toContain('approved');
+    } finally {
+      tickets[0] = first;
+    }
   });
 
   it('approves all drafts except those with a blocking question', () => {

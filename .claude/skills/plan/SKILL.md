@@ -23,4 +23,6 @@ Act only on the project owner's own message, such as "approve all" or "approve E
 3. Commit the tickets and `harness/tickets.json` on `integration`.
 4. If they also asked to start development, continue with the `build` skill at once, without another question.
 
+This approval also covers the build: blocked tickets and corrections that fit the confirmed requirements need no further message. The `build` skill explains how.
+
 Write no app code.

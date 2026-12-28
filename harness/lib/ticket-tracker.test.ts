@@ -11,6 +11,7 @@ import {
   start,
   statusOf,
   submit,
+  revise,
   unblock,
   type Status,
   type Tracker,
@@ -61,7 +62,11 @@ const actions: Record<
     result: 'in_progress',
     run: (t) => fail(t, a, 'Broken', AT),
   },
-  unblock: { allowed: ['blocked'], result: 'in_progress', run: (t) => unblock(t, a, AT) },
+  unblock: {
+    allowed: ['blocked'],
+    result: 'in_progress',
+    run: (t) => unblock(t, a, 'plan', AT, 2),
+  },
 };
 
 describe('allowed status changes', () => {
@@ -181,9 +186,38 @@ describe('failures', () => {
     expect(statusOf(tracker, a)).toBe('in_progress');
     tracker = fail(tracker, a, 'three', AT);
     expect(tracker['EC-001']).toMatchObject({ status: 'blocked', failures: 3 });
-    tracker = unblock(tracker, a, AT);
+    tracker = unblock(tracker, a, ' Read the rows first ', AT, 2);
     expect(tracker['EC-001']).toMatchObject({ status: 'in_progress', failures: 0 });
-    expect(tracker['EC-001']?.history.at(-1)?.note).toBe('Unblocked by the project owner.');
+    expect(tracker['EC-001']?.history.at(-1)?.note).toBe('Unblocked: Read the rows first');
+  });
+
+  it('unblocks only with a new approach, and not without end', () => {
+    const block = (tracker: Tracker) =>
+      ['one', 'two', 'three'].reduce((current, reason) => fail(current, a, reason, AT), tracker);
+    let tracker = block(inStatus('qa'));
+    expect(() => unblock(tracker, a, ' ', AT, 2)).toThrow('Explain the new approach.');
+    tracker = block(unblock(tracker, a, 'first', AT, 2));
+    tracker = block(unblock(tracker, a, 'second', AT, 2));
+    expect(() => unblock(tracker, a, 'third', AT, 2)).toThrow(
+      'EC-001 was unblocked 2 times. Report it and continue.',
+    );
+    expect(statusOf(unblock(tracker, a, 'third', AT, Infinity), a)).toBe('in_progress');
+  });
+
+  it('keeps the approval of a corrected ticket', () => {
+    const edited = { ...a, hash: 'edited' };
+    const tracker = inStatus('blocked');
+    expect(statusOf(tracker, edited)).toBe('draft');
+    const revised = revise(tracker, edited, ' AC-2 fits REQ-004 ', AT);
+    expect(revised['EC-001']).toMatchObject({ status: 'approved', failures: 0 });
+    expect(revised['EC-001']?.history.at(-1)?.note).toBe('Corrected: AC-2 fits REQ-004');
+
+    expect(() => revise(tracker, edited, ' ', AT)).toThrow('Explain what was corrected.');
+    expect(() => revise(tracker, a, 'x', AT)).toThrow('EC-001 is "blocked"');
+    expect(() => revise(inStatus('done'), edited, 'x', AT)).toThrow('EC-001 is "done"');
+    expect(() => revise({}, edited, 'x', AT)).toThrow('was never approved by the project owner.');
+    const open = { ...edited, blockingQuestions: ['Who?'] };
+    expect(() => revise(tracker, open, 'x', AT)).toThrow('Answer this first: Who?');
   });
 
   it('needs a reason', () => {

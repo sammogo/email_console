@@ -43,7 +43,6 @@ it('lists every screen in the menu', () => {
 it.each([
   ['', 'Home'],
   ['#/', 'Home'],
-  ['#/groups', 'Groups'],
   ['#/templates', 'Templates'],
   ['#/campaigns', 'Campaigns'],
   ['#/settings', 'Settings'],
@@ -97,6 +96,36 @@ it('EC-008 AC-6: opens the file check without reading or changing the customers'
   expect(await screen.findByText('1 customer')).toBeTruthy();
   expect(screen.queryByText('mia@example.com')).toBeNull();
 });
+
+it('EC-011: opens the groups, and each group at its own address', async () => {
+  const services = fakeServices();
+  const [loyal, summer] = ['a', 'b'].map((digit) => digit.repeat(32));
+  await services.groups.add({ id: loyal!, name: 'Loyal customers' });
+  await services.groups.add({ id: summer!, name: 'Summer guests' });
+  open('#/groups', services);
+  expect(heading()).toBe('Groups');
+  expect(current()).toEqual(['Groups']);
+  expect(await screen.findByText('Loyal customers')).toBeTruthy();
+
+  goTo(`#/groups/${loyal}`);
+  expect(heading()).toBe('Group');
+  expect(current()).toEqual(['Groups']);
+  expect(await screen.findByRole('heading', { name: 'Loyal customers' })).toBeTruthy();
+
+  goTo(`#/groups/${summer}`);
+  expect(screen.queryByRole('heading', { name: 'Loyal customers' })).toBeNull();
+  expect(await screen.findByRole('heading', { name: 'Summer guests' })).toBeTruthy();
+});
+
+it.each(['#/groups/', '#/groups/loyal', `#/groups/${'a'.repeat(33)}`])(
+  'EC-011: does not look up a group at "%s"',
+  (hash) => {
+    const services = fakeServices();
+    open(hash, services);
+    expect(heading()).toBe('Page not found');
+    expect(services.groups.reads).toBe(0);
+  },
+);
 
 it.each([
   '#/customers/',
