@@ -44,7 +44,8 @@ nav a[aria-current='page'] {
 }
 
 button,
-input {
+input,
+select {
   min-height: 44px;
   max-width: 100%;
   padding: 0.25rem 0.75rem;
@@ -56,9 +57,32 @@ input {
   margin-bottom: 0.75rem;
 }
 
-.field input {
+.field input,
+.field select {
   display: block;
   width: 24rem;
+}
+
+fieldset {
+  /* Without this, a long heading in a file makes the page scroll sideways. */
+  min-width: 0;
+}
+
+.scroll {
+  overflow-x: auto;
+}
+
+table {
+  border-collapse: collapse;
+}
+
+th,
+td {
+  min-width: 6rem;
+  padding: 0.5rem 0.75rem 0.5rem 0;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid #767676;
 }
 
 .list {

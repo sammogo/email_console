@@ -82,6 +82,22 @@ it('EC-007: opens the edit page of a customer at its own address', async () => {
   expect(await screen.findByRole('button', { name: 'Save' })).toBeTruthy();
 });
 
+it('EC-008 AC-6: opens the file check without reading or changing the customers', async () => {
+  const services = fakeServices();
+  await addCustomer(services, { email: 'ana@example.com', firstName: 'Ana', lastName: '' });
+  open('#/customers/import', services);
+  expect(heading()).toBe('Check a customer file');
+  expect(current()).toEqual(['Customers']);
+  const file = new File(['Email\nmia@example.com'], 'customers.csv');
+  await userEvent.upload(screen.getByLabelText('Customer file (CSV)'), file);
+  expect(await screen.findByText('mia@example.com')).toBeTruthy();
+  expect(services.customers.reads).toBe(0);
+
+  goTo('#/customers');
+  expect(await screen.findByText('1 customer')).toBeTruthy();
+  expect(screen.queryByText('mia@example.com')).toBeNull();
+});
+
 it.each([
   '#/customers/',
   '#/customers/ana',

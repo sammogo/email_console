@@ -3,11 +3,13 @@ import type { Services } from '../adapters/connect.ts';
 import { CustomerPage } from './CustomerPage.tsx';
 import { CustomersPage } from './CustomersPage.tsx';
 import { EditCustomerPage } from './EditCustomerPage.tsx';
+import { ImportPage } from './ImportPage.tsx';
 import { EmptyState, PageHeading } from './parts.tsx';
 import { SignOutButton } from './SignOutButton.tsx';
 
 const HOME = '#/';
 const CUSTOMERS = '#/customers';
+const IMPORT = '#/customers/import';
 const ONE_CUSTOMER = /^#\/customers\/([0-9a-f]{64})(\/edit)?$/;
 const SCREENS = [
   { address: HOME, name: 'Home' },
@@ -31,7 +33,7 @@ const readAddress = () => window.location.hash || HOME;
 export function Panel({ address: account, services }: { address: string; services: Services }) {
   const address = useSyncExternalStore(watchAddress, readAddress);
   const [, customerId, edit] = ONE_CUSTOMER.exec(address) ?? [];
-  const menuAddress = customerId ? CUSTOMERS : address;
+  const menuAddress = customerId || address === IMPORT ? CUSTOMERS : address;
   return (
     <>
       <header>
@@ -64,6 +66,14 @@ export function Panel({ address: account, services }: { address: string; service
 }
 
 function MenuScreen({ address, services }: { address: string; services: Services }) {
+  if (address === IMPORT) {
+    return (
+      <>
+        <PageHeading name="Check a customer file" />
+        <ImportPage />
+      </>
+    );
+  }
   const screen = SCREENS.find((candidate) => candidate.address === address);
   if (!screen) {
     return (

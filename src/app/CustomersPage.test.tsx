@@ -212,11 +212,14 @@ describe('adding a customer', () => {
     const services = fakeServices();
     open(services);
     expect((await screen.findByText(/^There are no customers yet/)).textContent).toBe(
-      'There are no customers yet. Add the first one with the form above. Importing a list from a file will be possible soon.',
+      'There are no customers yet. Add the first one with the form above, or check a file with customers.',
     );
+    const importLink = () => screen.getByRole('link', { name: /check a file with customers/i });
+    expect(importLink().getAttribute('href')).toBe('#/customers/import');
     expect(screen.queryByRole('list')).toBeNull();
 
     await add(' Ana@Example.COM ', 'Ana', 'Lopez');
+    expect(importLink().getAttribute('href')).toBe('#/customers/import');
     expect((await screen.findByRole('status')).textContent).toBe('Ana Lopez was added.');
     expect(await rows()).toEqual(['Ana Lopezana@example.com']);
     expect(screen.getByText('1 customer')).toBeTruthy();

@@ -71,7 +71,8 @@ const MAX_NAME_LENGTH = 100;
 const SEARCH_FIELDS: SearchField[] = ['firstName', 'lastName', 'email'];
 const MATCHES_PER_FIELD = 50;
 
-function clean(typed: TypedCustomer): TypedCustomer | TypingMistake {
+/** Returns the customer as she is saved, or the reason why she cannot be. */
+export function cleanCustomer(typed: TypedCustomer): TypedCustomer | TypingMistake {
   const email = cleanAddress(typed.email);
   const firstName = typed.firstName.trim();
   const lastName = typed.lastName.trim();
@@ -86,7 +87,7 @@ export async function addCustomer(
   { customers, clock, sha256, randomBytes }: AddServices,
   typed: TypedCustomer,
 ): Promise<AddResult> {
-  const cleaned = clean(typed);
+  const cleaned = cleanCustomer(typed);
   if ('status' in cleaned) return cleaned;
   const id = await customerId(cleaned.email, sha256);
   const linkCode = newLinkCode(randomBytes);
@@ -99,7 +100,7 @@ export async function editCustomer(
   before: Customer,
   typed: TypedCustomer,
 ): Promise<EditResult> {
-  const cleaned = clean(typed);
+  const cleaned = cleanCustomer(typed);
   if ('status' in cleaned) return cleaned;
   const id = await customerId(cleaned.email, sha256);
   return { status: await customers.edit(before, { id, ...cleaned }), id };

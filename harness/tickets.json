@@ -155,14 +155,49 @@
     ]
   },
   "EC-008": {
-    "status": "approved",
-    "failures": 0,
+    "status": "blocked",
+    "failures": 3,
     "ticketHash": "d296113939fa65b5f009f1e104c719d9d91ef3eca7ddf1e7550197e57be37c32",
     "history": [
       {
         "at": "2026-12-28T17:35:52.018Z",
         "status": "approved",
         "note": "Approved by the project owner."
+      },
+      {
+        "at": "2026-12-28T19:41:36.330Z",
+        "status": "in_progress",
+        "note": "Work started."
+      },
+      {
+        "at": "2026-12-28T19:49:44.482Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code a67ac790b2ae."
+      },
+      {
+        "at": "2026-12-28T19:54:20.394Z",
+        "status": "in_progress",
+        "note": "AC-2: wrong separator chosen when a later quoted heading contains another separator. AC-7: non-text files without a NUL byte are opened."
+      },
+      {
+        "at": "2026-12-28T19:59:28.677Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code 0a8a63297d85."
+      },
+      {
+        "at": "2026-12-28T20:05:40.887Z",
+        "status": "in_progress",
+        "note": "AC-2: wrong separator chosen when an unquoted heading contains another separator, for example a tab file with the heading: Name, first"
+      },
+      {
+        "at": "2026-12-28T20:11:18.690Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code 72d52ad1fd01."
+      },
+      {
+        "at": "2026-12-28T20:16:41.943Z",
+        "status": "blocked",
+        "note": "AC-1 and AC-2: findSeparator can choose a separator that is not in the headings, when a field holds two addresses or a quoted note has addresses on lines of their own. 7 unit tests in csv.test.ts show it."
       }
     ]
   },
