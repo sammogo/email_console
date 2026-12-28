@@ -7,6 +7,12 @@ import {
   type InGroupStatus,
   type SearchField,
 } from '../../modules/contacts/customers.ts';
+import {
+  decideImport,
+  type ImportItem,
+  type ImportResult,
+  type ImportStore,
+} from '../../modules/contacts/import-customers.ts';
 import { carryOver, type CustomerKey, type Entry } from '../../modules/suppression/do-not-send.ts';
 import { fakeError } from './fake-error.ts';
 import { FakeGroups } from './fake-groups.ts';
@@ -16,12 +22,18 @@ const newestFirst = (a: Customer, b: Customer) =>
   b.createdAt.getTime() - a.createdAt.getTime() || b.id.localeCompare(a.id);
 
 /** Keeps customers in memory, counts reads, and can imitate a lost connection. */
-export class FakeCustomers implements CustomerStore {
+export class FakeCustomers implements CustomerStore, ImportStore {
   offline = false;
   /** How many customers were read. Counting them all is not a read. */
   reads = 0;
+  /** How many records imports saved, with links and do-not-send entries. */
+  writes = 0;
+  /** An import can save this many steps before the free limit is reached. */
+  stepsUntilLimit = Infinity;
   /** The customer IDs behind each unsubscribe code. */
   readonly links = new Map<string, string[]>();
+  /** The unsubscribe code of the customer who moved away from an ID. */
+  readonly moved = new Map<string, string>();
   readonly #customers = new Map<string, Customer>();
   readonly #suppressions: FakeSuppressions;
   readonly #groups: FakeGroups;
@@ -33,10 +45,39 @@ export class FakeCustomers implements CustomerStore {
 
   async add(customer: Customer): Promise<boolean> {
     await this.#connect();
-    if (this.#customers.has(customer.id)) return false;
+    if (this.#customers.has(customer.id)) return this.#current(customer) !== undefined;
     this.#customers.set(customer.id, customer);
     this.links.set(customer.linkCode, [customer.id]);
     return true;
+  }
+
+  async saveImport(items: ImportItem[]): Promise<ImportResult[]> {
+    await this.#connect();
+    if (this.stepsUntilLimit === 0) throw fakeError('resource-exhausted', 'The limit is reached.');
+    this.stepsUntilLimit -= 1;
+    const { entries } = this.#suppressions;
+    return items.map((item) => {
+      const customer = this.#customers.get(item.id);
+      const movedCode = customer ? undefined : this.moved.get(item.id);
+      const ids = this.#idsOf(item.id, customer?.linkCode ?? movedCode);
+      const { result, add, update, blocks } = decideImport(item, {
+        customer,
+        moved: movedCode !== undefined,
+        entries: ids.map((id) => ({ id, entry: entries.get(id) })),
+      });
+      if (add) {
+        this.#customers.set(item.id, add);
+        this.links.set(add.linkCode, [item.id]);
+        this.writes += 2;
+      }
+      if (update) {
+        this.#customers.set(item.id, update);
+        this.writes += 1;
+      }
+      for (const { id, entry } of blocks) entries.set(id, entry);
+      this.writes += blocks.length;
+      return result;
+    });
   }
 
   async get(id: string): Promise<Customer | undefined> {
@@ -87,6 +128,7 @@ export class FakeCustomers implements CustomerStore {
     this.#customers.delete(before.id);
     const ids = new Set(this.links.get(old.linkCode)).add(before.id).add(after.id);
     this.links.set(old.linkCode, [...ids]);
+    this.moved.set(before.id, old.linkCode);
     return 'saved';
   }
 
@@ -146,14 +188,20 @@ export class FakeCustomers implements CustomerStore {
     this.#customers.set(customer.id, { ...customer, groupIds });
   }
 
-  async changeEntry(
+  async changeEntries(
     customer: CustomerKey,
     change: (entry: Entry) => Entry,
   ): Promise<Entry | 'changed-elsewhere'> {
     await this.#connect();
-    return this.#current(customer)
-      ? this.#suppressions.update(customer.id, change)
-      : 'changed-elsewhere';
+    if (!this.#current(customer)) return 'changed-elsewhere';
+    const ids = this.#idsOf(customer.id, customer.linkCode);
+    const changed = await Promise.all(ids.map((id) => this.#suppressions.update(id, change)));
+    return changed[0];
+  }
+
+  /** This ID first, and then the others of the customer with this code. */
+  #idsOf(id: string, linkCode = ''): string[] {
+    return [...new Set([id, ...(this.links.get(linkCode) ?? [])])];
   }
 
   #current({ id, linkCode }: CustomerKey): Customer | undefined {

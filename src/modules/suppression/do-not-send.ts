@@ -98,25 +98,32 @@ export interface CustomerKey {
 
 export interface CurrentCustomers {
   /**
-   * Like SuppressionStore.update(), but in the same step it checks that the customer still has this
-   * ID. If not, it saves nothing and returns "changed-elsewhere".
+   * Changes the entries of all addresses that the customer has had, in one step. Returns the entry
+   * of her current address. When she no longer has this ID, it saves nothing and returns
+   * "changed-elsewhere". `change` works as in SuppressionStore.update(), but deletes nothing.
    */
-  changeEntry(
+  changeEntries(
     customer: CustomerKey,
     change: (entry: Entry) => Entry,
   ): Promise<Entry | 'changed-elsewhere'>;
 }
 
+/** Adds an unsubscribe. An earlier one stays with its date, and a damaged entry stays as it is. */
+export const withUnsubscribe = (
+  entry: Entry,
+  unsubscribedAt: Date,
+  unsubscribedVia: 'owner' | 'import',
+): Entry =>
+  entry === 'damaged' || entry?.unsubscribedAt
+    ? entry
+    : { ...entry, unsubscribedAt, unsubscribedVia };
+
 /**
- * Blocks a customer who asked the owner to stop. This is permanent, and the first date stays.
+ * Blocks a customer who asked the owner to stop, with every address she has had. Otherwise a file
+ * with an earlier address could reach her again. This is permanent, and the first dates stay.
  * It is refused when her address was changed meanwhile, because she would stay reachable there.
  */
 export const unsubscribe = (
   { customers, clock }: { customers: CurrentCustomers; clock: Clock },
   customer: CustomerKey,
-) =>
-  customers.changeEntry(customer, (entry) =>
-    entry === 'damaged' || entry?.unsubscribedAt
-      ? entry
-      : { ...entry, unsubscribedAt: clock.now(), unsubscribedVia: 'owner' },
-  );
+) => customers.changeEntries(customer, (entry) => withUnsubscribe(entry, clock.now(), 'owner'));

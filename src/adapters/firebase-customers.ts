@@ -18,6 +18,7 @@ import {
   type DocumentSnapshot,
   type Firestore,
   type Timestamp,
+  type Transaction,
 } from 'firebase/firestore';
 import {
   searchText,
@@ -29,8 +30,16 @@ import {
   type SearchField,
   type TypedCustomer,
 } from '../modules/contacts/customers.ts';
+import {
+  decideImport,
+  RECORDS_PER_STEP,
+  type ImportItem,
+  type ImportResult,
+  type ImportStore,
+  type SavedItem,
+} from '../modules/contacts/import-customers.ts';
 import { carryOver, type CustomerKey, type Entry } from '../modules/suppression/do-not-send.ts';
-import { changeDocument, toEntry } from './firebase-suppressions.ts';
+import { toEntry } from './firebase-suppressions.ts';
 import { saveTogether } from './firebase-transaction.ts';
 
 /** The saved fields that hold a name or address in the form of searchText(). */
@@ -38,25 +47,82 @@ const SEARCHED = { firstName: 'firstNameLower', lastName: 'lastNameLower', email
 /** Comes after every other character. */
 const LAST_CHARACTER = '\u{10ffff}';
 
-/** `customers/{id}` holds a customer, and `unsubscribeLinks/{code}` whom a link belongs to. */
-export class FirebaseCustomers implements CustomerStore {
+/**
+ * `customers/{id}` holds a customer, and `unsubscribeLinks/{code}` the IDs of all addresses she has
+ * had. `movedAddresses/{id}` holds the link code of the customer who moved away from an address. It
+ * is never deleted, and counts only while no customer has the address.
+ */
+export class FirebaseCustomers implements CustomerStore, ImportStore {
   readonly #database: Firestore;
 
   constructor(database: Firestore) {
     this.#database = database;
   }
 
-  add({ id, ...fields }: Customer): Promise<boolean> {
+  add(customer: Customer): Promise<boolean> {
     // Unlike a normal write, a transaction fails without a connection instead of waiting for one.
     return runTransaction(this.#database, async (transaction) => {
-      const entry = doc(this.#database, 'customers', id);
-      if ((await transaction.get(entry)).exists()) return false;
-      transaction.set(entry, { ...fields, ...searchFields(fields) });
-      transaction.set(doc(this.#database, 'unsubscribeLinks', fields.linkCode), {
-        customerIds: [id],
-      });
+      const current = await transaction.get(doc(this.#database, 'customers', customer.id));
+      // Firestore runs this again when the answer to the first run was lost. She then has her own
+      // link code already, which means that she was saved.
+      if (current.exists()) return isCurrent(current, customer);
+      this.#create(transaction, customer);
       return true;
     });
+  }
+
+  #create(transaction: Transaction, { id, ...fields }: Customer): void {
+    transaction.set(doc(this.#database, 'customers', id), { ...fields, ...searchFields(fields) });
+    transaction.set(doc(this.#database, 'unsubscribeLinks', fields.linkCode), {
+      customerIds: [id],
+    });
+  }
+
+  async saveImport(items: ImportItem[]): Promise<ImportResult[]> {
+    /** The customers that an earlier run changed. It was saved if its answer was only lost. */
+    const updated = new Set<string>();
+    const step = await saveTogether(this.#database, async (transaction) => {
+      /** Firestore also counts a record that was only read, because it checks it when saving. */
+      const records = new Set<string>();
+      const read: Read = (name, id) => {
+        records.add(`${name}/${id}`);
+        return transaction.get(doc(this.#database, name, id));
+      };
+      // A transaction must read everything before its first change.
+      const changes = await Promise.all(
+        items.map(async (item) => decideImport(item, await readItem(read, item))),
+      );
+      for (const { add } of changes) if (add) records.add(`unsubscribeLinks/${add.linkCode}`);
+      if (records.size > RECORDS_PER_STEP && items.length > 1) throw new StepTooLarge();
+
+      // Two items can block the same address, when she has had both.
+      const blocks = new Map(
+        changes.flatMap((change) => change.blocks.map(({ id, entry }) => [id, entry] as const)),
+      );
+      for (const [id, entry] of blocks) {
+        transaction.set(doc(this.#database, 'suppressions', id), entry);
+      }
+      return items.map((item, index) => {
+        const { result, add, update } = changes[index]!;
+        if (add) this.#create(transaction, add);
+        if (update) {
+          const { firstName, lastName, neutralGreeting } = update;
+          transaction.update(doc(this.#database, 'customers', item.id), {
+            firstName,
+            lastName,
+            ...searchFields(update),
+            ...(neutralGreeting && { neutralGreeting }),
+          });
+        }
+        if (result === 'updated') updated.add(item.id);
+        return result === 'unchanged' && updated.has(item.id) ? 'updated' : result;
+      });
+    }).catch((error: unknown) => {
+      if (error instanceof StepTooLarge) return undefined;
+      throw error;
+    });
+    // This happens only when many customers in one step have had several addresses.
+    return step ?? this.saveImport(items.slice(0, Math.ceil(items.length / 2)));
   }
 
   async get(id: string): Promise<Customer | undefined> {
@@ -117,6 +183,9 @@ export class FirebaseCustomers implements CustomerStore {
       // Copying everything also keeps what other tickets save with a customer, such as groups.
       transaction.set(newEntry, { ...old.data(), ...fields });
       transaction.delete(oldEntry);
+      transaction.set(doc(this.#database, 'movedAddresses', before.id), {
+        linkCode: before.linkCode,
+      });
       transaction.set(
         doc(this.#database, 'unsubscribeLinks', before.linkCode),
         { customerIds: arrayUnion(before.id, id) },
@@ -193,18 +262,55 @@ export class FirebaseCustomers implements CustomerStore {
     );
   }
 
-  changeEntry(
+  changeEntries(
     customer: CustomerKey,
     change: (entry: Entry) => Entry,
   ): Promise<Entry | 'changed-elsewhere'> {
     return saveTogether(this.#database, async (transaction) => {
+      const read: Read = (name, id) => transaction.get(doc(this.#database, name, id));
       // Firestore starts again when this record changes before everything is saved.
-      const current = await transaction.get(doc(this.#database, 'customers', customer.id));
-      if (!isCurrent(current, customer)) return 'changed-elsewhere';
-      const document = doc(this.#database, 'suppressions', customer.id);
-      return changeDocument(transaction, document, change);
+      if (!isCurrent(await read('customers', customer.id), customer)) return 'changed-elsewhere';
+      const entries = await readEntries(read, customer.id, customer.linkCode);
+      const changed = entries.map(({ id, entry }) => {
+        const after = change(entry);
+        if (after && after !== entry && after !== 'damaged') {
+          transaction.set(doc(this.#database, 'suppressions', id), after);
+        }
+        return after;
+      });
+      return changed[0];
     });
   }
+}
+
+type Read = (name: string, id: string) => Promise<DocumentSnapshot>;
+
+/** Stops a transaction that would save too much in one step. */
+class StepTooLarge extends Error {}
+
+/** Reads the entries of an address and of all others that its customer has had. It comes first. */
+async function readEntries(read: Read, id: string, linkCode: string | undefined) {
+  const link = linkCode === undefined ? undefined : await read('unsubscribeLinks', linkCode);
+  const { customerIds = [] } = (link?.data() ?? {}) as { customerIds?: string[] };
+  return Promise.all(
+    [...new Set([id, ...customerIds])].map(async (one) => ({
+      id: one,
+      entry: toEntry(await read('suppressions', one)),
+    })),
+  );
+}
+
+/** Reads only what the item needs, because the number of free reads is limited. */
+async function readItem(read: Read, { id, unsubscribedAt }: ImportItem): Promise<SavedItem> {
+  const current = await read('customers', id);
+  const customer = current.exists() ? toCustomer(current) : undefined;
+  const moved = customer ? undefined : (await read('movedAddresses', id)).data();
+  const { linkCode } = (customer ?? moved ?? {}) as Partial<CustomerKey>;
+  return {
+    customer,
+    moved: moved !== undefined,
+    entries: unsubscribedAt ? await readEntries(read, id, linkCode) : [],
+  };
 }
 
 /** False when she was deleted or moved, even if another customer has her old address by now. */
@@ -217,10 +323,8 @@ const searchFields = ({ firstName, lastName }: Pick<TypedCustomer, 'firstName' |
 });
 
 function toCustomer(entry: DocumentSnapshot): Customer {
-  const { email, firstName, lastName, linkCode, createdAt, groupIds } = entry.data() as Omit<
-    Customer,
-    'id' | 'createdAt'
-  > & { createdAt: Timestamp };
+  const { email, firstName, lastName, linkCode, createdAt, groupIds, neutralGreeting } =
+    entry.data() as Omit<Customer, 'id' | 'createdAt'> & { createdAt: Timestamp };
   return {
     id: entry.id,
     email,
@@ -229,5 +333,6 @@ function toCustomer(entry: DocumentSnapshot): Customer {
     linkCode,
     createdAt: createdAt.toDate(),
     ...(groupIds && { groupIds }),
+    ...(neutralGreeting && { neutralGreeting }),
   };
 }

@@ -35,6 +35,22 @@ export const isConflict = (combined: CombinedCustomer | Conflict): combined is C
 /** Names with the same key differ only in capitals or spaces. */
 export const nameKey = (name: string) => name.normalize('NFC').toLowerCase().replace(/\s/g, '');
 
+const canBeSame = (one: string, other: string) =>
+  one === '' || other === '' || nameKey(one) === nameKey(other);
+
+/**
+ * Fills in the missing names of a saved customer. When a name in the file contradicts hers, it can
+ * belong to someone else who shares the address, so nothing is filled in then.
+ */
+export function fillNames(saved: Names, file: Names): Names {
+  const fits =
+    canBeSame(saved.firstName, file.firstName) && canBeSame(saved.lastName, file.lastName);
+  return {
+    firstName: saved.firstName || (fits ? file.firstName : ''),
+    lastName: saved.lastName || (fits ? file.lastName : ''),
+  };
+}
+
 const hasMixedCapitals = (name: string) =>
   name !== name.toUpperCase() && name !== name.toLowerCase();
 

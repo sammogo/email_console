@@ -18,6 +18,10 @@ export function fakeServices(access = new FakeAccess(['owner@example.com'])) {
     suppressions,
     clock: new FakeClock(),
     sha256: (text: string) => Promise.resolve(createHash('sha256').update(text).digest('hex')),
-    randomBytes: (count: number) => new Uint8Array(count).fill(++calls),
+    randomBytes: (count: number) => {
+      calls += 1;
+      // A byte starts again after 255, so the first one keeps later calls apart.
+      return new Uint8Array(count).fill(calls).fill(calls ^ (calls >> 8), 0, 1);
+    },
   } satisfies Services;
 }

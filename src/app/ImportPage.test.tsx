@@ -1,17 +1,23 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { fakeError } from '../adapters/fakes/fake-error.ts';
+import { fakeServices } from '../adapters/fakes/fake-services.ts';
+import { addCustomer } from '../modules/contacts/customers.ts';
 import { ImportPage } from './ImportPage.tsx';
 
 afterEach(cleanup);
 
 const input = () => screen.getByLabelText<HTMLInputElement>('Customer file (CSV)');
 const fileWith = (text: string, name = 'customers.csv') => new File([text], name);
-const open = async (text: string, name?: string) => {
-  render(<ImportPage />);
+const open = async (text: string, name?: string, services = fakeServices()) => {
+  render(<ImportPage services={services} />);
   await userEvent.upload(input(), fileWith(text, name));
+  return services;
 };
+const importButton = () =>
+  screen.getByRole<HTMLButtonElement>('button', { name: 'Import customers' });
 const summary = async () => (await screen.findByText(/ready\. /)).textContent;
 const problems = () =>
   within(screen.getByRole('list', { name: 'Rows with a problem' }))
@@ -128,8 +134,6 @@ describe('EC-009: rows with the same address', () => {
   const openCount = () => screen.getByText(/ a choice\.$/).textContent;
   const neutralForAll = () =>
     screen.getByRole('button', { name: 'Neutral greeting for all remaining' });
-  const importButton = () =>
-    screen.getByRole<HTMLButtonElement>('button', { name: 'Import customers' });
   const NEUTRAL = 'Neutral greeting, no name in emails';
   const SHARED =
     'Email,First name,Last name,Status,Nickname\n' +
@@ -142,7 +146,7 @@ describe('EC-009: rows with the same address', () => {
     'home@home.test,Ida,,,\n' +
     'home@home.test,Ina,,,\n';
 
-  it('AC-1, AC-2: shows one customer without a question, and that nothing can be imported yet', async () => {
+  it('AC-1, AC-2: shows one customer without a question, and that nothing is saved yet', async () => {
     await open(
       'Email,First name,Last name,Status\nana@example.com,Ana,,Subscribed\nANA@example.com,ANA ,Lopez,\n' +
         'ana@example.com,,,Unsubscribed\nana@example.com,,,Subscribed',
@@ -155,10 +159,10 @@ describe('EC-009: rows with the same address', () => {
     expect(screen.getByText('Rows with the same address become one customer.')).toBeTruthy();
     expect(screen.queryByRole('radio')).toBeNull();
     expect(screen.getAllByRole('status')).toHaveLength(1);
-    expect(importButton().disabled).toBe(true);
-    expect(
-      screen.getByText('Importing is not possible yet. Nothing on this page is saved.').id,
-    ).toBe(importButton().getAttribute('aria-describedby'));
+    expect(importButton().disabled).toBe(false);
+    expect(screen.getByText('Nothing is saved until you press “Import customers”.').id).toBe(
+      importButton().getAttribute('aria-describedby'),
+    );
   });
 
   it('AC-3, AC-7: asks for a name, and shows how many addresses are open', async () => {
@@ -205,7 +209,7 @@ describe('EC-009: rows with the same address', () => {
       'Lea',
       NEUTRAL,
     ]);
-    expect(importButton().disabled).toBe(true);
+    expect(importButton().disabled).toBe(false);
   });
 
   it('forgets the choices when a name column changes, but not when the status column does', async () => {
@@ -264,6 +268,225 @@ describe('EC-009: rows with the same address', () => {
   });
 });
 
+describe('EC-010: importing', () => {
+  const result = async () =>
+    (await screen.findByText(/^(Import finished|The import st)/)).textContent;
+  const press = () => userEvent.click(importButton());
+  const THREE =
+    'Email,First name,Status\nana@example.com,Ana\nmia@example.com,Mia\nzoe@example.com,Zoe';
+  const many = (count: number) =>
+    ['Email', ...Array.from({ length: count }, (_, index) => `c${index}@example.com`)].join('\n');
+  /** What the browser does when the owner closes the page: true when it asks her first. */
+  const asksBeforeClosing = () => {
+    const event = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+
+  it('AC-1, AC-2: shows what was added, and that nothing changes the second time', async () => {
+    const services = await open(THREE);
+    await summary();
+    expect(services.customers.writes).toBe(0);
+    await press();
+    expect(await result()).toBe('Import finished: 3 added, 0 updated, 0 unchanged.');
+    expect(await services.customers.count()).toBe(3);
+    expect(screen.queryByText(/^Nothing is saved/)).toBeNull();
+    expect(importButton().getAttribute('aria-describedby')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    await press();
+    expect(await result()).toBe('Import finished: 0 added, 0 updated, 3 unchanged.');
+    expect(services.customers.writes).toBe(6);
+  });
+
+  it('AC-5: warns while no status column is chosen, but can still import', async () => {
+    const services = await open('Email,Abo\nana@example.com,Unsubscribed');
+    await summary();
+    const warning = () => screen.queryByText(/^No status column/);
+    expect(warning()?.textContent).toBe(
+      'No status column is chosen. If your file says who unsubscribed, choose that column first. Otherwise they could get emails again.',
+    );
+    expect(importButton().getAttribute('aria-describedby')).toBe(
+      'status-note elsewhere-note import-note',
+    );
+    expect(warning()?.id).toBe('status-note');
+    await press();
+    expect(await result()).toBe('Import finished: 1 added, 0 updated, 0 unchanged.');
+    expect(services.suppressions.entries.size).toBe(0);
+
+    await userEvent.selectOptions(select('Status'), 'Abo');
+    expect(warning()).toBeNull();
+    await press();
+    expect(await screen.findByText(/0 added, 1 updated, 0 unchanged/)).toBeTruthy();
+    expect(services.suppressions.entries.size).toBe(1);
+  });
+
+  it('AC-5: warns about "Unsubscribed" outside the status column, and blocks nobody', async () => {
+    const services = await open(
+      'Email,Status,Notes,Status\nana@example.com,,Unsubscribed,\n' +
+        'mia@example.com,Subscribed,,Unsubscribed\nzoe@example.com,Subscribed,,Subscribed',
+    );
+    await summary();
+    const warning = () => screen.queryByText(/“Unsubscribed” in a column/);
+    expect(warning()?.textContent).toBe(
+      '2 rows say “Unsubscribed” in a column that is not chosen as the status: “Notes”, “Status (column 4)”. This does not block anyone. If it is about emails, choose that column as the status or correct the file.',
+    );
+    expect(warning()?.id).toBe('elsewhere-note');
+    expect(importButton().getAttribute('aria-describedby')).toBe('elsewhere-note import-note');
+    await press();
+    expect(await result()).toBe('Import finished: 3 added, 0 updated, 0 unchanged.');
+    expect(services.suppressions.entries.size).toBe(0);
+
+    await userEvent.selectOptions(select('Status'), 'Status (column 4)');
+    expect(warning()?.textContent).toMatch(/^1 row says “Unsubscribed” .*: “Notes”\. /);
+    await userEvent.selectOptions(select('Status'), 'Notes');
+    expect(warning()?.textContent).toMatch(
+      /^1 row says “Unsubscribed” .*: “Status \(column 4\)”\. /,
+    );
+  });
+
+  it('AC-5: says how many addresses are blocked, and saves the chosen name', async () => {
+    const services = await open(
+      'Email,First name,Status\ninfo@example.com,Ana,Subscribed\ninfo@example.com,Mia,Unsubscribed\n' +
+        'mia@example.com,Mia,\n',
+    );
+    await summary();
+    expect(importButton().disabled).toBe(true);
+    expect(
+      screen.getByText(
+        '1 address in this file has the status “Unsubscribed”. The import blocks it, which cannot be undone.',
+      ),
+    ).toBeTruthy();
+    await userEvent.click(screen.getByRole('radio', { name: 'Mia' }));
+    await press();
+    expect(await result()).toBe('Import finished: 2 added, 0 updated, 0 unchanged.');
+    const id = await services.sha256('info@example.com');
+    expect((await services.customers.get(id))?.firstName).toBe('Mia');
+    expect([...services.suppressions.entries.keys()]).toEqual([id]);
+  });
+
+  it('AC-5: can block addresses when every row has a problem', async () => {
+    const services = await open(
+      'Email,Status\nana@example.com,,Unsubscribed\nmia@example.com,,Unsubscribed',
+    );
+    expect(await summary()).toBe('0 rows are ready. 2 rows have a problem.');
+    expect(
+      screen.getByText(
+        '2 addresses in this file have the status “Unsubscribed”. The import blocks them, which cannot be undone.',
+      ),
+    ).toBeTruthy();
+    await press();
+    expect(await result()).toBe('Import finished: 0 added, 0 updated, 0 unchanged.');
+    expect(services.suppressions.entries.size).toBe(2);
+    expect(await services.customers.count()).toBe(0);
+  });
+
+  it('shows the progress, asks before closing, and allows no other choices meanwhile', async () => {
+    const services = await open(`${many(200)}\nc1@example.com,`);
+    const save = services.customers.saveImport.bind(services.customers);
+    const waiting: (() => void)[] = [];
+    const saveImport = vi.spyOn(services.customers, 'saveImport').mockImplementation(
+      (items) =>
+        new Promise((resolve) => {
+          waiting.push(() => resolve(save(items)));
+        }),
+    );
+    await summary();
+    expect(asksBeforeClosing()).toBe(false);
+    act(() => {
+      importButton().click();
+      importButton().click();
+    });
+    expect(
+      await screen.findByText('Importing… 0 of 200 addresses are done. Keep this page open.'),
+    ).toBeTruthy();
+    expect(asksBeforeClosing()).toBe(true);
+    expect(importButton().getAttribute('aria-disabled')).toBe('true');
+    expect(input().disabled).toBe(true);
+    expect(select('Email address').closest('fieldset')?.disabled).toBe(true);
+
+    await vi.waitFor(() => expect(waiting).toHaveLength(1));
+    waiting[0]!();
+    expect(
+      await screen.findByText('Importing… 125 of 200 addresses are done. Keep this page open.'),
+    ).toBeTruthy();
+    await vi.waitFor(() => expect(waiting).toHaveLength(2));
+    waiting[1]!();
+    expect(await result()).toBe('Import finished: 200 added, 0 updated, 0 unchanged.');
+    expect(saveImport).toHaveBeenCalledTimes(2);
+    expect(asksBeforeClosing()).toBe(false);
+    expect(importButton().getAttribute('aria-disabled')).toBe('false');
+    expect(input().disabled).toBe(false);
+  });
+
+  it('still asks before closing when another screen is open during the import', async () => {
+    const services = await open(THREE);
+    let finish = () => undefined as void;
+    vi.spyOn(services.customers, 'saveImport').mockReturnValue(
+      new Promise((resolve) => {
+        finish = () => resolve(['added', 'added', 'added']);
+      }),
+    );
+    await summary();
+    await press();
+    cleanup();
+    expect(asksBeforeClosing()).toBe(true);
+    finish();
+    await vi.waitFor(() => expect(asksBeforeClosing()).toBe(false));
+  });
+
+  it.each([
+    [
+      'resource-exhausted',
+      "Today's free limit is used up. Please try again tomorrow. Nothing was charged.",
+    ],
+    [
+      'unavailable',
+      'The Email Console could not be reached. Check your internet connection and try again.',
+    ],
+  ])('AC-7: says how many were saved when it stops (%s)', async (code, message) => {
+    const services = await open(many(1400));
+    const save = services.customers.saveImport.bind(services.customers);
+    vi.spyOn(services.customers, 'saveImport')
+      .mockImplementationOnce(save)
+      .mockRejectedValueOnce(fakeError(code));
+    await summary();
+    await press();
+    expect(await result()).toBe(
+      'The import stopped. 125 of 1,400 addresses were saved: 125 added, 0 updated, 0 unchanged. You can import the same file again to save the rest. Nobody will be added twice.',
+    );
+    expect(screen.getByRole('alert').textContent).toBe(message);
+    expect(asksBeforeClosing()).toBe(false);
+
+    // From now on, everything can be saved.
+    await userEvent.upload(input(), fileWith(many(1400)));
+    await summary();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByText(/^The import stopped/)).toBeNull();
+    await press();
+    expect(await result()).toBe('Import finished: 1,275 added, 0 updated, 125 unchanged.');
+    expect(await services.customers.count()).toBe(1400);
+  });
+
+  it('AC-6: uses what is saved when the owner presses the button, not during the preview', async () => {
+    const services = await open('Email,First name,Last name\nana@example.com,ANA,Lopez');
+    await summary();
+    await addCustomer(services, { email: 'ana@example.com', firstName: 'Ana', lastName: '' });
+    await press();
+    expect(await result()).toBe('Import finished: 0 added, 1 updated, 0 unchanged.');
+    expect(await services.customers.list(50)).toMatchObject([
+      { firstName: 'Ana', lastName: 'Lopez' },
+    ]);
+  });
+
+  it('warns when the first row is a customer instead of headings', async () => {
+    await open(' Ana@example.com ,Ana\nmia@example.com,Mia');
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'The first row of this file holds an email address instead of headings, so that row will not be imported. Add a row with headings above it and choose the file again.',
+    );
+  });
+});
+
 describe('EC-008 AC-7: refused files', () => {
   const large = `Email\n${'ana@example.com\n'.repeat(10_001)}`;
   it.each([
@@ -304,7 +527,7 @@ describe('choosing a file', () => {
   });
 
   it('forgets the last choice, so that a corrected file can be chosen again', () => {
-    render(<ImportPage />);
+    render(<ImportPage services={fakeServices()} />);
     const reset = vi.spyOn(input(), 'value', 'set');
     fireEvent.click(input());
     expect(reset).toHaveBeenCalledExactlyOnceWith('');
@@ -320,7 +543,7 @@ describe('choosing a file', () => {
   it('can try again when the file cannot be read', async () => {
     const file = fileWith('Email\nana@example.com');
     vi.spyOn(file, 'arrayBuffer').mockRejectedValueOnce(new Error('ana@example.com'));
-    render(<ImportPage />);
+    render(<ImportPage services={fakeServices()} />);
     await userEvent.upload(input(), file);
     expect((await screen.findByRole('alert')).textContent).toBe(
       'Something went wrong. Reload the page and try again.',

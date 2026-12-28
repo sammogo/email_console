@@ -1,4 +1,5 @@
 /** Reads a file with customers and finds its mistakes. It saves nothing. */
+import { cleanAddress, isValidAddress } from '../suppression/address.ts';
 import type { ColumnName, Columns } from './columns.ts';
 import { isBlank, readCsv } from './csv.ts';
 import { cleanCustomer, type TypedCustomer } from './customers.ts';
@@ -52,6 +53,10 @@ export async function readCustomerFile(
     },
   };
 }
+
+/** True when the first row holds an address, so that a customer was read as the headings. */
+export const hasNoHeadings = ({ headings }: CustomerFile): boolean =>
+  headings.some((heading) => isValidAddress(cleanAddress(heading)));
 
 export interface ReadyRow extends TypedCustomer {
   number: number;

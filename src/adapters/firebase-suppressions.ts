@@ -38,7 +38,7 @@ export class FirebaseSuppressions implements SuppressionStore {
 }
 
 /** Changes a do-not-send entry as a part of a transaction. */
-export async function changeDocument(
+async function changeDocument(
   transaction: Transaction,
   document: DocumentReference,
   change: (entry: Entry) => Entry,

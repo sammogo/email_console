@@ -11,15 +11,27 @@ import {
   type Conflict,
   type Names,
 } from '../modules/suppression/same-address.ts';
+import { SaveImport, type Elsewhere } from './SaveImport.tsx';
+import type { Import } from './use-import.ts';
 
 const SHOWN_CUSTOMERS = 20;
 type Choices = ReadonlyMap<string, Choice>;
+
+interface Props {
+  rows: ReadyRow[];
+  /** The addresses that the file blocks. Some can be in none of the rows. */
+  unsubscribed: ReadonlySet<string>;
+  /** Whether a status column is chosen. */
+  hasStatus: boolean;
+  elsewhere: Elsewhere;
+  saving: Import;
+}
 
 /**
  * Shows the customers that the rows become, and asks for a name where rows disagree. The choices
  * belong to the names in these rows, so give this another `key` when the names can be different.
  */
-export function CombinedRows({ rows }: { rows: ReadyRow[] }) {
+export function CombinedRows({ rows, unsubscribed, hasStatus, elsewhere, saving }: Props) {
   const [choices, setChoices] = useState<Choices>(new Map());
   const combined = combineRows(rows);
   const conflicts = combined.filter(isConflict);
@@ -40,6 +52,7 @@ export function CombinedRows({ rows }: { rows: ReadyRow[] }) {
               key={conflict.email}
               conflict={conflict}
               chosen={choices.get(conflict.email)}
+              disabled={saving.busy}
               choose={(choice) => choose([conflict], choice)}
             />
           ))}
@@ -55,10 +68,14 @@ export function CombinedRows({ rows }: { rows: ReadyRow[] }) {
       )}
       {customers.length > 0 && <Customers customers={customers} choices={choices} />}
       {conflicts.length > 0 && <p role="status">{openText(open.length)}</p>}
-      <button type="button" disabled aria-describedby="import-note">
-        Import customers
-      </button>
-      <p id="import-note">Importing is not possible yet. Nothing on this page is saved.</p>
+      <SaveImport
+        saving={saving}
+        customers={customers}
+        unsubscribed={unsubscribed}
+        hasStatus={hasStatus}
+        elsewhere={elsewhere}
+        ready={open.length === 0}
+      />
     </>
   );
 }
@@ -80,16 +97,17 @@ function nameLabel(name: Names, names: Names[]) {
 interface ConflictProps {
   conflict: Conflict;
   chosen: Choice | undefined;
+  disabled: boolean;
   choose: (choice: Choice) => void;
 }
 
-function ConflictChoice({ conflict: { email, names }, chosen, choose }: ConflictProps) {
+function ConflictChoice({ conflict: { email, names }, chosen, disabled, choose }: ConflictProps) {
   const options: [Choice, string][] = [
     ...names.map((name, index): [Choice, string] => [index, nameLabel(name, names)]),
     ['neutral', 'Neutral greeting'],
   ];
   return (
-    <fieldset>
+    <fieldset disabled={disabled}>
       <legend>{email}</legend>
       {options.map(([choice, label]) => (
         <label key={choice} className="choice">

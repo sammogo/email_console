@@ -8,6 +8,7 @@ import {
   readEntry,
   undoBounced,
   unsubscribe as unsubscribeCustomer,
+  withUnsubscribe,
   type CurrentCustomers,
   type Suppression,
 } from './do-not-send.ts';
@@ -99,13 +100,25 @@ describe('EC-007 AC-4: carrying the reasons over to a new address', () => {
   });
 });
 
+describe('EC-010 AC-3, AC-5: unsubscribing by a file', () => {
+  const imported = { unsubscribedAt: LATER, unsubscribedVia: 'import' };
+  it.each([
+    ['blocks an address', undefined, imported],
+    ['keeps a bounce', bounced, { ...bounced, ...imported }],
+    ['keeps the first unsubscribe', unsubscribed, unsubscribed],
+    ['leaves a damaged entry as it is', 'damaged' as const, 'damaged'],
+  ])('%s', (_name, entry, expected) => {
+    expect(withUnsubscribe(entry, LATER, 'import')).toStrictEqual(expected);
+  });
+});
+
 describe('changing the list', () => {
   const setUp = (entry?: Suppression | 'damaged') => {
     const suppressions = new FakeSuppressions();
     if (entry) suppressions.entries.set('ana-id', entry);
     const clock = new FakeClock(LATER.toISOString());
     const customers: CurrentCustomers = {
-      changeEntry: ({ id }, change) => suppressions.update(id, change),
+      changeEntries: ({ id }, change) => suppressions.update(id, change),
     };
     return { suppressions, clock, customers };
   };
