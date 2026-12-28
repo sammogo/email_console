@@ -24,8 +24,8 @@ const ENV_FILE = /(^|[\s/\\'"=:])\.env(?=$|[\s'";|&)])/i;
 /** Actions only the project owner may take. */
 const OWNER_ONLY: { pattern: RegExp; reason: string; agentsOnly?: true }[] = [
   {
-    pattern: /\bticket(\.ts)?(\s+--)?\s+(approve|unblock)\b/,
-    reason: 'Only the project owner approves or unblocks tickets.',
+    pattern: /\bticket(\.ts)?(\s+--)?\s+approve\b/,
+    reason: 'Only the project owner approves tickets.',
     agentsOnly: true,
   },
   {
@@ -75,10 +75,10 @@ const ROLE_COMMANDS: Record<Role, RegExp[]> = {
   developer: [/^npm (install|i|uninstall|ci)\b/],
   qa: [/^npx playwright test\b/],
   orchestrator: [
-    /^npm run (--silent |-s )?ticket -- (start|submit|pass|fail)\b/,
+    /^npm run (--silent |-s )?ticket -- (start|submit|pass|fail|unblock|revise)\b/,
     /^npm run (--silent |-s )?role -- /,
     /^git (switch|add|commit|merge)\b/,
-    /^git checkout ticket\/[A-Z]+-\d+ -- harness\/tickets\.json$/,
+    /^git checkout (ticket\/[A-Z]+-\d+|integration) -- harness\/tickets\.json$/,
   ],
 };
 

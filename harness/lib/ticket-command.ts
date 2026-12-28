@@ -8,7 +8,6 @@ export interface CommandContext {
   trackerPath: string;
   evidence: () => tracking.Evidence;
   now: () => string;
-  /** True only when a person is typing in a terminal. */
   /** False in an unattended run, where nobody can give an approval. */
   mayApprove: boolean;
 }
@@ -20,10 +19,11 @@ const HELP = `Usage: npm run ticket -- <command> [ticket] [reason]
   submit <id>          Hand over to QA (needs passing gates)
   pass <id>            Finish the ticket (needs passing full gates)
   fail <id> <reason>   Send back; the third failure blocks the ticket
+  unblock <id> <plan>  Try a blocked ticket again with a new approach
+  revise <id> <reason> Continue with an approved ticket after correcting its text
 Only when the project owner says so:
   approve <id>...      Approve one or more tickets
-  approve all          Approve every draft without a blocking question
-  unblock <id>         Let a blocked ticket continue`;
+  approve all          Approve every draft without a blocking question`;
 
 export function loadTracker(path: string): tracking.Tracker {
   if (!existsSync(path)) return {};
@@ -64,11 +64,6 @@ export function runTicketCommand(args: readonly string[], context: CommandContex
       .filter((ticket) => tracking.statusOf(tracker, ticket) === 'draft')
       .filter(({ blockingQuestions }) => blockingQuestions.length === 0)
       .map((ticket) => ticket.id);
-  const requireOwner = () => {
-    if (!mayApprove) {
-      throw new tracking.TicketError(`Only the project owner can ${command} a ticket.`);
-    }
-  };
 
   switch (command) {
     case 'list':
@@ -87,7 +82,9 @@ export function runTicketCommand(args: readonly string[], context: CommandContex
     case 'fail':
       return save(tracking.fail(tracker, find(id), words.join(' '), now()), id);
     case 'approve': {
-      requireOwner();
+      if (!mayApprove) {
+        throw new tracking.TicketError('Only the project owner can approve a ticket.');
+      }
       const ids = id === 'all' ? findApprovable() : [id, ...words];
       if (ids.length === 0) return 'There is no draft to approve.';
       const approved = ids.reduce(
@@ -96,9 +93,12 @@ export function runTicketCommand(args: readonly string[], context: CommandContex
       );
       return save(approved, ...ids);
     }
-    case 'unblock':
-      requireOwner();
-      return save(tracking.unblock(tracker, find(id), now()), id);
+    case 'unblock': {
+      const limit = mayApprove ? Infinity : tracking.MAX_UNBLOCKS;
+      return save(tracking.unblock(tracker, find(id), words.join(' '), now(), limit), id);
+    }
+    case 'revise':
+      return save(tracking.revise(tracker, find(id), words.join(' '), now()), id);
     default:
       return HELP;
   }

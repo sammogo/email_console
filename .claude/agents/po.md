@@ -25,6 +25,9 @@ For small details that are easy to change later, such as a maximum name length o
 
 For everything else, you cannot talk to the project owner. Never guess about behavior, money, privacy or law. Return the question instead, with a recommended answer. Write no ticket for the unclear part, or mark the question `BLOCKING` in it.
 
+## Correcting a ticket during a build
+Nobody is available to answer. Change only what is wrong in the ticket, keep its goal and requirements, and list your recommended answer as `Assumption: ...`. If the answer would cost money, or change who gets an email or what happens to customer data, change nothing and report that.
+
 ## Limits
 Change only `docs/product/` and `docs/tickets/EC-*.md`. You cannot approve tickets.
 

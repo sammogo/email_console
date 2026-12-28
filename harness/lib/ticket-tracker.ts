@@ -21,6 +21,8 @@ export interface Evidence {
 }
 
 export const MAX_FAILURES = 3;
+/** How often an unattended run may unblock the same ticket, so that it cannot go on forever. */
+export const MAX_UNBLOCKS = 2;
 
 export class TicketError extends Error {}
 
@@ -105,9 +107,34 @@ export function fail(tracker: Tracker, ticket: Ticket, reason: string, at: strin
   return move(tracker, ticket, status, at, reason.trim(), failures);
 }
 
-export function unblock(tracker: Tracker, ticket: Ticket, at: string): Tracker {
+/** Starts a blocked ticket again with another approach. */
+export function unblock(
+  tracker: Tracker,
+  ticket: Ticket,
+  approach: string,
+  at: string,
+  limit: number,
+): Tracker {
   requireStatus(tracker, ticket, 'blocked');
-  return move(tracker, ticket, 'in_progress', at, 'Unblocked by the project owner.', 0);
+  if (!approach.trim()) throw new TicketError('Explain the new approach.');
+  const blocks = tracker[ticket.id]!.history.filter(({ status }) => status === 'blocked').length;
+  if (blocks > limit) {
+    throw new TicketError(`${ticket.id} was unblocked ${limit} times. Report it and continue.`);
+  }
+  return move(tracker, ticket, 'in_progress', at, `Unblocked: ${approach.trim()}`, 0);
+}
+
+/** Keeps the approval of a ticket whose text was corrected during the build. */
+export function revise(tracker: Tracker, ticket: Ticket, correction: string, at: string): Tracker {
+  if (!tracker[ticket.id]) {
+    throw new TicketError(`${ticket.id} was never approved by the project owner.`);
+  }
+  requireStatus(tracker, ticket, 'draft');
+  if (!correction.trim()) throw new TicketError('Explain what was corrected.');
+  if (ticket.blockingQuestions.length > 0) {
+    throw new TicketError(`Answer this first: ${ticket.blockingQuestions.join(' ')}`);
+  }
+  return move(tracker, ticket, 'approved', at, `Corrected: ${correction.trim()}`, 0);
 }
 
 function unfinishedDependencies(
