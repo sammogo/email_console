@@ -174,8 +174,8 @@ describe('EC-008 AC-2: separators', () => {
   });
 
   it('takes the comma when neither the rows nor the headings settle it', () => {
-    expect(fields('Email;Name, first\nana@example.com')).toEqual([
-      ['Email;Name', ' first'],
+    expect(fields('Contact;Name, first\nana@example.com')).toEqual([
+      ['Contact;Name', ' first'],
       ['ana@example.com'],
     ]);
   });
@@ -229,6 +229,101 @@ describe.each([',', ';', '\t'])('EC-008 AC-2: plain headings separated by %j', (
       ['ana@example.com', 'Family:\nmia@example.org\nzoe@example.org\nCall first'],
     ];
     expect(fields(write(rows))).toEqual(rows);
+  });
+});
+
+describe.each([',', ';', '\t'])('EC-008 AC-2: one column, with %j in the rows', (inRow) => {
+  it('keeps it in its field, and still reads quotation marks', () => {
+    const text = `Email\nana@example.com${inRow}Ana\n"Mia${inRow} ""Mimi""\nStone"\nzoe@example.com`;
+    expect(fields(text)).toEqual([
+      ['Email'],
+      [`ana@example.com${inRow}Ana`],
+      [`Mia${inRow} "Mimi"\nStone`],
+      ['zoe@example.com'],
+    ]);
+  });
+
+  it('does the same when the only heading holds it inside quotation marks', () => {
+    expect(fields(`"Email${inRow} work"\nana@example.com${inRow}Ana`)).toEqual([
+      [`Email${inRow} work`],
+      [`ana@example.com${inRow}Ana`],
+    ]);
+  });
+});
+
+// No text in these files holds the separator of its own file, so none needs quotation marks.
+describe.each([
+  [',', ';', '\t'],
+  [',', '\t', ';'],
+  [';', ',', '\t'],
+  [';', '\t', ','],
+  ['\t', ',', ';'],
+  ['\t', ';', ','],
+])('EC-008: a file separated by %j that also holds %j', (separator, other, third) => {
+  const write = (rows: string[][]) => rows.map((row) => row.join(separator)).join('\n');
+
+  it('AC-2: uses the only separator between the headings, whatever the rows hold', () => {
+    const rows = [
+      ['Email', 'Name'],
+      [`ana@example.com${other}Ana`],
+      [`mia@example.com${other}Mia${third}mia@example.org`],
+    ];
+    expect(fields(write(rows))).toEqual(rows);
+  });
+
+  it('AC-2: does not choose a separator that is only inside a quoted heading', () => {
+    const text = `"Name${other} first"${separator}Contact\nAna${other}ana@example.com`;
+    expect(fields(text)).toEqual([
+      [`Name${other} first`, 'Contact'],
+      [`Ana${other}ana@example.com`],
+    ]);
+  });
+
+  it.each([
+    ['no rows', []],
+    ['only an address', [['ana@example.com']]],
+    ['addresses only with the other separator', [['ana@', `a${other}mia@example.org${other}b`]]],
+  ])('AC-8: uses the one that gives an address heading, with %s', (_, rows) => {
+    for (const headings of [
+      ['Email', `Name${other} first`],
+      [`Name${other} first`, 'E-mail'],
+      ['Email address', `Notes${other}tags${third}more${other}last`],
+      // Here a quotation mark after the other separator is an ordinary character.
+      [`Size${other}"big"`, 'Email', 'Town'],
+    ]) {
+      expect(fields(write([headings, ...rows]))).toEqual([headings, ...rows]);
+    }
+  });
+
+  describe('when the headings do not settle it', () => {
+    it.each([
+      ['complete addresses', [['ana@example.com', `Lopez${other} Ana`]]],
+      ['as many fields as headings', [['ana@', 'Ana']]],
+    ])('looks for %s in the rows', (_, rows) => {
+      const file = [['Contact', `Name${other} first`], ...rows];
+      expect(fields(write(file))).toEqual(file);
+    });
+
+    it('takes the most frequent one when the rows say nothing', () => {
+      const rows = [['Contact', 'Town', `Name${other} first`]];
+      expect(fields(write(rows))).toEqual(rows);
+    });
+
+    it('looks at the rows when several give an address heading', () => {
+      const rows = [
+        [`Email${other}1`, 'Email'],
+        ['old', 'ana@example.com'],
+      ];
+      expect(fields(write(rows))).toEqual(rows);
+    });
+
+    it('never takes one that is only in the rows', () => {
+      const rows = [
+        ['Contact', 'Town', `Name${other} first`],
+        [`ana@example.com${third}Ana${third}Rome`],
+      ];
+      expect(fields(write(rows))).toEqual(rows);
+    });
   });
 });
 

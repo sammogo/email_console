@@ -1,6 +1,9 @@
 /** Reads a file with customers and finds its mistakes. It saves nothing. */
+import type { ColumnName, Columns } from './columns.ts';
 import { isBlank, readCsv } from './csv.ts';
 import { cleanCustomer, type TypedCustomer } from './customers.ts';
+
+export { chooseColumns, type ColumnName, type Columns } from './columns.ts';
 
 export const MAX_FILE_ROWS = 10_000;
 const MAX_BYTES = 5 * 1024 * 1024;
@@ -47,39 +50,6 @@ export async function readCustomerFile(
       rows: rows.map(({ number, fields }) => ({ number, fields })),
       unreadable: text.includes('\uFFFD'),
     },
-  };
-}
-
-export type ColumnName = keyof TypedCustomer | 'status';
-/** The position of each column in the file, or undefined when the file does not have it. */
-export type Columns = Record<ColumnName, number | undefined>;
-
-/** In lower-case letters, without spaces, digits and punctuation. */
-const KNOWN_HEADINGS: Record<ColumnName, string[]> = {
-  email: ['email', 'emailaddress', 'mail'],
-  firstName: ['firstname', 'givenname', 'forename'],
-  lastName: ['lastname', 'surname', 'familyname'],
-  status: [
-    'status',
-    'emailstatus',
-    'emailsubscriptionstatus',
-    'subscriptionstatus',
-    'subscriberstatus',
-  ],
-};
-
-/** Recognizes the columns by their headings. When several fit, it takes the first. */
-export function chooseColumns(headings: string[]): Columns {
-  const simple = headings.map((heading) => heading.toLowerCase().replace(/[^\p{L}]/gu, ''));
-  const find = (name: ColumnName) => {
-    const index = simple.findIndex((heading) => KNOWN_HEADINGS[name].includes(heading));
-    return index === -1 ? undefined : index;
-  };
-  return {
-    email: find('email'),
-    firstName: find('firstName'),
-    lastName: find('lastName'),
-    status: find('status'),
   };
 }
 

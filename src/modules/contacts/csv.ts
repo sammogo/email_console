@@ -1,5 +1,6 @@
 /** Reads the text of a CSV file. */
 import { cleanAddress, isValidAddress } from '../suppression/address.ts';
+import { chooseColumns } from './columns.ts';
 
 export interface CsvRecord {
   /** The exact texts, without the quotation marks around them. */
@@ -67,25 +68,38 @@ function firstRows(text: string, separators: string[], limit: number): FoundReco
 
 const isAddress = (field: string) => isValidAddress(cleanAddress(field));
 
+/** Reads the headings as in a file with this separator, where the others are ordinary characters. */
+const givesAddressHeading = (text: string, separator: string) =>
+  firstRows(text, [separator], 1).some(({ fields }) => chooseColumns(fields).email !== undefined);
+
 /**
- * Finds the separator with the best evidence. Later evidence counts only when the earlier is equal:
+ * Finds the separator that ends the fields, or none when the file has one column. Only separators
+ * between the headings can be chosen, and the rows count only when the headings do not settle it.
+ */
+function findSeparator(text: string): string[] {
+  // Every separator ends a field here, so that a quotation mark after any of them opens a quoted
+  // text. Separators inside quoted headings are then never found.
+  const betweenHeadings = firstRows(text, SEPARATORS, 1).flatMap(({ found }) => found);
+  const kinds = SEPARATORS.filter((separator) => betweenHeadings.includes(separator));
+  if (kinds.length < 2) return kinds;
+  const withAddress = kinds.filter((separator) => givesAddressHeading(text, separator));
+  return withAddress.length === 1 ? withAddress : [guessFromRows(text, kinds, betweenHeadings)];
+}
+
+/**
+ * Takes the separator with the best evidence. Later evidence counts only when the earlier is equal:
  * 1. Rows with a complete address in a field. A wrong separator leaves other texts attached to it.
  * 2. Rows with as many fields as there are headings.
  * 3. How often it stands between the headings. After that, the order of SEPARATORS decides.
  */
-function findSeparator(text: string): string {
-  // Every separator ends a field here, so that a quotation mark after any of them opens a quoted
-  // text. Separators inside quoted headings are then never counted.
-  const betweenHeadings = firstRows(text, SEPARATORS, 1).flatMap(({ found }) => found);
-  const evidence = SEPARATORS.map((separator) => {
+function guessFromRows(text: string, kinds: string[], betweenHeadings: string[]): string {
+  const evidence = kinds.map((separator) => {
     const [headings, ...rows] = firstRows(text, [separator], SAMPLE_ROWS + 1);
-    const width = headings?.fields.length ?? 0;
     return {
       separator,
       counts: [
         rows.filter(({ fields }) => fields.some(isAddress)).length,
-        // One heading means that the separator is not there, so equal rows say nothing about it.
-        width > 1 ? rows.filter(({ fields }) => fields.length === width).length : 0,
+        rows.filter(({ fields }) => fields.length === headings?.fields.length).length,
         betweenHeadings.filter((one) => one === separator).length,
       ],
     };
@@ -98,6 +112,6 @@ function findSeparator(text: string): string {
 
 /** Finds out itself whether commas, semicolons or tabs separate the fields. */
 export function readCsv(text: string): CsvRecord[] {
-  const records = readRecords(text, [findSeparator(text)]);
+  const records = readRecords(text, findSeparator(text));
   return Array.from(records, ({ fields, closed }) => ({ fields, closed }));
 }
