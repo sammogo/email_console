@@ -1,7 +1,7 @@
 // Usage: node harness/bin/with-emulators.ts "<command>"
 // Runs a command while the local Firebase emulators are running.
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { delimiter, resolve } from 'node:path';
 
 const portable = [resolve('.tools/jre/bin'), resolve('.tools/jre/Contents/Home/bin')];
@@ -16,5 +16,7 @@ if (spawnSync('java', ['-version'], { env }).status !== 0) {
   process.exit(1);
 }
 const command = `npx firebase emulators:exec --project demo-email-console --only auth,firestore "${process.argv[2]}"`;
-const { status } = spawnSync(command, { env, shell: true, stdio: 'inherit' });
+// VS Code can start in "c:" instead of "C:", which breaks Vitest.
+const cwd = realpathSync.native('.');
+const { status } = spawnSync(command, { env, cwd, shell: true, stdio: 'inherit' });
 process.exit(status ?? 1);
