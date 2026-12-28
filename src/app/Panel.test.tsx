@@ -1,0 +1,85 @@
+// @vitest-environment jsdom
+import { act, cleanup, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { FakeAccess } from '../adapters/fakes/fake-access.ts';
+import { fakeError } from '../adapters/fakes/fake-error.ts';
+import { Panel } from './Panel.tsx';
+
+const OWNER = 'owner@example.com';
+
+beforeEach(() => window.history.replaceState(null, '', '/'));
+afterEach(cleanup);
+
+const open = (hash: string, access = new FakeAccess([OWNER])) => {
+  window.history.replaceState(null, '', `/${hash}`);
+  return render(<Panel address={OWNER} access={access} />);
+};
+const goTo = (hash: string) =>
+  act(() => {
+    window.history.replaceState(null, '', `/${hash}`);
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+  });
+const heading = () => screen.getByRole('heading', { level: 1 }).textContent;
+const menu = () => within(screen.getByRole('navigation', { name: 'Menu' })).getAllByRole('link');
+const current = () =>
+  menu()
+    .filter((link) => link.getAttribute('aria-current') === 'page')
+    .map(({ textContent }) => textContent);
+
+it('lists every screen in the menu', () => {
+  open('');
+  expect(menu().map((link) => [link.textContent, link.getAttribute('href')])).toEqual([
+    ['Home', '#/'],
+    ['Customers', '#/customers'],
+    ['Groups', '#/groups'],
+    ['Templates', '#/templates'],
+    ['Campaigns', '#/campaigns'],
+    ['Settings', '#/settings'],
+  ]);
+});
+
+it.each([
+  ['', 'Home'],
+  ['#/', 'Home'],
+  ['#/customers', 'Customers'],
+  ['#/groups', 'Groups'],
+  ['#/templates', 'Templates'],
+  ['#/campaigns', 'Campaigns'],
+  ['#/settings', 'Settings'],
+])('opens the address "%s" as %s and marks it in the menu', (hash, name) => {
+  open(hash);
+  expect(heading()).toBe(name);
+  expect(current()).toEqual([name]);
+  expect(screen.getByText('Coming soon')).toBeTruthy();
+});
+
+it('follows the address until it closes', () => {
+  const stop = vi.spyOn(window, 'removeEventListener');
+  const { unmount } = open('#/groups');
+  goTo('#/settings');
+  expect(heading()).toBe('Settings');
+  expect(document.title).toBe('Settings · Email Console');
+  goTo('#/groups');
+  expect(heading()).toBe('Groups');
+  unmount();
+  expect(stop.mock.calls.filter(([name]) => name === 'hashchange')).toHaveLength(1);
+});
+
+it('offers a way back to Home from an unknown address', () => {
+  open('#/nothing-here');
+  expect(heading()).toBe('Page not found');
+  expect(current()).toEqual([]);
+  expect(screen.queryByText('Coming soon')).toBeNull();
+  expect(screen.getByRole('link', { name: 'Back to Home' }).getAttribute('href')).toBe('#/');
+});
+
+it('explains when signing out fails', async () => {
+  const access = new FakeAccess([OWNER]);
+  vi.spyOn(access, 'signOut').mockRejectedValue(fakeError('internal'));
+  open('', access);
+  await userEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+  expect(screen.getByRole('alert').textContent).toBe(
+    'Something went wrong. Reload the page and try again.',
+  );
+});

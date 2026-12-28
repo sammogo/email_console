@@ -1,11 +1,12 @@
-/** Shows that something is loading, or offers to try again after a failure. */
-export function Waiting({ failed, retry }: { failed: boolean; retry: () => void }) {
-  if (!failed) return <p role="status">Loading…</p>;
+import { ErrorMessage, Loading } from './parts.tsx';
+import type { Unfinished } from './use-task.ts';
+
+/** Shows that a task is loading, or explains its failure and offers to try again. */
+export function Waiting({ outcome, retry }: { outcome: Unfinished; retry: () => void }) {
+  if (outcome.status === 'loading') return <Loading />;
   return (
     <>
-      <p role="alert">
-        The Email Console could not be reached. Check your internet connection and try again.
-      </p>
+      <ErrorMessage error={outcome.error} />
       <button type="button" onClick={retry}>
         Try again
       </button>

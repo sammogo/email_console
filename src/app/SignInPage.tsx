@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import type { Access } from '../modules/access/access.ts';
+import { ErrorMessage } from './parts.tsx';
 
 export function SignInPage({ access }: { access: Access }) {
-  const [failed, setFailed] = useState(false);
+  const [error, setError] = useState<unknown>();
+  // A second press must work, because it opens the Google window again when it was lost.
   const attempt = (signingIn: Promise<void>) => {
-    setFailed(false);
-    signingIn.catch(() => setFailed(true));
+    setError(undefined);
+    signingIn.catch(setError);
   };
 
   return (
@@ -17,11 +19,11 @@ export function SignInPage({ access }: { access: Access }) {
           Sign in with Google
         </button>
       )}
-      {failed && (
-        <p role="alert">
-          Signing in did not work. Check your internet connection, allow pop-ups for this page and
-          try again.
-        </p>
+      {error !== undefined && (
+        <ErrorMessage
+          error={error}
+          unknown="Signing in did not work. Check your internet connection, allow pop-ups for this page and try again."
+        />
       )}
     </>
   );

@@ -3,6 +3,7 @@ import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FakeAccess } from '../adapters/fakes/fake-access.ts';
+import { fakeError } from '../adapters/fakes/fake-error.ts';
 import { App } from './App.tsx';
 
 const OWNER = 'owner@example.com';
@@ -83,15 +84,37 @@ describe('signing in', () => {
 
   it('explains a failed sign-in, and forgets it at the next try', async () => {
     const access = new FakeAccess([OWNER]);
-    access.offline = true;
+    const signIn = vi.spyOn(access, 'signIn').mockRejectedValue(new Error('Window blocked.'));
     open(access);
     await signInAs(OWNER);
     expect((await screen.findByRole('alert')).textContent).toBe(SIGN_IN_FAILED);
 
-    vi.spyOn(access, 'signIn').mockResolvedValue();
+    signIn.mockResolvedValue();
     await press('Sign in for testing');
     expect(screen.queryByRole('alert')).toBeNull();
   });
+
+  it('EC-003 AC-5: explains a lost connection while signing in', async () => {
+    const access = new FakeAccess([OWNER]);
+    access.offline = true;
+    open(access);
+    await signInAs(OWNER);
+    expect((await screen.findByRole('alert')).textContent).toBe(CONNECTION_FAILED);
+  });
+});
+
+it('EC-003 AC-6: an address in an error reaches neither the screen nor the console', async () => {
+  const levels = ['log', 'info', 'warn', 'error', 'debug'] as const;
+  const consoles = levels.map((level) => vi.spyOn(console, level).mockImplementation(() => {}));
+  const access = new FakeAccess([OWNER]);
+  await access.signIn(OWNER);
+  vi.spyOn(access, 'isApproved').mockRejectedValue(new Error('Cannot read ana@example.com'));
+  open(access);
+  expect((await screen.findByRole('alert')).textContent).toBe(
+    'Something went wrong. Reload the page and try again.',
+  );
+  expect(document.body.textContent).not.toContain('ana@example.com');
+  expect(consoles.flatMap((spy) => spy.mock.calls)).toEqual([]);
 });
 
 describe('without a connection', () => {
@@ -112,7 +135,7 @@ describe('without a connection', () => {
   it('can try again to start', async () => {
     const connect = vi
       .fn()
-      .mockRejectedValueOnce(new Error('No connection.'))
+      .mockRejectedValueOnce(fakeError('unavailable'))
       .mockResolvedValue({ access: new FakeAccess([OWNER]) });
     render(<App connect={connect} />);
     expect((await screen.findByRole('alert')).textContent).toBe(CONNECTION_FAILED);

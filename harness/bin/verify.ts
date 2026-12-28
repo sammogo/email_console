@@ -1,7 +1,7 @@
 // Usage: node harness/bin/verify.ts [--full]
 // Runs every quality gate and saves the result for the ticket tracker.
 import { spawn } from 'node:child_process';
-import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { report, runChecks, summarize, type Check, type CommandResult } from '../lib/checks.ts';
 import { codeFingerprint } from '../lib/workspace.ts';
 
@@ -32,6 +32,9 @@ const run = (command: string) =>
     child.stderr.on('data', (data: Buffer) => (output += data.toString()));
     child.on('close', (code) => resolve({ ok: code === 0, output }));
   });
+
+// The report of an earlier failed browser test contains generated code, which would fail Lint.
+rmSync('playwright-report', { recursive: true, force: true });
 
 const before = codeFingerprint('.');
 const results = await runChecks(quick, run, 4, Date.now);
