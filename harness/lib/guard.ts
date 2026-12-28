@@ -16,7 +16,7 @@ export interface Decision {
 }
 
 const PRIVATE =
-  /clients\.csv|Darina-private|(^|[\s/\\'"=:])\.env(?!\.example\b)(\.\w+)?(?=$|[\s'";|&)])|service-?account[^\s/\\]*\.json|\.clasprc|client_secret|\.(pem|p12)\b/i;
+  /(^|[\s/\\'"=:])\.env(?!\.example\b)(\.\w+)?(?=$|[\s'";|&)])|service-?account[^\s/\\]*\.json|\.clasprc|client_secret|\.(pem|p12)\b/i;
 
 /** Actions only the project owner may take. */
 const OWNER_ONLY: { pattern: RegExp; reason: string }[] = [
@@ -125,7 +125,7 @@ export function guard({ tool, input, role, root }: ToolCall): Decision | undefin
   if (
     PRIVATE.test(`${path}\n${command}\n${text('glob')}\n${tool === 'Glob' ? text('pattern') : ''}`)
   ) {
-    return deny('Customer data and secrets are off limits. Use made-up data in tests/fixtures/.');
+    return deny('Secrets are off limits.');
   }
   const owner = OWNER_ONLY.find(({ pattern }) => pattern.test(command));
   if (owner) return { decision: role ? 'deny' : 'ask', reason: owner.reason };

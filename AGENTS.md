@@ -35,7 +35,7 @@ Read [ARCHITECTURE.md](ARCHITECTURE.md) before changing code in `src/`.
 1. **Work from an approved ticket.** Build what it says and nothing more. If it is unclear, stop and say so.
 2. **Unit tests sit next to the code** as `name.test.ts`. Every file needs 100% coverage, and every test needs a real `expect`.
 3. **Never weaken a gate.** No coverage-ignore comments, skipped tests, hidden type errors or changed limits.
-4. **Never use real customer data.** Make up names and use `example.com` addresses. Do not look for the real customer list.
+4. **Never copy real customer data into the project.** You may read `../Darina-private/clients.csv` to understand the requirements. Its names, emails and phone numbers must never appear in code, tests, tickets, docs or commits, because this repository is public. Use made-up names and `example.com` addresses, and describe the list with totals only.
 5. **Never contact real services.** Use the fakes and the local emulators. Do not push, deploy or send email.
 6. **Stay free.** Do not add anything that needs a payment card, such as Firebase Functions.
 7. **Report honestly.** Give the command you ran and its real result, including failures.

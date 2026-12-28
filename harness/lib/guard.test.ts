@@ -7,24 +7,20 @@ const call = (tool: string, input: Record<string, unknown>, role?: Role) =>
   guard({ tool, input, role, root: ROOT });
 const bash = (command: string, role?: Role) => call('Bash', { command }, role);
 
-const PRIVATE = 'Customer data and secrets are off limits. Use made-up data in tests/fixtures/.';
+const PRIVATE = 'Secrets are off limits.';
 const SIMPLE = 'Use one simple command. To change a file, use the Edit or Write tool.';
 
-describe('customer data and secrets', () => {
+describe('secrets', () => {
   it.each([
-    ['Read', { file_path: 'C:\\Users\\Someone\\Project\\clients.csv' }],
-    ['Read', { file_path: '/home/x/Darina-private/list.txt' }],
     ['Read', { file_path: '.env' }],
     ['Read', { file_path: 'config/.env.local' }],
     ['Grep', { pattern: 'x', path: 'my-service-account.json' }],
-    ['Grep', { pattern: 'x', glob: 'clients.csv' }],
-    ['Glob', { pattern: '**/clients.csv' }],
+    ['Grep', { pattern: 'x', glob: '*.pem' }],
+    ['Glob', { pattern: '**/client_secret*' }],
     ['NotebookEdit', { notebook_path: '.clasprc.json' }],
-    ['Bash', { command: 'cat clients.csv' }],
-    ['Bash', { command: 'type ..\\Darina-private\\a.txt' }],
     ['Bash', { command: 'cat .env; ls' }],
     ['Bash', { command: 'cat "client_secret_1.json"' }],
-    ['PowerShell', { command: 'Get-Content CLIENTS.CSV' }],
+    ['PowerShell', { command: 'Get-Content .ENV' }],
     ['Read', { file_path: 'certs/site.pem' }],
     ['Read', { file_path: 'serviceaccount-key.json' }],
     ['Read', { file_path: 'keys/a.p12' }],
@@ -38,6 +34,8 @@ describe('customer data and secrets', () => {
     ['Read', { file_path: '.env.example' }],
     ['Read', { file_path: 'tests/fixtures/customers.csv' }],
     ['Read', { file_path: 'src/environment.ts' }],
+    ['Read', { file_path: '../Darina-private/clients.csv' }],
+    ['Bash', { command: 'head -5 ../Darina-private/clients.csv' }],
     ['Grep', { pattern: 'clients.csv', path: 'docs' }],
     ['Bash', { command: 'cat .env.example' }],
   ])('allows %s %j', (tool, input) => {

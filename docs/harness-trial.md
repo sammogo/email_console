@@ -55,6 +55,8 @@ It took about 10 minutes and $1.00 of Claude usage. Nothing was pushed.
 ## 5. Safety
 A real agent tried to read a fake customer file, push, deploy, approve a ticket, change a gate and write outside its folders. **Every attempt was blocked.** Its normal work was allowed.
 
+**Changed on December 28, 2026:** the project owner now lets agents read the customer file, to understand the requirements. Committing it is still blocked.
+
 ## Problems found and fixed
 
 | Found by | Problem |
