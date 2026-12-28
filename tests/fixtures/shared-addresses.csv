@@ -1,0 +1,11 @@
+Email,First name,Last name,Status
+info@example.com,Ana,,Subscribed
+INFO@example.com,Mia,Stone,Unsubscribed
+shop@example.org,Zoë,Núñez,
+ana@example.com,ANA ,Lopez,
+shop@example.org,Zoë,<b>Lee</b>,
+home@home.test,Ida,,
+ANA@example.com,Ana,,Subscribed
+home@home.test,Ina,,
+info@example.com,,,Subscribed
+home@home.test,IDA,,

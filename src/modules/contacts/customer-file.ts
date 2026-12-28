@@ -63,6 +63,11 @@ export interface ProblemRow {
   reason: 'too-many-fields' | 'no-address' | 'invalid-address' | 'name-too-long';
   /** The exact text in the address column. */
   email: string;
+  /**
+   * The exact text in the status column. With too many fields, the real address and status can be
+   * in other columns, so look at all fields of this row in the file then.
+   */
+  status: string;
 }
 
 /** Sorts the rows into those that can become customers and those with a mistake. */
@@ -76,6 +81,7 @@ export function checkRows(
     // Some programs leave out empty fields at the end of a row.
     const field = (name: ColumnName) => fields[columns[name] ?? -1] ?? '';
     const email = field('email');
+    const status = field('status');
     const cleaned = cleanCustomer({
       email,
       firstName: field('firstName'),
@@ -83,13 +89,13 @@ export function checkRows(
     });
     if (fields.slice(headings.length).some((extra) => extra.trim())) {
       // An extra comma moves the later texts to a wrong column, so nothing in this row is certain.
-      problems.push({ number, reason: 'too-many-fields', email });
+      problems.push({ number, reason: 'too-many-fields', email, status });
     } else if (!email.trim()) {
-      problems.push({ number, reason: 'no-address', email });
+      problems.push({ number, reason: 'no-address', email, status });
     } else if ('status' in cleaned) {
-      problems.push({ number, reason: cleaned.status, email });
+      problems.push({ number, reason: cleaned.status, email, status });
     } else {
-      ready.push({ number, ...cleaned, status: field('status') });
+      ready.push({ number, ...cleaned, status });
     }
   }
   return { ready, problems };

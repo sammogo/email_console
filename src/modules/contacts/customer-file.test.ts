@@ -228,8 +228,8 @@ describe('checking rows', () => {
         },
       ],
       problems: [
-        { number: 3, reason: 'no-address', email: ' ' },
-        { number: 4, reason: 'invalid-address', email: 'ana@' },
+        { number: 3, reason: 'no-address', email: ' ', status: '' },
+        { number: 4, reason: 'invalid-address', email: 'ana@', status: '' },
       ],
     });
   });
@@ -253,13 +253,30 @@ describe('checking rows', () => {
       { number: 2, email: 'ana@example.com', firstName: '', lastName: '', status: '' },
       { number: 3, email: 'mia@example.com', firstName: 'Mia', lastName: '', status: '' },
     ]);
-    expect(problems).toEqual([{ number: 4, reason: 'too-many-fields', email: 'zoe@example.com' }]);
+    expect(problems).toEqual([
+      { number: 4, reason: 'too-many-fields', email: 'zoe@example.com', status: '' },
+    ]);
+  });
+
+  it('EC-009: keeps the exact status of a row with a problem', () => {
+    const rows = file(
+      ['ana@example.com', 'a'.repeat(101), '', ' UNSUBSCRIBED '],
+      ['', 'Mia', '', 'Unsubscribed'],
+      ['zoe@example.com', 'Zoe', '', 'Unsubscribed', 'x'],
+    );
+    expect(checkRows(rows, COLUMNS).problems).toEqual([
+      { number: 2, reason: 'name-too-long', email: 'ana@example.com', status: ' UNSUBSCRIBED ' },
+      { number: 3, reason: 'no-address', email: '', status: 'Unsubscribed' },
+      { number: 4, reason: 'too-many-fields', email: 'zoe@example.com', status: 'Unsubscribed' },
+    ]);
   });
 
   it('reports a name that could not be saved', () => {
     const rows = file(['ana@example.com', 'a'.repeat(101)], ['mia@example.com', 'a'.repeat(100)]);
     const { ready, problems } = checkRows(rows, COLUMNS);
     expect(ready.map(({ number }) => number)).toEqual([3]);
-    expect(problems).toEqual([{ number: 2, reason: 'name-too-long', email: 'ana@example.com' }]);
+    expect(problems).toEqual([
+      { number: 2, reason: 'name-too-long', email: 'ana@example.com', status: '' },
+    ]);
   });
 });
