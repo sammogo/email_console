@@ -51,7 +51,6 @@
       "Bash(pwd)"
     ],
     "deny": [
-      "Read(./.env)",
       "Read(./.env.local)",
       "Read(./data/**)",
       "Bash(npx firebase deploy *)",

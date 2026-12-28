@@ -12,21 +12,30 @@ const SIMPLE = 'Use one simple command. To change a file, use the Edit or Write 
 
 describe('secrets', () => {
   it.each([
-    ['Read', { file_path: '.env' }],
     ['Read', { file_path: 'config/.env.local' }],
     ['Grep', { pattern: 'x', path: 'my-service-account.json' }],
     ['Grep', { pattern: 'x', glob: '*.pem' }],
     ['Glob', { pattern: '**/client_secret*' }],
     ['NotebookEdit', { notebook_path: '.clasprc.json' }],
-    ['Bash', { command: 'cat .env; ls' }],
+    ['Bash', { command: 'cat .env.local; ls' }],
     ['Bash', { command: 'cat "client_secret_1.json"' }],
-    ['PowerShell', { command: 'Get-Content .ENV' }],
+    ['PowerShell', { command: 'Get-Content .ENV.LOCAL' }],
     ['Read', { file_path: 'certs/site.pem' }],
     ['Read', { file_path: 'serviceaccount-key.json' }],
     ['Read', { file_path: 'keys/a.p12' }],
-    ['Bash', { command: 'cat .env' }],
   ])('blocks %s %j for everyone', (tool, input) => {
     expect(call(tool, input)).toEqual({ decision: 'deny', reason: PRIVATE });
+    expect(call(tool, input, 'developer')).toEqual({ decision: 'deny', reason: PRIVATE });
+  });
+
+  it.each([
+    ['Read', { file_path: '.env' }],
+    ['Read', { file_path: 'C:\\Users\\Someone\\Project\\.env' }],
+    ['Bash', { command: 'cat .env; ls' }],
+    ['Bash', { command: 'cat .env' }],
+    ['PowerShell', { command: 'Get-Content .ENV' }],
+  ])('blocks %s %j only for ticket agents', (tool, input) => {
+    expect(call(tool, input)).toBeUndefined();
     expect(call(tool, input, 'developer')).toEqual({ decision: 'deny', reason: PRIVATE });
   });
 

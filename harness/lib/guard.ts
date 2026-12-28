@@ -16,7 +16,10 @@ export interface Decision {
 }
 
 const PRIVATE =
-  /(^|[\s/\\'"=:])\.env(?!\.example\b)(\.\w+)?(?=$|[\s'";|&)])|service-?account[^\s/\\]*\.json|\.clasprc|client_secret|\.(pem|p12)\b/i;
+  /(^|[\s/\\'"=:])\.env(?!\.example\b)\.\w+(?=$|[\s'";|&)])|service-?account[^\s/\\]*\.json|\.clasprc|client_secret|\.(pem|p12)\b/i;
+
+/** The project owner lets Claude read this file directly. Ticket agents may not. */
+const ENV_FILE = /(^|[\s/\\'"=:])\.env(?=$|[\s'";|&)])/i;
 
 /** Actions only the project owner may take. */
 const OWNER_ONLY: { pattern: RegExp; reason: string; agentsOnly?: true }[] = [
@@ -128,9 +131,8 @@ export function guard({ tool, input, role, root }: ToolCall): Decision | undefin
   const command = text('command');
   const path = text('file_path') || text('notebook_path') || text('path');
 
-  if (
-    PRIVATE.test(`${path}\n${command}\n${text('glob')}\n${tool === 'Glob' ? text('pattern') : ''}`)
-  ) {
+  const target = `${path}\n${command}\n${text('glob')}\n${tool === 'Glob' ? text('pattern') : ''}`;
+  if (PRIVATE.test(target) || (role && ENV_FILE.test(target))) {
     return deny('Secrets are off limits.');
   }
   const owner = OWNER_ONLY.find(
