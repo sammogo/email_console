@@ -9,6 +9,8 @@ import { ShowMore } from './ShowMore.tsx';
 import { useTask } from './use-task.ts';
 import { Waiting } from './Waiting.tsx';
 
+const IMPORT = '#/customers/import';
+
 export function CustomersPage({ services }: { services: AddServices }) {
   const { customers: store } = services;
   const load = useCallback(async (): Promise<Loaded> => {
@@ -37,13 +39,16 @@ function AddAndList({ services, loaded }: { services: AddServices; loaded: Loade
       />
       {customers.length === 0 ? (
         <EmptyState>
-          There are no customers yet. Add the first one with the form above. Importing a list from a
-          file will be possible soon.
+          There are no customers yet. Add the first one with the form above, or{' '}
+          <a href={IMPORT}>check a file with customers</a>.
         </EmptyState>
       ) : (
         // Adding a customer changes the key. That ends a search, so that the list shows her.
         <SearchCustomers key={customers[0]?.id} store={services.customers}>
           <p>{customerCount(total)}</p>
+          <p>
+            <a href={IMPORT}>Check a file with customers</a>
+          </p>
           <CustomerList customers={customers} />
           {customers.length < total && (
             <ShowMore

@@ -5,11 +5,13 @@ import { CustomersPage } from './CustomersPage.tsx';
 import { EditCustomerPage } from './EditCustomerPage.tsx';
 import { GroupPage } from './GroupPage.tsx';
 import { GroupsPage } from './GroupsPage.tsx';
+import { ImportPage } from './ImportPage.tsx';
 import { EmptyState, PageHeading } from './parts.tsx';
 import { SignOutButton } from './SignOutButton.tsx';
 
 const HOME = '#/';
 const CUSTOMERS = '#/customers';
+const IMPORT = '#/customers/import';
 const GROUPS = '#/groups';
 const ONE_CUSTOMER = /^#\/customers\/([0-9a-f]{64})(\/edit)?$/;
 const ONE_GROUP = /^#\/groups\/([0-9a-f]{32})$/;
@@ -36,7 +38,8 @@ export function Panel({ address: account, services }: { address: string; service
   const address = useSyncExternalStore(watchAddress, readAddress);
   const [, customerId, edit] = ONE_CUSTOMER.exec(address) ?? [];
   const groupId = ONE_GROUP.exec(address)?.[1];
-  const menuAddress = customerId ? CUSTOMERS : groupId ? GROUPS : address;
+  const isCustomers = customerId || address === IMPORT;
+  const menuAddress = isCustomers ? CUSTOMERS : groupId ? GROUPS : address;
   return (
     <>
       <header>
@@ -74,6 +77,14 @@ export function Panel({ address: account, services }: { address: string; service
 }
 
 function MenuScreen({ address, services }: { address: string; services: Services }) {
+  if (address === IMPORT) {
+    return (
+      <>
+        <PageHeading name="Check a customer file" />
+        <ImportPage />
+      </>
+    );
+  }
   const screen = SCREENS.find((candidate) => candidate.address === address);
   if (!screen) {
     return (

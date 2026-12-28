@@ -155,7 +155,7 @@
     ]
   },
   "EC-008": {
-    "status": "approved",
+    "status": "done",
     "failures": 0,
     "ticketHash": "6e080e0baf0909357b25278deb6cf816f4d4f33cc40e7398b6c8f6152c64e451",
     "history": [
@@ -203,6 +203,21 @@
         "at": "2026-12-28T20:59:27.473Z",
         "status": "approved",
         "note": "Corrected: AC-2 asked for equal results where a file has two valid readings. The headings now decide, and AC-8 covers headings with several kinds of separator."
+      },
+      {
+        "at": "2026-12-28T21:00:07.153Z",
+        "status": "in_progress",
+        "note": "Work started."
+      },
+      {
+        "at": "2026-12-28T21:07:54.692Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code 7b66da761201."
+      },
+      {
+        "at": "2026-12-28T21:19:38.018Z",
+        "status": "done",
+        "note": "QA passed. Gates passed (full) for code ff96796de4fb."
       }
     ]
   },
