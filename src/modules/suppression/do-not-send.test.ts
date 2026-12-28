@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { FakeClock } from '../../adapters/fakes/fake-clock.ts';
 import { FakeSuppressions } from '../../adapters/fakes/fake-suppressions.ts';
 import {
+  carryOver,
   checkRecipient,
   markBounced,
   readEntry,
   undoBounced,
-  unsubscribe,
+  unsubscribe as unsubscribeCustomer,
+  type CurrentCustomers,
   type Suppression,
 } from './do-not-send.ts';
 
@@ -75,13 +77,40 @@ describe('EC-006 AC-2: reading a saved entry', () => {
   });
 });
 
+describe('EC-007 AC-4: carrying the reasons over to a new address', () => {
+  const both = { ...unsubscribed, ...bounced };
+  it.each([
+    ['nothing', undefined, undefined, undefined],
+    ['an unsubscribe', unsubscribed, undefined, unsubscribed],
+    ['a bounce', bounced, undefined, bounced],
+    ['both', both, undefined, both],
+    ['nothing to a blocked address', undefined, bounced, bounced],
+    ['an unsubscribe to a bounced address', unsubscribed, bounced, both],
+    [
+      'both, but keeps the first unsubscribe of the new address',
+      both,
+      { unsubscribedAt: LATER, unsubscribedVia: 'link' },
+      { ...bounced, unsubscribedAt: LATER, unsubscribedVia: 'link' },
+    ],
+    ['nothing certain from a damaged entry', 'damaged' as const, bounced, 'damaged'],
+    ['nothing certain to a damaged entry', unsubscribed, 'damaged' as const, 'damaged'],
+  ])('carries over %s', (_name, from, to, expected) => {
+    expect(carryOver(from, to)).toStrictEqual(expected);
+  });
+});
+
 describe('changing the list', () => {
   const setUp = (entry?: Suppression | 'damaged') => {
     const suppressions = new FakeSuppressions();
     if (entry) suppressions.entries.set('ana-id', entry);
     const clock = new FakeClock(LATER.toISOString());
-    return { suppressions, clock };
+    const customers: CurrentCustomers = {
+      changeEntry: ({ id }, change) => suppressions.update(id, change),
+    };
+    return { suppressions, clock, customers };
   };
+  const unsubscribe = (services: ReturnType<typeof setUp>, id: string) =>
+    unsubscribeCustomer(services, { id, linkCode: 'code' });
 
   it.each([
     ['marks as bounced', markBounced, undefined, { bouncedAt: LATER }],

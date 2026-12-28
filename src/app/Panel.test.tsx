@@ -73,15 +73,26 @@ it('EC-004: opens the customer list, and one customer at her own address', async
   expect(await screen.findByText('mia@example.com')).toBeTruthy();
 });
 
-it.each(['#/customers/', '#/customers/ana', `#/customers/${'a'.repeat(65)}`])(
-  'EC-004: does not look up a customer at "%s"',
-  (hash) => {
-    const services = fakeServices();
-    open(hash, services);
-    expect(heading()).toBe('Page not found');
-    expect(services.customers.reads).toBe(0);
-  },
-);
+it('EC-007: opens the edit page of a customer at its own address', async () => {
+  const services = fakeServices();
+  await addCustomer(services, { email: 'ana@example.com', firstName: 'Ana', lastName: '' });
+  open(`#/customers/${await services.sha256('ana@example.com')}/edit`, services);
+  expect(heading()).toBe('Edit customer');
+  expect(current()).toEqual(['Customers']);
+  expect(await screen.findByRole('button', { name: 'Save' })).toBeTruthy();
+});
+
+it.each([
+  '#/customers/',
+  '#/customers/ana',
+  `#/customers/${'a'.repeat(65)}`,
+  `#/customers/${'a'.repeat(64)}/edits`,
+])('EC-004: does not look up a customer at "%s"', (hash) => {
+  const services = fakeServices();
+  open(hash, services);
+  expect(heading()).toBe('Page not found');
+  expect(services.customers.reads).toBe(0);
+});
 
 it('follows the address until it closes', () => {
   const stop = vi.spyOn(window, 'removeEventListener');

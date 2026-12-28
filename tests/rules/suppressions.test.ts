@@ -17,11 +17,12 @@ import {
   type Firestore,
 } from 'firebase/firestore';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { FirebaseCustomers } from '../../src/adapters/firebase-customers.ts';
 import { FirebaseSuppressions } from '../../src/adapters/firebase-suppressions.ts';
 import {
   markBounced,
   undoBounced,
-  unsubscribe,
+  unsubscribe as unsubscribeCustomer,
 } from '../../src/modules/suppression/do-not-send.ts';
 import { FIRESTORE, PROJECT_ID } from '../support/emulators.ts';
 
@@ -134,10 +135,25 @@ describe('EC-006 AC-7: without approval', () => {
 });
 
 describe('the do-not-send store with the real rules', () => {
-  const device = (now = FIRST) => ({
-    suppressions: new FirebaseSuppressions(signedIn()),
-    clock: { now: () => now },
-  });
+  const device = (now = FIRST) => {
+    const database = signedIn();
+    return {
+      suppressions: new FirebaseSuppressions(database),
+      customers: new FirebaseCustomers(database),
+      clock: { now: () => now },
+    };
+  };
+  const linkCode = 'cd'.repeat(16);
+  const unsubscribe = (services: ReturnType<typeof device>, id: string) =>
+    unsubscribeCustomer(services, { id, linkCode });
+  // Unsubscribing checks that the customer exists.
+  beforeEach(() =>
+    asAdmin(async (database) => {
+      for (const id of [ID, ...ids]) {
+        await setDoc(doc(database, 'customers', id), { linkCode, createdAt: FIRST });
+      }
+    }),
+  );
 
   it('EC-006 AC-3: keeps the unsubscribe when a bounce is added and undone', async () => {
     const first = device();

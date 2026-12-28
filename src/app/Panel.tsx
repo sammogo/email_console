@@ -2,12 +2,13 @@ import { useSyncExternalStore } from 'react';
 import type { Services } from '../adapters/connect.ts';
 import { CustomerPage } from './CustomerPage.tsx';
 import { CustomersPage } from './CustomersPage.tsx';
+import { EditCustomerPage } from './EditCustomerPage.tsx';
 import { EmptyState, PageHeading } from './parts.tsx';
 import { SignOutButton } from './SignOutButton.tsx';
 
 const HOME = '#/';
 const CUSTOMERS = '#/customers';
-const ONE_CUSTOMER = /^#\/customers\/([0-9a-f]{64})$/;
+const ONE_CUSTOMER = /^#\/customers\/([0-9a-f]{64})(\/edit)?$/;
 const SCREENS = [
   { address: HOME, name: 'Home' },
   { address: CUSTOMERS, name: 'Customers' },
@@ -29,7 +30,7 @@ const readAddress = () => window.location.hash || HOME;
  */
 export function Panel({ address: account, services }: { address: string; services: Services }) {
   const address = useSyncExternalStore(watchAddress, readAddress);
-  const customerId = ONE_CUSTOMER.exec(address)?.[1];
+  const [, customerId, edit] = ONE_CUSTOMER.exec(address) ?? [];
   const menuAddress = customerId ? CUSTOMERS : address;
   return (
     <>
@@ -47,8 +48,12 @@ export function Panel({ address: account, services }: { address: string; service
       <main>
         {customerId ? (
           <>
-            <PageHeading name="Customer" />
-            <CustomerPage key={customerId} services={services} id={customerId} />
+            <PageHeading name={edit ? 'Edit customer' : 'Customer'} />
+            {edit ? (
+              <EditCustomerPage key={customerId} services={services} id={customerId} />
+            ) : (
+              <CustomerPage key={customerId} services={services} id={customerId} />
+            )}
           </>
         ) : (
           <MenuScreen address={address} services={services} />

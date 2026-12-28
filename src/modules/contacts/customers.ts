@@ -1,5 +1,6 @@
 import type { Clock } from '../../shared/clock.ts';
 import { cleanAddress, customerId, isValidAddress, type Sha256 } from '../suppression/address.ts';
+import type { CurrentCustomers, CustomerKey } from '../suppression/do-not-send.ts';
 import { newLinkCode, type RandomBytes } from '../suppression/link-code.ts';
 
 export interface Customer {
@@ -16,7 +17,7 @@ export interface Customer {
 
 export type TypedCustomer = Pick<Customer, 'email' | 'firstName' | 'lastName'>;
 
-export interface CustomerStore {
+export interface CustomerStore extends CurrentCustomers {
   /**
    * Saves a customer and her unsubscribe link in one step.
    * Returns false, and changes nothing, when a customer with this ID exists.
@@ -27,12 +28,37 @@ export interface CustomerStore {
   count(): Promise<number>;
   /** Reads at most `limit` customers, newest first, starting after the given one. */
   list(limit: number, after?: Customer): Promise<Customer[]>;
+  /** Reads at most `limit` customers whose field starts with a text from searchText(). */
+  startingWith(field: SearchField, text: string, limit: number): Promise<Customer[]>;
+  /**
+   * Saves other names or another address in one step. Another address means another ID: her record
+   * moves there, carryOver() decides what blocks it, and her link then points to both IDs.
+   * Changes nothing unless it returns "saved".
+   */
+  edit(before: Customer, after: EditedCustomer): Promise<EditStatus>;
+  /**
+   * Deletes only the customer. Her link and do-not-send entry stay, for links in old emails.
+   * Returns false, and deletes nothing, when she no longer has this ID.
+   */
+  remove(customer: CustomerKey): Promise<boolean>;
+  /** Finds a customer whose address may have changed. */
+  withLinkCode(linkCode: string): Promise<Customer | undefined>;
 }
 
+export type SearchField = 'firstName' | 'lastName' | 'email';
+export type EditedCustomer = TypedCustomer & Pick<Customer, 'id'>;
+export type EditStatus = 'saved' | 'exists' | 'missing' | 'damaged-entry';
+
+interface TypingMistake {
+  status: 'invalid-address' | 'name-too-long';
+}
 export type AddResult =
-  | { status: 'added'; customer: Customer }
-  | { status: 'exists'; id: string }
-  | { status: 'invalid-address' | 'name-too-long' };
+  { status: 'added'; customer: Customer } | { status: 'exists'; id: string } | TypingMistake;
+/** The ID belongs to the typed address. */
+export type EditResult =
+  | { status: 'saved'; id: string }
+  | { status: Exclude<EditStatus, 'saved'>; id: string }
+  | TypingMistake;
 
 export interface AddServices {
   customers: CustomerStore;
@@ -42,11 +68,10 @@ export interface AddServices {
 }
 
 const MAX_NAME_LENGTH = 100;
+const SEARCH_FIELDS: SearchField[] = ['firstName', 'lastName', 'email'];
+const MATCHES_PER_FIELD = 50;
 
-export async function addCustomer(
-  { customers, clock, sha256, randomBytes }: AddServices,
-  typed: TypedCustomer,
-): Promise<AddResult> {
+function clean(typed: TypedCustomer): TypedCustomer | TypingMistake {
   const email = cleanAddress(typed.email);
   const firstName = typed.firstName.trim();
   const lastName = typed.lastName.trim();
@@ -54,11 +79,56 @@ export async function addCustomer(
   if (Math.max(firstName.length, lastName.length) > MAX_NAME_LENGTH) {
     return { status: 'name-too-long' };
   }
+  return { email, firstName, lastName };
+}
 
-  const id = await customerId(email, sha256);
+export async function addCustomer(
+  { customers, clock, sha256, randomBytes }: AddServices,
+  typed: TypedCustomer,
+): Promise<AddResult> {
+  const cleaned = clean(typed);
+  if ('status' in cleaned) return cleaned;
+  const id = await customerId(cleaned.email, sha256);
   const linkCode = newLinkCode(randomBytes);
-  const customer = { id, email, firstName, lastName, linkCode, createdAt: clock.now() };
+  const customer = { id, ...cleaned, linkCode, createdAt: clock.now() };
   return (await customers.add(customer)) ? { status: 'added', customer } : { status: 'exists', id };
+}
+
+export async function editCustomer(
+  { customers, sha256 }: Pick<AddServices, 'customers' | 'sha256'>,
+  before: Customer,
+  typed: TypedCustomer,
+): Promise<EditResult> {
+  const cleaned = clean(typed);
+  if ('status' in cleaned) return cleaned;
+  const id = await customerId(cleaned.email, sha256);
+  return { status: await customers.edit(before, { id, ...cleaned }), id };
+}
+
+/** Searching compares texts in this form, so capitals make no difference. */
+export const searchText = (text: string): string => text.trim().toLowerCase();
+
+export interface Found {
+  customers: Customer[];
+  /** False when more customers can match than were read. */
+  complete: boolean;
+}
+
+/** Finds customers by the start of a name or address. Returns undefined for an empty search. */
+export async function findCustomers(
+  customers: CustomerStore,
+  typed: string,
+): Promise<Found | undefined> {
+  const text = searchText(typed);
+  if (!text) return undefined;
+  const matches = await Promise.all(
+    SEARCH_FIELDS.map((field) => customers.startingWith(field, text, MATCHES_PER_FIELD)),
+  );
+  return {
+    // Her name and her address can both match.
+    customers: [...new Map(matches.flat().map((customer) => [customer.id, customer])).values()],
+    complete: matches.every(({ length }) => length < MATCHES_PER_FIELD),
+  };
 }
 
 /** Empty when the customer has no names. */

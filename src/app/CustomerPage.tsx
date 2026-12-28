@@ -29,6 +29,9 @@ export function CustomerPage({ services, id }: Props) {
             <dt>Email address</dt>
             <dd>{customer.email}</dd>
           </dl>
+          <p>
+            <a href={`#/customers/${id}/edit`}>Edit or delete</a>
+          </p>
           <DoNotSend services={services} customer={customer} loaded={entry} />
         </>
       ) : (

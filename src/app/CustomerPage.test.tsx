@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fakeError } from '../adapters/fakes/fake-error.ts';
 import { fakeServices } from '../adapters/fakes/fake-services.ts';
-import { addCustomer } from '../modules/contacts/customers.ts';
+import { addCustomer, editCustomer } from '../modules/contacts/customers.ts';
 import type { Suppression } from '../modules/suppression/do-not-send.ts';
 import { CustomerPage } from './CustomerPage.tsx';
 
@@ -163,4 +164,135 @@ describe('the do-not-send list', () => {
     expect(status()).toEqual(['Bounced on January 5, 2026', BLOCKED]);
     expect(buttons()).toEqual(['Undo bounced', 'Unsubscribe']);
   });
+
+  it('EC-006 QA: forgets a failed undo when something else is done', async () => {
+    const { services } = await openAna('Ana', { bouncedAt: at });
+    services.suppressions.offline = true;
+    await press('Undo bounced');
+    expect(screen.getByRole('alert')).toBeTruthy();
+    services.suppressions.offline = false;
+    await press('Unsubscribe');
+    await confirm('Unsubscribe');
+    expect(status()).toHaveLength(3);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('EC-007 QA: forgets an undo that failed while the next question was already open', async () => {
+    const { services } = await openAna('Ana', { bouncedAt: at });
+    const reply = Promise.withResolvers<never>();
+    vi.spyOn(services.suppressions, 'update').mockReturnValueOnce(reply.promise);
+    await press('Undo bounced');
+    await press('Unsubscribe');
+    reply.reject(fakeError('unavailable'));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    await confirm('Unsubscribe');
+    expect(status()).toHaveLength(3);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('EC-007 QA: ignores an undo that fails after the next action succeeded, but not a new one', async () => {
+    const { services } = await openAna('Ana', { bouncedAt: at });
+    const reply = Promise.withResolvers<never>();
+    vi.spyOn(services.suppressions, 'update').mockReturnValueOnce(reply.promise);
+    await press('Undo bounced');
+    await press('Unsubscribe');
+    await confirm('Unsubscribe');
+    expect(status()).toHaveLength(3);
+    const undo = screen.getByRole('button', { name: 'Undo bounced' });
+    expect(undo.getAttribute('aria-disabled')).toBe('true');
+    reply.reject(fakeError('unavailable'));
+    await waitFor(() => expect(undo.getAttribute('aria-disabled')).toBe('false'));
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    services.suppressions.offline = true;
+    await press('Undo bounced');
+    expect(screen.getByRole('alert').textContent).toContain('internet connection');
+  });
+
+  it('EC-007 QA: still explains a failed undo when the next question is cancelled', async () => {
+    const { services } = await openAna('Ana', { bouncedAt: at });
+    services.suppressions.offline = true;
+    await press('Undo bounced');
+    await press('Unsubscribe');
+    await confirm('Cancel');
+    expect(screen.getByRole('alert').textContent).toContain('internet connection');
+  });
+
+  it('EC-006 QA: moves the focus to the result when the pressed button disappears', async () => {
+    await openAna('Ana');
+    expect(document.activeElement).toBe(document.body);
+    await press('Unsubscribe');
+    await confirm('Unsubscribe');
+    expect(document.activeElement).toBe(screen.getByRole('status'));
+  });
+
+  it('EC-006 QA: leaves the focus on a button that stays', async () => {
+    await openAna('Ana');
+    const back = screen.getByRole('button', { name: 'Mark as bounced' });
+    await press('Mark as bounced');
+    // A real browser gives the focus back when the dialog closes, but jsdom does not.
+    HTMLDialogElement.prototype.close = function () {
+      back.focus();
+      this.dispatchEvent(new Event('close'));
+    };
+    await confirm('Mark as bounced');
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Undo bounced' }));
+  });
+});
+
+describe('EC-007: a page that is out of date', () => {
+  const CHANGED =
+    'Nothing was done, because the email address of this customer was changed on another device. Show this customer';
+  const openMoved = async () => {
+    const { services, id } = await openAna('Ana');
+    const ana = (await services.customers.get(id))!;
+    await editCustomer(services, ana, { ...ana, email: 'new@example.com' });
+    return { services, id, newId: await services.sha256('new@example.com') };
+  };
+
+  it('does not claim to unsubscribe her, and leads to her current record', async () => {
+    const { services, newId } = await openMoved();
+    await press('Unsubscribe');
+    await confirm('Unsubscribe');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toBe(CHANGED);
+    expect(within(alert).getByRole('link').getAttribute('href')).toBe(`#/customers/${newId}`);
+    expect(status()).toEqual([]);
+    expect(services.suppressions.entries.size).toBe(0);
+  });
+
+  it('marks only the old address as bounced, and forgets the earlier message', async () => {
+    const { services, id } = await openMoved();
+    await press('Unsubscribe');
+    await confirm('Unsubscribe');
+    await press('Mark as bounced');
+    expect(screen.queryByRole('alert')).toBeNull();
+    await confirm('Mark as bounced');
+    expect([...services.suppressions.entries.keys()]).toEqual([id]);
+
+    await press('Unsubscribe');
+    await confirm('Unsubscribe');
+    expect(screen.getByRole('alert').textContent).toBe(CHANGED);
+    await press('Undo bounced');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('explains that she was deleted', async () => {
+    const { services, id } = await openAna('Ana');
+    await services.customers.remove((await services.customers.get(id))!);
+    await press('Unsubscribe');
+    await confirm('Unsubscribe');
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Nothing was done, because this customer was deleted on another device.',
+    );
+    expect(services.suppressions.entries.size).toBe(0);
+  });
+});
+
+it('EC-007: links to the page where she can be changed', async () => {
+  const { id } = await openAna('Ana');
+  expect(screen.getByRole('link', { name: 'Edit or delete' }).getAttribute('href')).toBe(
+    `#/customers/${id}/edit`,
+  );
 });

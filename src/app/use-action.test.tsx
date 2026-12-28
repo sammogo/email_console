@@ -35,3 +35,11 @@ it('keeps a failure until the next try', async () => {
   await act(() => result.current.run());
   expect(result.current.error).toBeUndefined();
 });
+
+it('forgets a failure when asked to', async () => {
+  const { result } = renderHook(() => useAction(() => Promise.reject(new Error('No.'))));
+  await act(() => result.current.run());
+  expect(result.current.error).toBeInstanceOf(Error);
+  act(() => result.current.forgetError());
+  expect(result.current.error).toBeUndefined();
+});
