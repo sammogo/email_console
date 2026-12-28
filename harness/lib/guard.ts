@@ -26,6 +26,7 @@ const OWNER_ONLY: { pattern: RegExp; reason: string; agentsOnly?: true }[] = [
   {
     pattern: /\bticket(\.ts)?(\s+--)?\s+(approve|unblock)\b/,
     reason: 'Only the project owner approves or unblocks tickets.',
+    agentsOnly: true,
   },
   {
     pattern: /gates:approve|approve-gates|gates\.lock/,

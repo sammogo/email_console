@@ -9,7 +9,8 @@ export interface CommandContext {
   evidence: () => tracking.Evidence;
   now: () => string;
   /** True only when a person is typing in a terminal. */
-  isPerson: boolean;
+  /** False in an unattended run, where nobody can give an approval. */
+  mayApprove: boolean;
 }
 
 const HELP = `Usage: npm run ticket -- <command> [ticket] [reason]
@@ -19,8 +20,9 @@ const HELP = `Usage: npm run ticket -- <command> [ticket] [reason]
   submit <id>          Hand over to QA (needs passing gates)
   pass <id>            Finish the ticket (needs passing full gates)
   fail <id> <reason>   Send back; the third failure blocks the ticket
-Project owner only, in your own terminal:
+Only when the project owner says so:
   approve <id>...      Approve one or more tickets
+  approve all          Approve every draft without a blocking question
   unblock <id>         Let a blocked ticket continue`;
 
 export function loadTracker(path: string): tracking.Tracker {
@@ -45,7 +47,7 @@ function describe(tracker: tracking.Tracker, ticket: Ticket): string {
 
 export function runTicketCommand(args: readonly string[], context: CommandContext): string {
   const [command = 'help', id = '', ...words] = args;
-  const { tickets, trackerPath, evidence, now, isPerson } = context;
+  const { tickets, trackerPath, evidence, now, mayApprove } = context;
   const tracker = loadTracker(trackerPath);
 
   const find = (wanted: string): Ticket => {
@@ -57,11 +59,14 @@ export function runTicketCommand(args: readonly string[], context: CommandContex
     saveTracker(trackerPath, changed);
     return ids.map((changedId) => describe(changed, find(changedId))).join('\n');
   };
-  const requirePerson = () => {
-    if (!isPerson) {
-      throw new tracking.TicketError(
-        `Only the project owner can ${command} a ticket, in their own terminal.`,
-      );
+  const findApprovable = () =>
+    tickets
+      .filter((ticket) => tracking.statusOf(tracker, ticket) === 'draft')
+      .filter(({ blockingQuestions }) => blockingQuestions.length === 0)
+      .map((ticket) => ticket.id);
+  const requireOwner = () => {
+    if (!mayApprove) {
+      throw new tracking.TicketError(`Only the project owner can ${command} a ticket.`);
     }
   };
 
@@ -82,8 +87,9 @@ export function runTicketCommand(args: readonly string[], context: CommandContex
     case 'fail':
       return save(tracking.fail(tracker, find(id), words.join(' '), now()), id);
     case 'approve': {
-      requirePerson();
-      const ids = [id, ...words];
+      requireOwner();
+      const ids = id === 'all' ? findApprovable() : [id, ...words];
+      if (ids.length === 0) return 'There is no draft to approve.';
       const approved = ids.reduce(
         (current, each) => tracking.approve(current, find(each), now()),
         tracker,
@@ -91,7 +97,7 @@ export function runTicketCommand(args: readonly string[], context: CommandContex
       return save(approved, ...ids);
     }
     case 'unblock':
-      requirePerson();
+      requireOwner();
       return save(tracking.unblock(tracker, find(id), now()), id);
     default:
       return HELP;

@@ -14,7 +14,8 @@ Use one simple command per Bash call, without `$(...)` or file redirection.
 3. Continue interrupted work:
    - Ticket is `in_progress`: switch to its branch (after an unblock, first run `git merge integration`) and go to step 3 below. Give the Developer the last reason in `harness/tickets.json`, if there is one.
    - Ticket is `qa`: switch to its branch and go to step 5.
-   - Files changed but no ticket is active: stop and report. The work may belong to the project owner.
+   - Only tickets or `harness/tickets.json` changed after an approval in this chat: commit them on `integration` and continue.
+   - Other files changed but no ticket is active: stop and report. The work may belong to the project owner.
 
 ## For each ticket
 1. **Choose.** Run `npm run ticket -- next`. If none is ready, go to "Finish".
@@ -37,7 +38,7 @@ Run `npm run ticket -- fail <ID> "<short, exact reason>"` and look at the new st
 If a Developer stops because the ticket is contradictory, record it as a failure with that reason. Do not rewrite the ticket.
 
 ## Never
-Push, deploy, send email, approve or unblock tickets, change the gates, or work around the safety check.
+Push, deploy, send email, approve or unblock tickets without the project owner's own message, change the gates, or work around the safety check.
 
 ## Finish
 Report briefly:

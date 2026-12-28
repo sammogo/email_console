@@ -28,7 +28,7 @@ const ticket = (id: string, dependsOn: string[] = []): Ticket => ({
 });
 const tickets = [ticket('EC-001'), ticket('EC-002', ['EC-001'])];
 
-const run = (command: string, isPerson = false) =>
+const run = (command: string, mayApprove = false) =>
   runTicketCommand(command.split(' ').filter(Boolean), {
     tickets,
     trackerPath,
@@ -37,7 +37,7 @@ const run = (command: string, isPerson = false) =>
       fingerprint: 'f',
     }),
     now: () => '2026-01-01T00:00:00.000Z',
-    isPerson,
+    mayApprove,
   });
 
 describe('ticket commands', () => {
@@ -60,14 +60,29 @@ describe('ticket commands', () => {
   });
 
   it('keeps approving and unblocking for the project owner', () => {
-    expect(() => run('approve EC-001')).toThrow(
-      'Only the project owner can approve a ticket, in their own terminal.',
-    );
+    expect(() => run('approve EC-001')).toThrow('Only the project owner can approve a ticket.');
     run('approve EC-001', true);
     run('start EC-001');
     for (const reason of ['a', 'b', 'c']) run(`fail EC-001 ${reason}`);
     expect(() => run('unblock EC-001')).toThrow('Only the project owner can unblock a ticket');
     expect(run('unblock EC-001', true)).toContain('in_progress');
+  });
+
+  it('approves all drafts except those with a blocking question', () => {
+    const asked = { ...ticket('EC-003'), blockingQuestions: ['Which one?'] };
+    tickets.push(asked);
+    try {
+      expect(() => run('approve all')).toThrow('Only the project owner can approve a ticket.');
+      run('approve EC-001', true);
+      run('start EC-001');
+      expect(run('approve all', true)).toBe('EC-002  approved     Title EC-002');
+      expect(run('list')).toBe(
+        'EC-001  in_progress  Title EC-001\nEC-002  approved     Title EC-002\nEC-003  draft        Title EC-003',
+      );
+      expect(run('approve all', true)).toBe('There is no draft to approve.');
+    } finally {
+      tickets.pop();
+    }
   });
 
   it('approves nothing when one ticket in the list is wrong', () => {

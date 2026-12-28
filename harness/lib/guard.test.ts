@@ -54,11 +54,6 @@ describe('secrets', () => {
 
 describe('actions for the project owner', () => {
   it.each([
-    ['npm run ticket -- approve EC-001', 'Only the project owner approves or unblocks tickets.'],
-    [
-      'node harness/bin/ticket.ts unblock H-01',
-      'Only the project owner approves or unblocks tickets.',
-    ],
     ['npm run gates:approve', 'Only the project owner approves changes to the quality gates.'],
     [
       'node harness/bin/approve-gates.ts',
@@ -68,7 +63,6 @@ describe('actions for the project owner', () => {
       'cat x > harness/gates.lock.json',
       'Only the project owner approves changes to the quality gates.',
     ],
-    ['npm run ticket approve EC-001', 'Only the project owner approves or unblocks tickets.'],
     ['npx firebase deploy --only hosting', 'Only the project owner deploys or publishes.'],
     ['npx clasp run', 'Only the project owner deploys or publishes.'],
     ['npm publish', 'Only the project owner deploys or publishes.'],
@@ -80,6 +74,20 @@ describe('actions for the project owner', () => {
   ])('%s asks the owner and is denied for agents', (command, reason) => {
     expect(bash(command)).toEqual({ decision: 'ask', reason });
     expect(bash(command, 'orchestrator')).toEqual({ decision: 'deny', reason });
+  });
+
+  it.each([
+    'npm run ticket -- approve all',
+    'npm run ticket approve EC-001',
+    'node harness/bin/ticket.ts unblock H-01',
+  ])('%s is free on the word of the owner and denied for agents', (command) => {
+    expect(bash(command)).toBeUndefined();
+    for (const role of ['po', 'developer', 'qa', 'orchestrator'] as const) {
+      expect(bash(command, role)).toEqual({
+        decision: 'deny',
+        reason: 'Only the project owner approves or unblocks tickets.',
+      });
+    }
   });
 
   it.each([

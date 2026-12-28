@@ -23,7 +23,8 @@ try {
       fingerprint: codeFingerprint('.'),
     }),
     now: () => new Date().toISOString(),
-    isPerson: process.stdin.isTTY && process.stdout.isTTY,
+    // The safety check (guard.ts) also stops the PO, Developer and QA agents.
+    mayApprove: !process.env.HARNESS_ROLE,
   });
   console.log(output);
 } catch (error) {
