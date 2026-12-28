@@ -81,7 +81,7 @@ function MenuScreen({ address, services }: { address: string; services: Services
     return (
       <>
         <PageHeading name="Check a customer file" />
-        <ImportPage />
+        <ImportPage services={services} />
       </>
     );
   }

@@ -7,6 +7,8 @@ import {
   type Firestore,
 } from 'firebase/firestore';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ImportItem } from '../modules/contacts/import-customers.ts';
+import { unsubscribe } from '../modules/suppression/do-not-send.ts';
 import { FirebaseCustomers } from './firebase-customers.ts';
 
 // Paths and queries become plain text here. tests/rules/customers.test.ts uses a real database.
@@ -70,7 +72,181 @@ describe('adding', () => {
   });
 
   it('EC-004 AC-6: saves nothing when the customer exists', async () => {
-    expect(await add(true)).toEqual({ added: false, saved: [] });
+    const other = { ...saved, linkCode: 'other' };
+    expect(await writes({ 'customers/ana-id': other }, () => store.add(ana))).toEqual({
+      result: false,
+      calls: [],
+    });
+  });
+
+  it('EC-010: knows her by her link code when the answer to the save was lost', async () => {
+    expect(await writes({ 'customers/ana-id': saved }, () => store.add(ana))).toEqual({
+      result: true,
+      calls: [],
+    });
+  });
+});
+
+describe('EC-010: importing', () => {
+  const imported = { unsubscribedAt: fields.createdAt, unsubscribedVia: 'import' };
+  const item = { id, customer: ana };
+  const blockedItem = { ...item, unsubscribedAt: fields.createdAt };
+  const unnamed = { ...saved, lastName: '', lastNameLower: '', linkCode: 'other' };
+  const created = [
+    ['set', 'customers/ana-id', { ...fields, ...lower }],
+    ['set', 'unsubscribeLinks/code', { customerIds: ['ana-id'] }],
+  ];
+  const block = ['set', 'suppressions/ana-id', imported];
+
+  it('AC-5: saves a customer, her link and her block in one transaction', async () => {
+    const mia = { id: 'mia-id', unsubscribedAt: fields.createdAt };
+    expect(await writes({}, () => store.saveImport([blockedItem, mia]))).toEqual({
+      result: ['added', 'only-blocked'],
+      calls: [block, ['set', 'suppressions/mia-id', imported], ...created],
+    });
+  });
+
+  it('AC-6: changes only the names of an existing customer', async () => {
+    const documents = { 'customers/ana-id': { ...unnamed, groupIds: ['loyal'] } };
+    const names = { firstName: 'Ana', lastName: 'Lopez', ...lower };
+    expect(await writes(documents, () => store.saveImport([item]))).toEqual({
+      result: ['updated'],
+      calls: [['update', 'customers/ana-id', names]],
+    });
+  });
+
+  it('saves the choice for a neutral greeting, and reads it again', async () => {
+    const noNames = { firstName: '', lastName: '', firstNameLower: '', lastNameLower: '' };
+    const neutral = { ...ana, firstName: '', lastName: '', neutralGreeting: true as const };
+    const documents = { 'customers/ana-id': { ...unnamed, ...noNames } };
+    const change = () => store.saveImport([{ id, customer: neutral }]);
+    expect(await writes(documents, change)).toEqual({
+      result: ['updated'],
+      calls: [['update', 'customers/ana-id', { ...noNames, neutralGreeting: true }]],
+    });
+    const data = () => ({ ...saved, ...noNames, neutralGreeting: true });
+    vi.mocked(getDocFromServer).mockResolvedValue({ id, exists: () => true, data } as never);
+    expect(await store.get(id)).toEqual(neutral);
+  });
+
+  it('AC-2, AC-3: writes nothing for a known customer with a block', async () => {
+    const at = Timestamp.fromDate(new Date('2026-01-01T09:00:00.000Z'));
+    const documents = {
+      'customers/ana-id': { ...saved, linkCode: 'other' },
+      'suppressions/ana-id': { unsubscribedAt: at, unsubscribedVia: 'owner' },
+    };
+    expect(await writes(documents, () => store.saveImport([blockedItem]))).toEqual({
+      result: ['unchanged'],
+      calls: [],
+    });
+  });
+
+  /** Imports with these documents in the database, and returns the paths that were read. */
+  const readsOf = async (documents: Record<string, object>, items: ImportItem[]) => {
+    const reads: string[] = [];
+    const get = (path: string) => {
+      reads.push(path);
+      return Promise.resolve({ exists: () => path in documents, data: () => documents[path] });
+    };
+    vi.mocked(runTransaction).mockImplementation((_database, change) =>
+      change({ get, set: vi.fn() } as never),
+    );
+    const results = await store.saveImport(items);
+    return { reads, results };
+  };
+
+  it('AC-2: reads one record for a known customer, and two for a new one', async () => {
+    const known = { 'customers/ana-id': { ...saved, linkCode: 'other' } };
+    expect((await readsOf(known, [item])).reads).toEqual(['customers/ana-id']);
+    expect((await readsOf({}, [item])).reads).toEqual([
+      'customers/ana-id',
+      'movedAddresses/ana-id',
+    ]);
+  });
+
+  const moved = {
+    'movedAddresses/ana-id': { linkCode: 'other' },
+    'unsubscribeLinks/other': { customerIds: ['ana-id', 'new-id'] },
+  };
+
+  it('AC-2: does not add an address that a customer moved away from', async () => {
+    expect(await writes(moved, () => store.saveImport([item]))).toEqual({
+      result: ['unchanged'],
+      calls: [],
+    });
+  });
+
+  it('AC-5: blocks all addresses of a customer who moved, each only once', async () => {
+    const documents = { ...moved, 'customers/new-id': { ...saved, linkCode: 'other' } };
+    const newItem = { ...blockedItem, id: 'new-id', customer: { ...ana, id: 'new-id' } };
+    const change = () => store.saveImport([blockedItem, newItem]);
+    expect(await writes(documents, change)).toEqual({
+      result: ['updated', 'updated'],
+      calls: [block, ['set', 'suppressions/new-id', imported]],
+    });
+  });
+
+  it('saves only the first half when the items need more than 500 records', async () => {
+    const documents: Record<string, object> = {};
+    const items = Array.from({ length: 125 }, (_, index) => {
+      const linkCode = `code${index}`;
+      documents[`movedAddresses/${index}`] = { linkCode };
+      documents[`unsubscribeLinks/${linkCode}`] = { customerIds: [`${index}`, `new${index}`] };
+      return { id: `${index}`, customer: ana, unsubscribedAt: fields.createdAt };
+    });
+    // Each of them needs 5 records, so 100 still fit.
+    expect((await readsOf(documents, items.slice(0, 100))).results).toHaveLength(100);
+    expect(runTransaction).toHaveBeenCalledTimes(1);
+    expect((await readsOf(documents, items)).results).toEqual(Array(63).fill('updated'));
+    expect(runTransaction).toHaveBeenCalledTimes(3);
+  });
+
+  it('still tries a single address that needs more than 500 records', async () => {
+    const customerIds = Array.from({ length: 500 }, (_, index) => `id${index}`);
+    const documents = { ...moved, 'unsubscribeLinks/other': { customerIds } };
+    expect((await readsOf(documents, [blockedItem])).results).toEqual(['updated']);
+  });
+
+  it('counts the link of a new customer as a record too', async () => {
+    const items = Array.from({ length: 126 }, (_, index) => ({
+      ...blockedItem,
+      id: `${index}`,
+      customer: { ...ana, id: `${index}`, linkCode: `code${index}` },
+    }));
+    expect((await readsOf({}, items.slice(0, 125))).results).toHaveLength(125);
+    expect((await readsOf({}, items)).results).toHaveLength(63);
+  });
+
+  it('passes on a failure', async () => {
+    vi.mocked(runTransaction).mockRejectedValue(new Error('No answer.'));
+    await expect(store.saveImport([item])).rejects.toThrow('No answer.');
+  });
+
+  it.each([
+    ['added', {}],
+    ['updated', { 'customers/ana-id': unnamed }],
+  ])('still counts her as %s when the answer to the save was lost', async (result, before) => {
+    const documents: Record<string, object> = { ...before };
+    const calls: string[] = [];
+    const save = (path: string, data: object) => {
+      calls.push(path);
+      documents[path] = { ...documents[path], ...data };
+    };
+    const transaction = {
+      get: (path: string) =>
+        Promise.resolve({ id, exists: () => path in documents, data: () => documents[path] }),
+      // The database returns its own kind of date.
+      set: (path: string, data: object) =>
+        save(path, 'createdAt' in data ? { ...data, createdAt: saved.createdAt } : data),
+      update: save,
+    };
+    vi.mocked(runTransaction).mockImplementation(async (_database, change) => {
+      await change(transaction as never);
+      calls.length = 0;
+      return change(transaction as never);
+    });
+    expect(await store.saveImport([item])).toEqual([result]);
+    expect(calls).toEqual([]);
   });
 });
 
@@ -106,6 +282,7 @@ describe('changing', () => {
   const move = [
     ['set', 'customers/new-id', { ...saved, groupIds: ['loyal'], ...newFields }],
     ['delete', 'customers/ana-id'],
+    ['set', 'movedAddresses/ana-id', { linkCode: 'code' }],
     ['set', 'unsubscribeLinks/code', { customerIds: ['add', 'ana-id', 'new-id'] }, { merge: true }],
   ];
   const stored = { 'customers/ana-id': { ...saved, groupIds: ['loyal'] } };
@@ -170,9 +347,29 @@ describe('changing', () => {
 
   it('EC-007: changes her do-not-send entry while she has this address', async () => {
     const after = { bouncedAt: at.toDate() };
-    expect(await writes(stored, () => store.changeEntry(ana, () => after))).toEqual({
+    expect(await writes(stored, () => store.changeEntries(ana, () => after))).toEqual({
       result: after,
       calls: [['set', 'suppressions/ana-id', after]],
+    });
+  });
+
+  it('EC-010: unsubscribes every address she has had, and keeps the entries that exist', async () => {
+    const owner = { unsubscribedAt: at, unsubscribedVia: 'owner' };
+    const documents = {
+      ...stored,
+      'unsubscribeLinks/code': { customerIds: ['old-id', 'first-id', 'bad-id', 'ana-id'] },
+      'suppressions/first-id': owner,
+      'suppressions/bad-id': {},
+    };
+    const later = { now: () => new Date('2026-01-06T10:00:00.000Z') };
+    const after = { unsubscribedAt: later.now(), unsubscribedVia: 'owner' };
+    const change = () => unsubscribe({ customers: store, clock: later }, ana);
+    expect(await writes(documents, change)).toEqual({
+      result: after,
+      calls: [
+        ['set', 'suppressions/ana-id', after],
+        ['set', 'suppressions/old-id', after],
+      ],
     });
   });
 
@@ -181,7 +378,7 @@ describe('changing', () => {
     ['another customer', { 'customers/ana-id': { ...saved, linkCode: 'other' } }],
   ])('EC-007: changes and deletes nothing when %s has the address', async (_name, documents) => {
     const change = vi.fn();
-    expect(await writes(documents, () => store.changeEntry(ana, change))).toEqual({
+    expect(await writes(documents, () => store.changeEntries(ana, change))).toEqual({
       result: 'changed-elsewhere',
       calls: [],
     });

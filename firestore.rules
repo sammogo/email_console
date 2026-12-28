@@ -30,7 +30,7 @@ service cloud.firestore {
     // The ID is calculated from the address, so an address cannot belong to two customers.
     function isCustomer(id, data) {
       return data.keys().hasOnly(['email', 'firstName', 'lastName', 'firstNameLower',
-          'lastNameLower', 'linkCode', 'createdAt', 'groupIds'])
+          'lastNameLower', 'linkCode', 'createdAt', 'groupIds', 'neutralGreeting'])
         && data.email is string && data.email.size() <= 254
         && data.email == data.email.lower()
         && id == hashing.sha256(data.email).toHexString().lower()
@@ -43,7 +43,9 @@ service cloud.firestore {
         && isLinkCode(data.linkCode)
         && data.createdAt is timestamp
         // Missing when she was never in a group.
-        && (!('groupIds' in data) || data.groupIds is list);
+        && (!('groupIds' in data) || data.groupIds is list)
+        // Missing unless the owner chose it.
+        && (!('neutralGreeting' in data) || data.neutralGreeting == true);
     }
 
     match /customers/{id} {
@@ -73,8 +75,10 @@ service cloud.firestore {
         && request.resource.data.groupId is string;
     }
 
-    // Whoever knows a code can unsubscribe its customers, so nobody can list the codes.
+    // Whoever knows a code can unsubscribe its customers, so nobody can list the codes. Reading one
+    // entry shows which addresses must be blocked together.
     match /unsubscribeLinks/{code} {
+      allow get: if isApproved();
       allow create: if isApproved()
         && isLinkCode(code)
         && request.resource.data.keys().hasOnly(['customerIds'])
@@ -88,13 +92,23 @@ service cloud.firestore {
         && request.resource.data.customerIds.size() <= resource.data.customerIds.size() + 1;
     }
 
+    // Which customer moved away from an address, so that an import does not add her again. The ID is
+    // that of the old address, and no name or address is saved. Nobody can delete or list these.
+    match /movedAddresses/{customerId} {
+      allow get: if isApproved();
+      allow create, update: if isApproved()
+        && customerId.matches('[0-9a-f]{64}')
+        && request.resource.data.keys().hasOnly(['linkCode'])
+        && isLinkCode(request.resource.data.linkCode);
+    }
+
     // Only these fields are allowed, so that no name or address can end up in the list.
     function isSuppression(data) {
       return data.keys().hasOnly(['unsubscribedAt', 'unsubscribedVia', 'bouncedAt'])
         && data.keys().hasAny(['unsubscribedAt', 'bouncedAt'])
         && ('unsubscribedAt' in data) == ('unsubscribedVia' in data)
         && (!('unsubscribedAt' in data)
-          || (data.unsubscribedAt is timestamp && data.unsubscribedVia in ['owner']))
+          || (data.unsubscribedAt is timestamp && data.unsubscribedVia in ['owner', 'import']))
         && (!('bouncedAt' in data) || data.bouncedAt is timestamp);
     }
 

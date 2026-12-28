@@ -70,10 +70,9 @@ test('EC-009 AC-4, AC-7: the import button is disabled next to the number of ope
   await expect(option(page, 'home@home.test', 'Ida')).toBeChecked();
   expect(await table(page)).toEqual([HEADINGS, mia, shop, ANA, home('Ida')]);
 
-  // Saving comes with EC-010.
-  await expect(importButton(page)).toBeDisabled();
+  await expect(importButton(page)).toBeEnabled();
   await expect(importButton(page)).toHaveAccessibleDescription(
-    'Importing is not possible yet. Nothing on this page is saved.',
+    'Nothing is saved until you press “Import customers”.',
   );
 });
 

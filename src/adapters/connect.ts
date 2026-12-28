@@ -1,6 +1,7 @@
 import { setLogLevel } from 'firebase/app';
 import type { Access } from '../modules/access/access.ts';
-import type { AddServices } from '../modules/contacts/customers.ts';
+import type { AddServices, CustomerStore } from '../modules/contacts/customers.ts';
+import type { ImportStore } from '../modules/contacts/import-customers.ts';
 import type { GroupServices } from '../modules/groups/groups.ts';
 import type { SuppressionServices } from '../modules/suppression/do-not-send.ts';
 import { connectHosted } from './connect-hosted.ts';
@@ -14,6 +15,7 @@ import { randomBytes, sha256 } from './web-crypto.ts';
 /** The outside services that the screens use. */
 export interface Services extends AddServices, GroupServices, SuppressionServices {
   access: Access;
+  customers: CustomerStore & ImportStore;
 }
 
 /** Connects to real Firebase on the hosted site, and only to the emulators during development. */

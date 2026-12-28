@@ -41,6 +41,14 @@ describe('adding a customer', () => {
     expect(services.customers.links.size).toBe(1);
   });
 
+  it('EC-010: finds herself, not another customer, when she was already saved', async () => {
+    const services = fakeServices();
+    const added = await addCustomer(services, ANA);
+    if (added.status !== 'added') throw new Error('Ana was not added.');
+    expect(await services.customers.add(added.customer)).toBe(true);
+    expect(await services.customers.count()).toBe(1);
+  });
+
   it('needs only the address', async () => {
     const result = await addCustomer(fakeServices(), { ...ANA, firstName: ' ', lastName: '' });
     expect(result).toMatchObject({ status: 'added', customer: { firstName: '', lastName: '' } });
@@ -307,7 +315,7 @@ it('the fake store refuses everything without a connection', async () => {
   const one = { id: 'one', linkCode: 'code' };
   await expect(store.remove(one)).rejects.toMatchObject(offline);
   await expect(store.withLinkCode('code')).rejects.toMatchObject(offline);
-  await expect(store.changeEntry(one, (entry) => entry)).rejects.toMatchObject(offline);
+  await expect(store.changeEntries(one, (entry) => entry)).rejects.toMatchObject(offline);
   await expect(findCustomers(store, 'ana')).rejects.toMatchObject(offline);
   await expect(addCustomer({ ...fakeServices(), customers: store }, ANA)).rejects.toMatchObject(
     offline,

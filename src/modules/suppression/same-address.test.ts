@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyChoices, combineRows, type Choice, type FileRow } from './same-address.ts';
+import { applyChoices, combineRows, fillNames, type Choice, type FileRow } from './same-address.ts';
 
 /** Rows for one address, numbered from 2 as in a spreadsheet program. */
 const rowsFor = (...names: [firstName: string, lastName?: string][]): FileRow[] =>
@@ -96,6 +96,27 @@ describe('EC-009 AC-3: conflicts', () => {
       conflict(3, ['Ana', ''], ['Mia', ''], ['', 'Lopez']),
     ]);
   });
+});
+
+describe('EC-010 AC-6: filling in the names of a saved customer', () => {
+  it.each([
+    ['Ana', '', 'ANA', 'Lopez', 'Ana', 'Lopez'],
+    ['', 'Lopez', 'Ana', 'LOPEZ', 'Ana', 'Lopez'],
+    ['', '', 'Mia', 'Stone', 'Mia', 'Stone'],
+    ['Ana', '', '', 'Lopez', 'Ana', 'Lopez'],
+    ['', 'Lopez', 'Ana', '', 'Ana', 'Lopez'],
+    ['Ana', '', 'Mia', 'Stone', 'Ana', ''],
+    ['', 'Lopez', 'Mia', 'Stone', '', 'Lopez'],
+    ['Ana', 'Lopez', 'Mia', 'Stone', 'Ana', 'Lopez'],
+    ['Ana', 'Lopez', '', '', 'Ana', 'Lopez'],
+  ])(
+    '"%s" "%s" with "%s" "%s" in the file becomes "%s" "%s"',
+    (first, last, fileFirst, fileLast, firstName, lastName) => {
+      const saved = { firstName: first, lastName: last };
+      const file = { firstName: fileFirst, lastName: fileLast };
+      expect(fillNames(saved, file)).toEqual({ firstName, lastName });
+    },
+  );
 });
 
 describe('combining a file', () => {

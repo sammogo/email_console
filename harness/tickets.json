@@ -249,14 +249,39 @@
     ]
   },
   "EC-010": {
-    "status": "approved",
-    "failures": 0,
+    "status": "done",
+    "failures": 1,
     "ticketHash": "ee25681e9f80b5e9c56b8ba375de64023713a302628f0af5a2a6538a6f6ad0a5",
     "history": [
       {
         "at": "2026-12-28T17:35:52.018Z",
         "status": "approved",
         "note": "Approved by the project owner."
+      },
+      {
+        "at": "2026-12-28T21:39:30.517Z",
+        "status": "in_progress",
+        "note": "Work started."
+      },
+      {
+        "at": "2026-12-28T21:53:18.355Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code 4862c692b8ca."
+      },
+      {
+        "at": "2026-12-28T22:03:00.676Z",
+        "status": "in_progress",
+        "note": "AC-2 and REQ-002: after an address edit, importing the original file again adds the old address as a second customer, who can receive campaigns even when she unsubscribed after the edit"
+      },
+      {
+        "at": "2026-12-28T22:11:27.708Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code 06b80372e057."
+      },
+      {
+        "at": "2026-12-28T22:32:09.831Z",
+        "status": "done",
+        "note": "QA passed. Gates passed (full) for code 7b78388c9e06."
       }
     ]
   },

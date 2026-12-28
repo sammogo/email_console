@@ -104,6 +104,8 @@ describe('the saved fields', () => {
     ['a lower-case last name that is not text', { lastNameLower: null }],
     ['a link code that is too short', { linkCode: 'ab' }],
     ['a time that is only text', { createdAt: '2026-01-05' }],
+    ['a neutral greeting that is false', { neutralGreeting: false }],
+    ['a neutral greeting that is text', { neutralGreeting: 'true' }],
   ])('cannot have %s', async (_name, change) => {
     const entry = doc(signedIn(OWNER), 'customers', await sha256(fields.email));
     await assertFails(setDoc(entry, { ...record, ...change }));

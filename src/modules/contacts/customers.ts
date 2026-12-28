@@ -15,6 +15,8 @@ export interface Customer {
   createdAt: Date;
   /** Missing when she was never in a group. IDs of deleted groups can remain, so ignore those. */
   groupIds?: string[];
+  /** The owner chose that emails to this address use no name. */
+  neutralGreeting?: true;
 }
 
 export type TypedCustomer = Pick<Customer, 'email' | 'firstName' | 'lastName'>;
@@ -22,7 +24,8 @@ export type TypedCustomer = Pick<Customer, 'email' | 'firstName' | 'lastName'>;
 export interface CustomerStore extends CurrentCustomers {
   /**
    * Saves a customer and her unsubscribe link in one step.
-   * Returns false, and changes nothing, when a customer with this ID exists.
+   * Returns false, and changes nothing, when another customer has this ID. With the same link code
+   * it is this customer, who was already saved when an earlier answer was lost.
    */
   add(customer: Customer): Promise<boolean>;
   get(id: string): Promise<Customer | undefined>;
@@ -34,7 +37,8 @@ export interface CustomerStore extends CurrentCustomers {
   startingWith(field: SearchField, text: string, limit: number): Promise<Customer[]>;
   /**
    * Saves other names or another address in one step. Another address means another ID: her record
-   * moves there, carryOver() decides what blocks it, and her link then points to both IDs.
+   * moves there, carryOver() decides what blocks it, and her link then points to both IDs. The old
+   * ID is remembered with her link code, so that an import does not add her a second time.
    * Changes nothing unless it returns "saved".
    */
   edit(before: Customer, after: EditedCustomer): Promise<EditStatus>;
