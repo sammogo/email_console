@@ -59,11 +59,7 @@ describe('actions for the project owner', () => {
       'cat x > harness/gates.lock.json',
       'Only the project owner approves changes to the quality gates.',
     ],
-    ['git push', 'Only the project owner pushes code.'],
-    ['git --no-pager push', 'Only the project owner pushes code.'],
-    ['git  -c a=b -C .  push', 'Only the project owner pushes code.'],
     ['npm run ticket approve EC-001', 'Only the project owner approves or unblocks tickets.'],
-    ['git -C . push origin main', 'Only the project owner pushes code.'],
     ['npx firebase deploy --only hosting', 'Only the project owner deploys or publishes.'],
     ['npx clasp run', 'Only the project owner deploys or publishes.'],
     ['npm publish', 'Only the project owner deploys or publishes.'],
@@ -75,6 +71,42 @@ describe('actions for the project owner', () => {
   ])('%s asks the owner and is denied for agents', (command, reason) => {
     expect(bash(command)).toEqual({ decision: 'ask', reason });
     expect(bash(command, 'orchestrator')).toEqual({ decision: 'deny', reason });
+  });
+
+  it.each([
+    'git push',
+    'git --no-pager push',
+    'git  -c a=b -C .  push',
+    'git -C . push -u origin main 2>&1',
+  ])('%s is free for the owner and denied for agents', (command) => {
+    expect(bash(command)).toBeUndefined();
+    expect(bash(command, 'orchestrator')).toEqual({
+      decision: 'deny',
+      reason: 'Only the project owner pushes code.',
+    });
+  });
+
+  it.each([
+    'git push -f',
+    'git push -uf origin main',
+    'git push origin -d main',
+    'git push --force-with-lease',
+    'git push origin --delete main',
+    'git push --mirror',
+    'git push --prune origin',
+    'git push origin +main',
+    'git push origin :main',
+    'git -C . push --force',
+  ])('%s asks the owner, because it can destroy work', (command) => {
+    expect(bash(command)).toEqual({
+      decision: 'ask',
+      reason: 'This push can replace or delete work on GitHub.',
+    });
+    expect(bash(command, 'orchestrator')?.decision).toBe('deny');
+  });
+
+  it('still asks before a push that skips the checks', () => {
+    expect(bash('git push --no-verify')?.decision).toBe('ask');
   });
 
   it.each([

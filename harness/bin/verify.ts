@@ -1,7 +1,7 @@
 // Usage: node harness/bin/verify.ts [--full]
 // Runs every quality gate and saves the result for the ticket tracker.
 import { spawn } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { report, runChecks, summarize, type Check, type CommandResult } from '../lib/checks.ts';
 import { codeFingerprint } from '../lib/workspace.ts';
 
@@ -22,9 +22,11 @@ const slow: Check[] = [
   { name: 'Mutation tests', command: 'test:mutation', help: 'Add checks that catch the changes.' },
 ];
 
+// VS Code can start in "c:" instead of "C:", which breaks Vitest.
+const cwd = realpathSync.native('.');
 const run = (command: string) =>
   new Promise<CommandResult>((resolve) => {
-    const child = spawn(`npm run --silent ${command}`, { shell: true });
+    const child = spawn(`npm run --silent ${command}`, { shell: true, cwd });
     let output = '';
     child.stdout.on('data', (data: Buffer) => (output += data.toString()));
     child.stderr.on('data', (data: Buffer) => (output += data.toString()));

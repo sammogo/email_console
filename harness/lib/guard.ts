@@ -19,7 +19,7 @@ const PRIVATE =
   /(^|[\s/\\'"=:])\.env(?!\.example\b)(\.\w+)?(?=$|[\s'";|&)])|service-?account[^\s/\\]*\.json|\.clasprc|client_secret|\.(pem|p12)\b/i;
 
 /** Actions only the project owner may take. */
-const OWNER_ONLY: { pattern: RegExp; reason: string }[] = [
+const OWNER_ONLY: { pattern: RegExp; reason: string; agentsOnly?: true }[] = [
   {
     pattern: /\bticket(\.ts)?(\s+--)?\s+(approve|unblock)\b/,
     reason: 'Only the project owner approves or unblocks tickets.',
@@ -31,6 +31,12 @@ const OWNER_ONLY: { pattern: RegExp; reason: string }[] = [
   {
     pattern: /\bgit(\s+-\S+(\s+[^-\s]\S*)?)*\s+push\b/,
     reason: 'Only the project owner pushes code.',
+    agentsOnly: true,
+  },
+  {
+    pattern:
+      /\bgit(\s+-\S+(\s+[^-\s]\S*)?)*\s+push\b[^|;&\n]*\s(-\w*[fd]|--(force|delete|mirror|prune)|[+:])/,
+    reason: 'This push can replace or delete work on GitHub.',
   },
   {
     pattern: /\bfirebase\b[^|;&\n]*\bdeploy\b|\bclasp\b|\bnpm\s+publish\b|\bgh\s/,
@@ -127,7 +133,9 @@ export function guard({ tool, input, role, root }: ToolCall): Decision | undefin
   ) {
     return deny('Secrets are off limits.');
   }
-  const owner = OWNER_ONLY.find(({ pattern }) => pattern.test(command));
+  const owner = OWNER_ONLY.find(
+    ({ pattern, agentsOnly }) => (role || !agentsOnly) && pattern.test(command),
+  );
   if (owner) return { decision: role ? 'deny' : 'ask', reason: owner.reason };
   if (!role) return undefined;
 
