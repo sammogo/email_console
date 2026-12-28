@@ -7,12 +7,14 @@ import { GroupPage } from './GroupPage.tsx';
 import { GroupsPage } from './GroupsPage.tsx';
 import { ImportPage } from './ImportPage.tsx';
 import { EmptyState, PageHeading } from './parts.tsx';
+import { SettingsPage } from './SettingsPage.tsx';
 import { SignOutButton } from './SignOutButton.tsx';
 
 const HOME = '#/';
 const CUSTOMERS = '#/customers';
 const IMPORT = '#/customers/import';
 const GROUPS = '#/groups';
+const SETTINGS = '#/settings';
 const ONE_CUSTOMER = /^#\/customers\/([0-9a-f]{64})(\/edit)?$/;
 const ONE_GROUP = /^#\/groups\/([0-9a-f]{32})$/;
 const SCREENS = [
@@ -21,7 +23,7 @@ const SCREENS = [
   { address: GROUPS, name: 'Groups' },
   { address: '#/templates', name: 'Templates' },
   { address: '#/campaigns', name: 'Campaigns' },
-  { address: '#/settings', name: 'Settings' },
+  { address: SETTINGS, name: 'Settings' },
 ];
 
 const watchAddress = (changed: () => void) => {
@@ -102,6 +104,8 @@ function MenuScreen({ address, services }: { address: string; services: Services
         <CustomersPage services={services} />
       ) : address === GROUPS ? (
         <GroupsPage services={services} />
+      ) : address === SETTINGS ? (
+        <SettingsPage services={services} />
       ) : (
         <EmptyState>Coming soon</EmptyState>
       )}

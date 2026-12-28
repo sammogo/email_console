@@ -1,11 +1,13 @@
 import { setLogLevel } from 'firebase/app';
 import type { Access } from '../modules/access/access.ts';
+import type { BusinessServices } from '../modules/campaigns/business-details.ts';
 import type { AddServices, CustomerStore } from '../modules/contacts/customers.ts';
 import type { ImportStore } from '../modules/contacts/import-customers.ts';
 import type { GroupServices } from '../modules/groups/groups.ts';
 import type { SuppressionServices } from '../modules/suppression/do-not-send.ts';
 import { connectHosted } from './connect-hosted.ts';
 import { FirebaseAccess } from './firebase-access.ts';
+import { FirebaseBusiness } from './firebase-business.ts';
 import { FirebaseCustomers } from './firebase-customers.ts';
 import { FirebaseGroups } from './firebase-groups.ts';
 import { FirebaseSuppressions } from './firebase-suppressions.ts';
@@ -13,7 +15,8 @@ import { systemClock } from './system-clock.ts';
 import { randomBytes, sha256 } from './web-crypto.ts';
 
 /** The outside services that the screens use. */
-export interface Services extends AddServices, GroupServices, SuppressionServices {
+export interface Services
+  extends AddServices, BusinessServices, GroupServices, SuppressionServices {
   access: Access;
   customers: CustomerStore & ImportStore;
 }
@@ -27,6 +30,7 @@ export async function connect(): Promise<Services> {
     : await connectHosted();
   return {
     access: new FirebaseAccess(connection),
+    business: new FirebaseBusiness(connection.firestore),
     customers: new FirebaseCustomers(connection.firestore),
     groups: new FirebaseGroups(connection.firestore),
     suppressions: new FirebaseSuppressions(connection.firestore),
