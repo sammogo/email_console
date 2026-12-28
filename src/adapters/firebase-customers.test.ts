@@ -455,6 +455,76 @@ describe('EC-011: groups', () => {
   });
 });
 
+describe('EC-012: many customers in a group', () => {
+  const mia = { id: 'mia-id', linkCode: 'mia' };
+  const zoe = { id: 'zoe-id', linkCode: 'zoe' };
+  const all = [ana, mia, zoe];
+  const stored = {
+    'groups/loyal': { name: 'Loyal' },
+    'customers/ana-id': { ...saved, groupIds: ['summer', 'loyal'] },
+    'customers/mia-id': { ...saved, linkCode: 'mia', groupIds: ['summer'] },
+    'customers/zoe-id': { ...saved, linkCode: 'zoe' },
+  };
+  const update = (id: string, change: string) => [
+    'update',
+    `customers/${id}`,
+    { groupIds: [change, 'loyal'] },
+  ];
+
+  it('AC-4: writes only those who are not in the group yet, in one transaction', async () => {
+    expect(await writes(stored, () => store.setManyInGroup(all, 'loyal', true))).toEqual({
+      result: ['unchanged', 'changed', 'changed'],
+      calls: [update('mia-id', 'add'), update('zoe-id', 'add')],
+    });
+  });
+
+  it('AC-2: writes only those who are in the group when it takes them out', async () => {
+    expect(await writes(stored, () => store.setManyInGroup(all, 'loyal', false))).toEqual({
+      result: ['changed', 'unchanged', 'unchanged'],
+      calls: [update('ana-id', 'remove')],
+    });
+  });
+
+  it('saves the others when one was deleted and one has another address', async () => {
+    const { 'customers/mia-id': _deleted, ...others } = stored;
+    const documents = { ...others, 'customers/ana-id': { ...saved, linkCode: 'other' } };
+    expect(await writes(documents, () => store.setManyInGroup(all, 'loyal', true))).toEqual({
+      result: ['missing', 'missing', 'changed'],
+      calls: [update('zoe-id', 'add')],
+    });
+  });
+
+  it.each([true, false])('writes nothing when the group is gone (add: %s)', async (isMember) => {
+    const { 'groups/loyal': _group, ...documents } = stored;
+    expect(await writes(documents, () => store.setManyInGroup(all, 'loyal', isMember))).toEqual({
+      result: 'group-missing',
+      calls: [],
+    });
+  });
+
+  it('still counts who was changed when the answer to the save was lost', async () => {
+    const documents: Record<string, object> = { ...stored };
+    const calls: string[] = [];
+    const transaction = {
+      get: (path: string) => {
+        const data = documents[path];
+        return Promise.resolve({ exists: () => data !== undefined, data: () => data });
+      },
+      update: (path: string) => {
+        calls.push(path);
+        documents[path] = { ...documents[path], groupIds: ['loyal'] };
+      },
+    };
+    vi.mocked(runTransaction).mockImplementation(async (_database, change) => {
+      await change(transaction as never);
+      return change(transaction as never);
+    });
+    const result = await store.setManyInGroup(all, 'loyal', true);
+    expect(result).toEqual(['unchanged', 'changed', 'changed']);
+    expect(calls).toEqual(['customers/mia-id', 'customers/zoe-id']);
+  });
+});
+
 describe('reading', () => {
   it.each([
     [true, ana],

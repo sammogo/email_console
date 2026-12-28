@@ -22,6 +22,7 @@ import { FirebaseGroups } from '../../src/adapters/firebase-groups.ts';
 import { randomBytes, sha256 } from '../../src/adapters/web-crypto.ts';
 import { editCustomer } from '../../src/modules/contacts/customers.ts';
 import {
+  changeGroup,
   createGroup,
   deleteGroup,
   groupsWithSizes,
@@ -248,22 +249,101 @@ describe('the group store with the real rules', () => {
     expect(second.map((one) => one.id)).toEqual(expected.slice(3));
   });
 
-  it('EC-011 AC-5, AC-6: deletes a group with 600 customers in several steps', async () => {
-    const services = connect();
-    const loyal = await create(services, 'Loyal customers');
-    const summer = await create(services, 'Summer guests');
-    const all = await Promise.all(Array.from({ length: 600 }, (_, number) => customer(number)));
+  /** Saves this many customers, all in the same groups. */
+  const withCustomers = async (count: number, groupIds?: string[]) => {
+    const all = await Promise.all(Array.from({ length: count }, (_, number) => customer(number)));
     await asAdmin(async (database) => {
-      for (const part of [all.slice(0, 300), all.slice(300)]) {
+      for (let start = 0; start < count; start += 300) {
         const batch = writeBatch(database);
-        for (const { id, ...fields } of part) {
+        for (const { id, ...fields } of all.slice(start, start + 300)) {
           const names = { firstNameLower: '', lastNameLower: '' };
-          const groupIds = [loyal.id, summer.id];
-          batch.set(doc(database, 'customers', id), { ...fields, ...names, groupIds });
+          const data = { ...fields, ...names, ...(groupIds && { groupIds }) };
+          batch.set(doc(database, 'customers', id), data);
         }
         await batch.commit();
       }
     });
+    return all;
+  };
+
+  it('EC-012 AC-5: adds and removes 600 customers in full steps', async () => {
+    const services = connect();
+    const { customers } = services;
+    const loyal = await create(services, 'Loyal customers');
+    const summer = await create(services, 'Summer guests');
+    const all = await withCustomers(600, [summer.id]);
+    const done = { changed: [], unchanged: [], missing: [], rest: [] };
+
+    // One full step: 249 customers and the group.
+    const first = all.slice(0, 249);
+    const step = await customers.setManyInGroup(first, loyal.id, true);
+    expect(step).toEqual(first.map(() => 'changed'));
+    expect(await customers.countInGroup(loyal.id)).toBe(249);
+
+    expect(await changeGroup(services, all, loyal.id, true)).toEqual({
+      ...done,
+      changed: all.slice(249),
+      unchanged: first,
+    });
+    expect(await groupsWithSizes(services)).toEqual([
+      { ...loyal, size: 600 },
+      { ...summer, size: 600 },
+    ]);
+    const member = await customers.get(all[0]!.id);
+    expect(member?.groupIds).toEqual([summer.id, loyal.id]);
+
+    expect(await changeGroup(services, all, loyal.id, false)).toEqual({ ...done, changed: all });
+    expect(await groupsWithSizes(services)).toEqual([
+      { ...loyal, size: 0 },
+      { ...summer, size: 600 },
+    ]);
+    expect(await customers.count()).toBe(600);
+  }, 60_000);
+
+  it('EC-012: skips who was deleted or moved, and saves the others', async () => {
+    const services = connect();
+    const loyal = await create(services, 'Loyal customers');
+    const all = await withCustomers(3);
+    const [ana, mia, zoe] = all;
+    await services.customers.remove(ana!);
+    await editCustomer(services, mia!, { ...mia!, email: 'new@example.com' });
+    const change = (groupId: string) => connect().customers.setManyInGroup(all, groupId, true);
+    expect(await change(loyal.id)).toEqual(['missing', 'missing', 'changed']);
+    const members = await services.customers.listInGroup(loyal.id, 50);
+    expect(members.map(({ id }) => id)).toEqual([zoe!.id]);
+    expect(await change('gone')).toBe('group-missing');
+    expect((await services.customers.get(zoe!.id))?.groupIds).toEqual([loyal.id]);
+  });
+
+  it.each(times)('EC-012: two windows add customers at the same moment (%i)', async () => {
+    const services = connect();
+    const loyal = await create(services, 'Loyal customers');
+    const summer = await create(services, 'Summer guests');
+    const all = await withCustomers(20);
+    const reports = await Promise.all(
+      [loyal, summer].map(({ id }) => changeGroup(connect(), all, id, true)),
+    );
+    expect(reports.map(({ changed }) => changed.length)).toEqual([20, 20]);
+    expect(await groupsWithSizes(services)).toEqual([
+      { ...loyal, size: 20 },
+      { ...summer, size: 20 },
+    ]);
+  });
+
+  it('EC-012: an account that is not approved changes nothing', async () => {
+    const services = connect();
+    const loyal = await create(services, 'Loyal customers');
+    const all = await withCustomers(1);
+    const stranger = new FirebaseCustomers(signedIn('stranger@example.com'));
+    await assertFails(stranger.setManyInGroup(all, loyal.id, true));
+    expect(await services.customers.countInGroup(loyal.id)).toBe(0);
+  });
+
+  it('EC-011 AC-5, AC-6: deletes a group with 600 customers in several steps', async () => {
+    const services = connect();
+    const loyal = await create(services, 'Loyal customers');
+    const summer = await create(services, 'Summer guests');
+    await withCustomers(600, [loyal.id, summer.id]);
 
     // The first step alone is what remains when a delete stops halfway.
     expect(await services.customers.emptyGroup(loyal.id, 250)).toBe(250);

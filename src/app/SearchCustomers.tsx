@@ -3,15 +3,17 @@ import { findCustomers, type CustomerStore, type Found } from '../modules/contac
 import { CustomerList } from './CustomerList.tsx';
 import { ErrorMessage } from './parts.tsx';
 import { useAction } from './use-action.ts';
+import type { Selection } from './use-selection.ts';
 
 interface Props {
   store: CustomerStore;
+  selection: Selection;
   /** The normal list, shown while there is no search. */
   children: ReactNode;
 }
 
 /** Searches when the form is sent and not at every letter, because each search reads customers. */
-export function SearchCustomers({ store, children }: Props) {
+export function SearchCustomers({ store, selection, children }: Props) {
   const [typed, setTyped] = useState('');
   const [found, setFound] = useState<Found>();
   const input = useRef<HTMLInputElement>(null);
@@ -60,7 +62,9 @@ export function SearchCustomers({ store, children }: Props) {
       {found ? (
         <>
           <p role="status">{summary(found)}</p>
-          {found.customers.length > 0 && <CustomerList customers={found.customers} />}
+          {found.customers.length > 0 && (
+            <CustomerList customers={found.customers} selection={selection} />
+          )}
         </>
       ) : (
         children

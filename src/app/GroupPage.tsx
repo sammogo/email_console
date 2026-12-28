@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
-import type { CustomerStore } from '../modules/contacts/customers.ts';
+import type { Customer, CustomerStore } from '../modules/contacts/customers.ts';
 import {
   deleteGroup,
   renameGroup,
@@ -7,13 +7,16 @@ import {
   type GroupServices,
   type SaveGroupResult,
 } from '../modules/groups/groups.ts';
+import { ChangeGroup } from './ChangeGroup.tsx';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
-import { customerCount, PAGE_SIZE, withNextPage, type Loaded } from './customer-pages.ts';
+import { customerCount, PAGE_SIZE, readAll, withNextPage, type Loaded } from './customer-pages.ts';
 import { CustomerList } from './CustomerList.tsx';
 import { GroupForm } from './GroupForm.tsx';
 import { EmptyState } from './parts.tsx';
+import { SelectCustomers } from './SelectCustomers.tsx';
 import { ShowMore } from './ShowMore.tsx';
 import { useAction } from './use-action.ts';
+import { useSelection } from './use-selection.ts';
 import { useTask } from './use-task.ts';
 import { Waiting } from './Waiting.tsx';
 
@@ -74,7 +77,7 @@ function OneGroup({ services, loaded, members, reload }: OneGroupProps) {
   return (
     <>
       <h2>{savedName}</h2>
-      <Members store={services.customers} id={id} loaded={members} />
+      <Members store={services.customers} group={{ id, name: savedName }} loaded={members} />
       <h2>Rename or delete</h2>
       <GroupForm
         name={typed}
@@ -120,26 +123,58 @@ function OneGroup({ services, loaded, members, reload }: OneGroupProps) {
   );
 }
 
-function Members({ store, id, loaded }: { store: CustomerStore; id: string; loaded: Loaded }) {
-  const [shown, setShown] = useState(loaded);
-  const { total, customers } = shown;
-  if (customers.length === 0) {
-    return (
-      <EmptyState>
-        This group has no customers yet. To add one, open her page in{' '}
-        <a href="#/customers">Customers</a>.
-      </EmptyState>
-    );
-  }
+interface MembersProps {
+  store: CustomerStore;
+  group: Group;
+  loaded: Loaded;
+}
+
+function Members({ store, group, loaded }: MembersProps) {
+  const [{ total, customers }, setShown] = useState(loaded);
+  const selection = useSelection();
+  const loadAll = async () => {
+    const all = await readAll((limit, after) => store.listInGroup(group.id, limit, after));
+    // This is more up to date than the first count.
+    setShown((shown) => ({ ...shown, total: all.length }));
+    return all;
+  };
+  const takeOut = (removed: Customer[]) => {
+    const ids = new Set(removed.map(({ id }) => id));
+    setShown((shown) => ({
+      total: shown.total - removed.length,
+      customers: shown.customers.filter(({ id }) => !ids.has(id)),
+    }));
+  };
   return (
     <>
-      <p>{customerCount(total)}</p>
-      <CustomerList customers={customers} />
-      {customers.length < total && (
-        <ShowMore
-          loadPage={() => store.listInGroup(id, PAGE_SIZE, customers.at(-1))}
-          onMore={(more) => setShown(withNextPage(shown, more))}
-        />
+      {/* It stays when the last customer was removed, because it shows the result. */}
+      {loaded.customers.length > 0 && (
+        <SelectCustomers selection={selection} loadAll={loadAll}>
+          <ChangeGroup
+            store={store}
+            selection={selection}
+            group={group}
+            isMember={false}
+            onDone={takeOut}
+          />
+        </SelectCustomers>
+      )}
+      {customers.length === 0 && total === 0 ? (
+        <EmptyState>
+          This group has no customers. To add some, select them in{' '}
+          <a href="#/customers">Customers</a>.
+        </EmptyState>
+      ) : (
+        <>
+          <p>{customerCount(total)}</p>
+          {customers.length > 0 && <CustomerList customers={customers} selection={selection} />}
+          {customers.length < total && (
+            <ShowMore
+              loadPage={() => store.listInGroup(group.id, PAGE_SIZE, customers.at(-1))}
+              onMore={(more) => setShown((shown) => withNextPage(shown, more))}
+            />
+          )}
+        </>
       )}
     </>
   );

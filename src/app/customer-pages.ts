@@ -16,5 +16,20 @@ export function withNextPage(shown: Loaded, more: Customer[]): Loaded {
   return { total: more.length < PAGE_SIZE ? customers.length : shown.total, customers };
 }
 
+const READ_ALL_STEP = 500;
+
+/** Reads every customer once. `loadPage` reads at most `limit` of them, after the given one. */
+export async function readAll(
+  loadPage: (limit: number, after?: Customer) => Promise<Customer[]>,
+): Promise<Customer[]> {
+  const all: Customer[] = [];
+  let page: Customer[];
+  do {
+    page = await loadPage(READ_ALL_STEP, all.at(-1));
+    all.push(...page);
+  } while (page.length === READ_ALL_STEP);
+  return all;
+}
+
 export const customerCount = (count: number): string =>
   `${count.toLocaleString('en-US')} ${count === 1 ? 'customer' : 'customers'}`;

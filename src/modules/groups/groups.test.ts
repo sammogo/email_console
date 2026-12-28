@@ -3,7 +3,14 @@ import { fakeError } from '../../adapters/fakes/fake-error.ts';
 import { FakeGroups } from '../../adapters/fakes/fake-groups.ts';
 import { fakeServices } from '../../adapters/fakes/fake-services.ts';
 import { addCustomer, editCustomer } from '../contacts/customers.ts';
-import { createGroup, deleteGroup, groupsWithSizes, renameGroup, sortByName } from './groups.ts';
+import {
+  changeGroup,
+  createGroup,
+  deleteGroup,
+  groupsWithSizes,
+  renameGroup,
+  sortByName,
+} from './groups.ts';
 
 type Fakes = ReturnType<typeof fakeServices>;
 
@@ -150,6 +157,113 @@ describe('customers in groups', () => {
   });
 });
 
+describe('EC-012: changing many customers at once', () => {
+  const withCustomers = async (count: number) => {
+    const all = await setUp();
+    const selected = [];
+    for (let number = 0; number < count; number++) {
+      selected.push(await addTo(all.services, [], `c${number}@example.com`));
+    }
+    return { ...all, selected };
+  };
+  const nothing = { changed: [], unchanged: [], missing: [], rest: [] };
+
+  it('AC-4: writes only the customer who is not in the group yet', async () => {
+    const { services, loyal, summer, selected } = await withCustomers(3);
+    const [ana, mia, zoe] = selected;
+    for (const one of [ana!, mia!]) await services.customers.setInGroup(one, loyal.id, true);
+    await services.customers.setInGroup(zoe!, summer.id, true);
+    expect(await changeGroup(services, selected, loyal.id, true)).toEqual({
+      ...nothing,
+      changed: [zoe],
+      unchanged: [ana, mia],
+    });
+    expect(services.customers.writes).toBe(1);
+    const groupsOf = async (id: string) => (await services.customers.get(id))?.groupIds;
+    expect(await groupsOf(ana!.id)).toEqual([loyal.id]);
+    expect(await groupsOf(mia!.id)).toEqual([loyal.id]);
+    expect(await groupsOf(zoe!.id)).toEqual([summer.id, loyal.id]);
+  });
+
+  it('AC-2: takes customers out of one group, and keeps them and their other groups', async () => {
+    const { services, loyal, summer, selected } = await withCustomers(3);
+    await changeGroup(services, selected, loyal.id, true);
+    await changeGroup(services, selected, summer.id, true);
+    const two = selected.slice(0, 2);
+    const remove = () => changeGroup(services, two, loyal.id, false);
+    expect(await remove()).toEqual({ ...nothing, changed: two });
+    expect(await remove()).toEqual({ ...nothing, unchanged: two });
+    expect(await groupsWithSizes(services)).toEqual([
+      { ...loyal, size: 1 },
+      { ...summer, size: 3 },
+    ]);
+    expect(await services.customers.count()).toBe(3);
+  });
+
+  it('AC-5: saves 1,200 customers in steps of at most 500 writes', async () => {
+    const { services, loyal, selected } = await withCustomers(1200);
+    const step = vi.spyOn(services.customers, 'setManyInGroup');
+    const { changed } = await changeGroup(services, selected, loyal.id, true);
+    expect(changed).toEqual(selected);
+    expect(await services.customers.countInGroup(loyal.id)).toBe(1200);
+    // Each customer can count as two writes, and the group is checked too: 2 * 249 + 1 = 499.
+    const sizes = step.mock.calls.map(([customers]) => customers.length);
+    expect(sizes).toEqual([249, 249, 249, 249, 204]);
+  });
+
+  it('AC-6: returns who was changed and who is left when the second step fails', async () => {
+    const { services, loyal, selected } = await withCustomers(600);
+    const { customers } = services;
+    const error = fakeError('unavailable');
+    const realStep = customers.setManyInGroup.bind(customers);
+    vi.spyOn(customers, 'setManyInGroup')
+      .mockImplementationOnce(realStep)
+      .mockRejectedValueOnce(error);
+    const report = await changeGroup(services, selected, loyal.id, true);
+    expect(report).toEqual({
+      ...nothing,
+      changed: selected.slice(0, 249),
+      rest: selected.slice(249),
+      problem: { error },
+    });
+    expect(await customers.countInGroup(loyal.id)).toBe(249);
+
+    const second = await changeGroup(services, report.rest, loyal.id, true);
+    expect(second).toEqual({ ...nothing, changed: selected.slice(249) });
+    expect(await customers.countInGroup(loyal.id)).toBe(600);
+  });
+
+  it('saves the others when a customer was deleted or got another address', async () => {
+    const { services, loyal, selected } = await withCustomers(3);
+    const [ana, mia, zoe] = selected;
+    await services.customers.remove(ana!);
+    await editCustomer(services, mia!, { ...mia!, email: 'new@example.com' });
+    expect(await changeGroup(services, selected, loyal.id, true)).toEqual({
+      ...nothing,
+      changed: [zoe],
+      missing: [ana, mia],
+    });
+    expect(await services.customers.countInGroup(loyal.id)).toBe(1);
+  });
+
+  it.each([true, false])('returns everyone when the group is gone (add: %s)', async (isMember) => {
+    const { services, loyal, selected } = await withCustomers(300);
+    const { customers } = services;
+    const realStep = customers.setManyInGroup.bind(customers);
+    // The group is deleted on another device between the two steps.
+    vi.spyOn(customers, 'setManyInGroup').mockImplementationOnce(async (...values) => {
+      const results = await realStep(...values);
+      await deleteGroup(services, loyal.id);
+      return results;
+    });
+    expect(await changeGroup(services, selected, loyal.id, isMember)).toEqual({
+      ...nothing,
+      rest: selected,
+      problem: 'group-missing',
+    });
+  });
+});
+
 describe('deleting', () => {
   const withMembers = async (count: number) => {
     const all = await setUp();
@@ -224,4 +338,5 @@ it('the fake stores refuse everything without a connection', async () => {
   await expect(customers.listInGroup('one', 50)).rejects.toMatchObject(offline);
   await expect(customers.setInGroup(ana, 'one', true)).rejects.toMatchObject(offline);
   await expect(customers.emptyGroup('one', 50)).rejects.toMatchObject(offline);
+  await expect(customers.setManyInGroup([ana], 'one', true)).rejects.toMatchObject(offline);
 });
