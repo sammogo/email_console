@@ -2,6 +2,26 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
+    function ownAddress() {
+      return request.auth.token.email.lower();
+    }
+
+    // The document IDs in allowedUsers are the approved addresses in lower-case letters.
+    function isApproved() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && exists(/databases/$(database)/documents/allowedUsers/$(ownAddress()));
+    }
+
+    // Only the Firebase console can change this list.
+    match /allowedUsers/{address} {
+      allow get: if isApproved() && address == ownAddress();
+    }
+
+    match /settings/business {
+      allow read, write: if isApproved();
+    }
+
     // Everything is closed by default. Tickets open only what they need.
     match /{document=**} {
       allow read, write: if false;
