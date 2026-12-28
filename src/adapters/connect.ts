@@ -1,10 +1,14 @@
 import { setLogLevel } from 'firebase/app';
 import type { Access } from '../modules/access/access.ts';
+import type { AddServices } from '../modules/contacts/customers.ts';
 import { connectHosted } from './connect-hosted.ts';
 import { FirebaseAccess } from './firebase-access.ts';
+import { FirebaseCustomers } from './firebase-customers.ts';
+import { systemClock } from './system-clock.ts';
+import { randomBytes, sha256 } from './web-crypto.ts';
 
 /** The outside services that the screens use. */
-export interface Services {
+export interface Services extends AddServices {
   access: Access;
 }
 
@@ -15,5 +19,11 @@ export async function connect(): Promise<Services> {
   const connection = import.meta.env.DEV
     ? (await import('./connect-local.ts')).connectLocal()
     : await connectHosted();
-  return { access: new FirebaseAccess(connection) };
+  return {
+    access: new FirebaseAccess(connection),
+    customers: new FirebaseCustomers(connection.firestore),
+    clock: systemClock,
+    sha256,
+    randomBytes,
+  };
 }

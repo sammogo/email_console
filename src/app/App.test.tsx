@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FakeAccess } from '../adapters/fakes/fake-access.ts';
 import { fakeError } from '../adapters/fakes/fake-error.ts';
+import { fakeServices } from '../adapters/fakes/fake-services.ts';
 import { App } from './App.tsx';
 
 const OWNER = 'owner@example.com';
@@ -19,7 +20,7 @@ afterEach(() => {
 });
 
 const open = (access: FakeAccess) => {
-  const connect = () => Promise.resolve({ access });
+  const connect = () => Promise.resolve(fakeServices(access));
   render(<App connect={connect} />);
 };
 const press = async (name: string) => userEvent.click(await screen.findByRole('button', { name }));
@@ -136,7 +137,7 @@ describe('without a connection', () => {
     const connect = vi
       .fn()
       .mockRejectedValueOnce(fakeError('unavailable'))
-      .mockResolvedValue({ access: new FakeAccess([OWNER]) });
+      .mockResolvedValue(fakeServices());
     render(<App connect={connect} />);
     expect((await screen.findByRole('alert')).textContent).toBe(CONNECTION_FAILED);
     await press('Try again');
