@@ -8,12 +8,11 @@ import {
   type CustomerFile,
   type FileRefusal,
   type ProblemRow,
-  type ReadyRow,
 } from '../modules/contacts/customer-file.ts';
+import { CombinedRows } from './CombinedRows.tsx';
 import { useTask } from './use-task.ts';
 import { Waiting } from './Waiting.tsx';
 
-const SHOWN_ROWS = 20;
 const FIELDS: { name: ColumnName; label: string }[] = [
   { name: 'email', label: 'Email address' },
   { name: 'firstName', label: 'First name' },
@@ -131,7 +130,13 @@ function Preview({ file }: { file: CustomerFile }) {
             {count(problems.length, 'row has a problem.', 'rows have a problem.')}
           </p>
           {problems.length > 0 && <Problems rows={problems} />}
-          {ready.length > 0 && <ReadyRows rows={ready} />}
+          {ready.length > 0 && (
+            <CombinedRows
+              // Other names need other choices, so these columns start again without any.
+              key={`${columns.email} ${columns.firstName} ${columns.lastName}`}
+              rows={ready}
+            />
+          )}
         </>
       )}
     </>
@@ -158,40 +163,6 @@ function Problems({ rows }: { rows: ProblemRow[] }) {
           </li>
         ))}
       </ul>
-    </>
-  );
-}
-
-function ReadyRows({ rows }: { rows: ReadyRow[] }) {
-  return (
-    <>
-      <h3>Rows that are ready</h3>
-      {rows.length > SHOWN_ROWS && <p>These are the first {SHOWN_ROWS}.</p>}
-      {/* On a phone the table scrolls sideways, which must also work with a keyboard. */}
-      <div className="scroll" role="region" aria-label="Rows that are ready" tabIndex={0}>
-        <table>
-          <thead>
-            <tr>
-              <th scope="col">Row</th>
-              {FIELDS.map(({ name, label }) => (
-                <th key={name} scope="col">
-                  {label}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.slice(0, SHOWN_ROWS).map((row) => (
-              <tr key={row.number}>
-                <td>{row.number}</td>
-                {FIELDS.map(({ name }) => (
-                  <td key={name}>{row[name]}</td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
     </>
   );
 }

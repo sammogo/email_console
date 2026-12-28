@@ -117,6 +117,153 @@ it('warns about unreadable letters', async () => {
   expect(await summary()).toBe('1 row is ready. 0 rows have a problem.');
 });
 
+describe('EC-009: rows with the same address', () => {
+  const conflict = (email: string) => screen.getByRole('group', { name: email });
+  const options = (email: string) =>
+    [...conflict(email).querySelectorAll('label')].map(({ textContent }) => textContent);
+  const option = (email: string, name: string) =>
+    within(conflict(email)).getByRole<HTMLInputElement>('radio', { name });
+  const checked = () =>
+    screen.getAllByRole<HTMLInputElement>('radio').filter((radio) => radio.checked);
+  const openCount = () => screen.getByText(/ a choice\.$/).textContent;
+  const neutralForAll = () =>
+    screen.getByRole('button', { name: 'Neutral greeting for all remaining' });
+  const importButton = () =>
+    screen.getByRole<HTMLButtonElement>('button', { name: 'Import customers' });
+  const NEUTRAL = 'Neutral greeting, no name in emails';
+  const SHARED =
+    'Email,First name,Last name,Status,Nickname\n' +
+    'info@example.com,Ana,,Subscribed,Annie\n' +
+    'zoe@example.com,ZOE,,,\n' +
+    'INFO@example.com,Mia,Stone,Unsubscribed,Mimi\n' +
+    'shop@example.org,Eva,,,Evi\n' +
+    'zoe@example.com,Zoe,Lopez,,\n' +
+    'shop@example.org,Lea,,,Lee\n' +
+    'home@home.test,Ida,,,\n' +
+    'home@home.test,Ina,,,\n';
+
+  it('AC-1, AC-2: shows one customer without a question, and that nothing can be imported yet', async () => {
+    await open(
+      'Email,First name,Last name,Status\nana@example.com,Ana,,Subscribed\nANA@example.com,ANA ,Lopez,\n' +
+        'ana@example.com,,,Unsubscribed\nana@example.com,,,Subscribed',
+    );
+    expect(await summary()).toBe('4 rows are ready. 0 rows have a problem.');
+    expect(table()).toEqual([
+      HEADINGS,
+      ['2, 3, 4, 5', 'ana@example.com', 'Ana', 'Lopez', 'Subscribed, Unsubscribed'],
+    ]);
+    expect(screen.getByText('Rows with the same address become one customer.')).toBeTruthy();
+    expect(screen.queryByRole('radio')).toBeNull();
+    expect(screen.getAllByRole('status')).toHaveLength(1);
+    expect(importButton().disabled).toBe(true);
+    expect(
+      screen.getByText('Importing is not possible yet. Nothing on this page is saved.').id,
+    ).toBe(importButton().getAttribute('aria-describedby'));
+  });
+
+  it('AC-3, AC-7: asks for a name, and shows how many addresses are open', async () => {
+    await open(SHARED);
+    await summary();
+    expect(options('info@example.com')).toEqual(['Ana', 'Mia Stone', 'Neutral greeting']);
+    expect(checked()).toEqual([]);
+    expect(openCount()).toBe('3 addresses still need a choice.');
+    expect(importButton().disabled).toBe(true);
+    expect(table()).toEqual([HEADINGS, ['3, 6', 'zoe@example.com', 'Zoe', 'Lopez', '']]);
+  });
+
+  it('AC-4, AC-5: shows one customer with the choice, which can be changed', async () => {
+    await open(SHARED);
+    await summary();
+    await userEvent.click(option('info@example.com', 'Mia Stone'));
+    expect(checked()).toEqual([option('info@example.com', 'Mia Stone')]);
+    expect(openCount()).toBe('2 addresses still need a choice.');
+    const zoe = ['3, 6', 'zoe@example.com', 'Zoe', 'Lopez', ''];
+    const status = 'Subscribed, Unsubscribed';
+    expect(table()).toEqual([HEADINGS, ['2, 4', 'info@example.com', 'Mia', 'Stone', status], zoe]);
+
+    await userEvent.click(option('info@example.com', 'Neutral greeting'));
+    expect(checked()).toEqual([option('info@example.com', 'Neutral greeting')]);
+    expect(table()).toEqual([HEADINGS, ['2, 4', 'info@example.com', NEUTRAL, status], zoe]);
+
+    await userEvent.click(option('shop@example.org', 'Eva'));
+    expect(openCount()).toBe('1 address still needs a choice.');
+  });
+
+  it('AC-6: uses the neutral greeting for all remaining, and keeps the other choices', async () => {
+    await open(SHARED);
+    await summary();
+    await userEvent.click(option('shop@example.org', 'Lea'));
+    expect(neutralForAll().getAttribute('aria-disabled')).toBe('false');
+    await userEvent.click(neutralForAll());
+    expect(openCount()).toBe('Every address has a choice.');
+    expect(neutralForAll().getAttribute('aria-disabled')).toBe('true');
+    expect(document.activeElement).toBe(neutralForAll());
+    expect(table().map((cells) => cells[2])).toEqual([
+      'First name',
+      NEUTRAL,
+      'Zoe',
+      'Lea',
+      NEUTRAL,
+    ]);
+    expect(importButton().disabled).toBe(true);
+  });
+
+  it('forgets the choices when a name column changes, but not when the status column does', async () => {
+    await open(SHARED);
+    await summary();
+    await userEvent.click(option('info@example.com', 'Ana'));
+    await userEvent.selectOptions(select('Status'), 'Not in this file');
+    expect(checked()).toEqual([option('info@example.com', 'Ana')]);
+    await userEvent.selectOptions(select('First name'), 'Nickname');
+    expect(options('info@example.com')).toEqual(['Annie', 'Mimi Stone', 'Neutral greeting']);
+    expect(checked()).toEqual([]);
+    await userEvent.click(option('info@example.com', 'Annie'));
+    await userEvent.selectOptions(select('Last name'), 'Not in this file');
+    expect(checked()).toEqual([]);
+  });
+
+  it('forgets the choices when another file or a corrected one is chosen', async () => {
+    await open(SHARED);
+    await summary();
+    await userEvent.click(option('info@example.com', 'Ana'));
+    await userEvent.upload(input(), fileWith(SHARED.replace('Ana', 'Pia')));
+    expect(await screen.findByRole('radio', { name: 'Pia', checked: false })).toBeTruthy();
+    expect(checked()).toEqual([]);
+  });
+
+  it('explains names that look the same', async () => {
+    await open(
+      'Email,First name,Last name\na@example.com,Ana Maria,\na@example.com,Ana,Maria\n' +
+        'a@example.com,,ANA MARIA\na@example.com,Mia,',
+    );
+    await summary();
+    expect(options('a@example.com')).toEqual([
+      'Ana Maria (first name: Ana Maria, last name: none)',
+      'Ana Maria (first name: Ana, last name: Maria)',
+      'ANA MARIA (first name: none, last name: ANA MARIA)',
+      'Mia',
+      'Neutral greeting',
+    ]);
+    expect(screen.queryByRole('table')).toBeNull();
+  });
+
+  it('also shows the choices for addresses after the first 20 customers', async () => {
+    const rows = Array.from({ length: 25 }, (_, index) => `c${index}@example.com,Zoe`);
+    await open(
+      ['Email,First name', ...rows, 'late@example.com,Ana', 'late@example.com,Mia'].join('\n'),
+    );
+    await summary();
+    expect(table()).toHaveLength(21);
+    expect(screen.getByText('These are the first 20.')).toBeTruthy();
+    await userEvent.click(option('late@example.com', 'Mia'));
+    expect(table()).toHaveLength(22);
+    expect(table()[21]).toEqual(['27, 28', 'late@example.com', 'Mia', '', '']);
+    expect(
+      screen.getByText('These are the first 20, and all addresses with a choice.'),
+    ).toBeTruthy();
+  });
+});
+
 describe('EC-008 AC-7: refused files', () => {
   const large = `Email\n${'ana@example.com\n'.repeat(10_001)}`;
   it.each([
