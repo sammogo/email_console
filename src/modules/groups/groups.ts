@@ -1,5 +1,6 @@
 import { toHex } from '../../shared/hex.ts';
 import type { CustomerStore } from '../contacts/customers.ts';
+import type { CustomerKey } from '../suppression/do-not-send.ts';
 import type { RandomBytes } from '../suppression/link-code.ts';
 
 export interface Group {
@@ -39,6 +40,8 @@ export interface SizedGroup extends Group {
 const MAX_NAME_LENGTH = 60;
 /** Firestore can count each change of a list as two writes, and one step allows 500. */
 const CUSTOMERS_PER_STEP = 250;
+/** One less, because this step also checks the group itself. */
+const CHANGES_PER_STEP = CUSTOMERS_PER_STEP - 1;
 
 /** Capitals make no difference between names. Expects a name as it is saved. */
 export const nameKey = (name: string): string => name.toLowerCase();
@@ -84,6 +87,44 @@ export async function groupsWithSizes({
     size: await customers.countInGroup(group.id),
   }));
   return sortByName(await Promise.all(sized));
+}
+
+/** What happened to each of the customers. */
+export interface GroupReport<T> {
+  changed: T[];
+  /** They were already in the group, or already out of it. */
+  unchanged: T[];
+  /** They were deleted or got another address meanwhile, so nothing was saved for them. */
+  missing: T[];
+  /** Nothing is known to be saved for them, because of the problem. Trying again is safe. */
+  rest: T[];
+  problem?: 'group-missing' | { error: unknown };
+}
+
+/**
+ * Puts many customers in a group or takes them out, in several steps. When a step fails, the
+ * earlier ones stay saved. When the group is gone nobody is in it, so then everyone is in `rest`.
+ */
+export async function changeGroup<T extends CustomerKey>(
+  { customers: store }: Pick<GroupServices, 'customers'>,
+  customers: T[],
+  groupId: string,
+  isMember: boolean,
+): Promise<GroupReport<T>> {
+  const done = { changed: [] as T[], unchanged: [] as T[], missing: [] as T[] };
+  for (let start = 0; start < customers.length; start += CHANGES_PER_STEP) {
+    const step = customers.slice(start, start + CHANGES_PER_STEP);
+    try {
+      const results = await store.setManyInGroup(step, groupId, isMember);
+      if (results === 'group-missing') {
+        return { changed: [], unchanged: [], missing: [], rest: customers, problem: results };
+      }
+      results.forEach((result, index) => done[result].push(step[index]!));
+    } catch (error) {
+      return { ...done, rest: customers.slice(start), problem: { error } };
+    }
+  }
+  return { ...done, rest: [] };
 }
 
 /**

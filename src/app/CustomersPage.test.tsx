@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fakeError } from '../adapters/fakes/fake-error.ts';
 import { fakeServices } from '../adapters/fakes/fake-services.ts';
-import { addCustomer } from '../modules/contacts/customers.ts';
+import { addCustomer, type ManyInGroupStatus } from '../modules/contacts/customers.ts';
 import { CustomersPage } from './CustomersPage.tsx';
 
 afterEach(cleanup);
@@ -204,6 +204,251 @@ describe('searching', () => {
     expect(status()).toBe('Zoe was added.');
     expect(value(LABEL)).toBe('');
     expect((await rows())[0]).toBe('Zoezoe@example.com');
+  });
+});
+
+describe('EC-012: selecting customers', () => {
+  const LOYAL = { id: 'loyal', name: 'Loyal customers' };
+  const SUMMER = { id: 'summer', name: 'Summer guests' };
+  const setUp = async (count: number) => {
+    const services = await withCustomers(count);
+    await services.groups.add(SUMMER);
+    await services.groups.add(LOYAL);
+    open(services);
+    await list();
+    return services;
+  };
+  const box = (number: number) =>
+    screen.getByRole<HTMLInputElement>('checkbox', {
+      name: `Select C${number} c${number}@example.com`,
+    });
+  const tick = async (...numbers: number[]) => {
+    for (const number of numbers) await userEvent.click(box(number));
+  };
+  const search = (text: string) => userEvent.type(screen.getByRole('searchbox'), `${text}{Enter}`);
+  const selected = () =>
+    within(screen.getByRole('region', { name: 'Selected customers' })).getByText(/selected$/)
+      .textContent;
+  const choose = (name: string) => userEvent.selectOptions(screen.getByLabelText('Group'), name);
+  const press = (name: string) => userEvent.click(button(name));
+  const status = () => screen.getByRole('status').textContent;
+  const alerts = () => screen.queryAllByRole('alert').map(({ textContent }) => textContent);
+  const isDisabled = (name: string) => button(name).getAttribute('aria-disabled') === 'true';
+
+  it('AC-1: adds 3 of 5 customers to the chosen group, and then selects nobody', async () => {
+    const { customers } = await setUp(5);
+    await tick(5, 3, 1);
+    expect(selected()).toBe('3 customers selected');
+    await choose(LOYAL.name);
+    await press('Add to group');
+    expect(status()).toBe('3 customers were added to Loyal customers.');
+    expect(alerts()).toEqual([]);
+    expect(selected()).toBe('No customers selected');
+    expect(box(3).checked).toBe(false);
+    const members = await customers.listInGroup('loyal', 50);
+    expect(members.map(({ firstName }) => firstName).sort()).toEqual(['C1', 'C3', 'C5']);
+    expect(await customers.countInGroup('summer')).toBe(0);
+  });
+
+  it('AC-3: keeps the selection while searching, clearing and showing more', async () => {
+    await setUp(60);
+    await tick(60, 59);
+    await search('c12');
+    expect(selected()).toBe('2 customers selected');
+    await tick(12);
+    expect(selected()).toBe('3 customers selected');
+    await press('Clear search');
+    expect([box(60).checked, box(59).checked, box(58).checked]).toEqual([true, true, false]);
+    await press('Show more');
+    expect(box(12).checked).toBe(true);
+    expect(selected()).toBe('3 customers selected');
+    await tick(12);
+    expect(selected()).toBe('2 customers selected');
+    await add('ana@example.com');
+    expect(selected()).toBe('2 customers selected');
+  });
+
+  it('selects only the customers shown, and everyone as a separate choice', async () => {
+    const services = await setUp(60);
+    await press('Select all shown');
+    expect(selected()).toBe('50 customers selected');
+    await press('Clear selection');
+    expect(selected()).toBe('No customers selected');
+    expect(box(60).checked).toBe(false);
+
+    await search('c1');
+    await press('Select all shown');
+    expect(selected()).toBe('11 customers selected');
+
+    services.customers.reads = 0;
+    await press('Select all customers');
+    expect(selected()).toBe('60 customers selected');
+    expect(services.customers.reads).toBe(60);
+  });
+
+  it('explains when not everyone could be read, and keeps the selection', async () => {
+    const services = await setUp(2);
+    await tick(1);
+    services.customers.offline = true;
+    await press('Select all customers');
+    expect(alerts()[0]).toContain('internet connection');
+    expect(selected()).toBe('1 customer selected');
+  });
+
+  it('works with the keyboard', async () => {
+    const { customers } = await setUp(1);
+    box(1).focus();
+    await userEvent.keyboard(' ');
+    expect(selected()).toBe('1 customer selected');
+    await choose(LOYAL.name);
+    button('Add to group').focus();
+    await userEvent.keyboard('{Enter}');
+    expect(await customers.countInGroup('loyal')).toBe(1);
+    expect(document.activeElement).toBe(button('Add to group'));
+  });
+
+  it('disables the button until a customer and a group are chosen', async () => {
+    const services = await setUp(1);
+    const change = vi.spyOn(services.customers, 'setManyInGroup');
+    expect(isDisabled('Clear selection')).toBe(true);
+    await choose(LOYAL.name);
+    expect(isDisabled('Add to group')).toBe(true);
+    await press('Add to group');
+    await tick(1);
+    expect(isDisabled('Add to group')).toBe(false);
+    expect(isDisabled('Clear selection')).toBe(false);
+    await choose('Choose a group');
+    expect(isDisabled('Add to group')).toBe(true);
+    await press('Add to group');
+    expect(change).not.toHaveBeenCalled();
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('lists the groups by name, or leads to them when there are none', async () => {
+    await setUp(1);
+    const options = within(screen.getByLabelText('Group')).getAllByRole('option');
+    expect(options.map(({ textContent }) => textContent)).toEqual([
+      'Choose a group',
+      LOYAL.name,
+      SUMMER.name,
+    ]);
+    cleanup();
+    open(await withCustomers(1));
+    const link = await screen.findByRole('link', { name: 'Create a group' });
+    expect(link.getAttribute('href')).toBe('#/groups');
+    expect(screen.queryByRole('button', { name: 'Add to group' })).toBeNull();
+  });
+
+  it('AC-4: says who was already in the group', async () => {
+    await setUp(3);
+    await choose(LOYAL.name);
+    await tick(1);
+    await press('Add to group');
+    expect(status()).toBe('1 customer was added to Loyal customers.');
+    await press('Select all shown');
+    await press('Add to group');
+    expect(status()).toBe(
+      '2 customers were added to Loyal customers. 1 customer was already in it.',
+    );
+  });
+
+  it('AC-6: says how many were changed, and keeps only the rest selected', async () => {
+    const { customers } = await setUp(300);
+    const realStep = customers.setManyInGroup.bind(customers);
+    vi.spyOn(customers, 'setManyInGroup')
+      .mockImplementationOnce(realStep)
+      .mockRejectedValueOnce(fakeError('unavailable'));
+    await press('Select all customers');
+    await choose(LOYAL.name);
+    await press('Add to group');
+    expect(alerts()).toHaveLength(1);
+    expect(alerts()[0]).toContain('internet connection');
+    expect(status()).toBe(
+      '249 customers were added to Loyal customers. Still selected: 51 customers. Press “Add to group” to continue.',
+    );
+    expect(selected()).toBe('51 customers selected');
+
+    await press('Add to group');
+    expect(status()).toBe('51 customers were added to Loyal customers.');
+    expect(alerts()).toEqual([]);
+    expect(await customers.countInGroup('loyal')).toBe(300);
+  });
+
+  it('does not ask for a reload after an unknown failure, which would end the selection', async () => {
+    const { customers } = await setUp(1);
+    vi.spyOn(customers, 'setManyInGroup').mockRejectedValue(new Error('Details.'));
+    await tick(1);
+    await choose(LOYAL.name);
+    await press('Add to group');
+    expect(alerts()).toEqual(['Something went wrong. Please try again.']);
+    expect(selected()).toBe('1 customer selected');
+  });
+
+  it('shows that it is saving, and ignores a second press', async () => {
+    const { customers } = await setUp(2);
+    const reply = Promise.withResolvers<ManyInGroupStatus[]>();
+    const change = vi.spyOn(customers, 'setManyInGroup').mockReturnValue(reply.promise);
+    await tick(1);
+    await choose(LOYAL.name);
+    await press('Add to group');
+    expect(status()).toBe('Saving… Keep this page open.');
+    expect(isDisabled('Add to group')).toBe(true);
+    await press('Add to group');
+    // Selected while saving, so she is not a part of it.
+    await tick(2);
+    reply.resolve(['changed']);
+    expect(await screen.findByText('1 customer was added to Loyal customers.')).toBeTruthy();
+    expect(selected()).toBe('1 customer selected');
+    expect(box(2).checked).toBe(true);
+    expect(change).toHaveBeenCalledOnce();
+  });
+
+  it('keeps everyone selected when the group was deleted on another device', async () => {
+    const { groups } = await setUp(2);
+    await tick(1, 2);
+    await choose(LOYAL.name);
+    await groups.remove('loyal');
+    await press('Add to group');
+    expect(alerts()).toEqual([
+      'The group Loyal customers was deleted on another device, so nobody is in it. The customers are still selected.',
+    ]);
+    await choose(SUMMER.name);
+    await press('Add to group');
+    expect(alerts()).toEqual([]);
+    expect(status()).toBe('2 customers were added to Summer guests.');
+  });
+
+  it.each([
+    [1, '1 customer was skipped', 'c1@example.com'],
+    [5, '5 customers were skipped', [1, 2, 3, 4, 5].map((n) => `c${n}@example.com`).join(', ')],
+    [
+      7,
+      '7 customers were skipped',
+      `${[1, 2, 3, 4, 5].map((n) => `c${n}@example.com`).join(', ')} and 2 more`,
+    ],
+  ])('saves the others and names who is gone (%i)', async (count, skipped, names) => {
+    const { customers } = await setUp(8);
+    const gone = Array.from({ length: count }, (_, index) => index + 1);
+    await tick(...gone, 8);
+    await choose(LOYAL.name);
+    for (const customer of await customers.list(50)) {
+      if (gone.includes(Number(customer.firstName.slice(1)))) await customers.remove(customer);
+    }
+    await press('Add to group');
+    expect(status()).toBe('1 customer was added to Loyal customers.');
+    expect(alerts()).toEqual([
+      `${skipped}, because they were deleted or got another email address on another device: ${names}. Reload the page to see the current list.`,
+    ]);
+    expect(selected()).toBe('No customers selected');
+  });
+
+  it('forgets the selection when the page is left', async () => {
+    const services = await setUp(1);
+    await tick(1);
+    cleanup();
+    open(services);
+    await list();
+    expect(selected()).toBe('No customers selected');
   });
 });
 

@@ -68,10 +68,11 @@ describe('the customers of a group', () => {
 
   it('explains an empty group', async () => {
     await open(0);
-    expect(screen.getByText(/^This group has no customers yet/).textContent).toBe(
-      'This group has no customers yet. To add one, open her page in Customers.',
+    expect(screen.getByText(/^This group has no customers/).textContent).toBe(
+      'This group has no customers. To add some, select them in Customers.',
     );
     expect(screen.queryByRole('list')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Remove from group' })).toBeNull();
   });
 
   it('explains that a group does not exist', async () => {
@@ -94,6 +95,74 @@ describe('the customers of a group', () => {
     services.groups.offline = false;
     await press('Try again');
     expect(await screen.findByText('1 customer')).toBeTruthy();
+  });
+});
+
+describe('EC-012: removing many customers', () => {
+  const status = () => screen.getByRole('status').textContent;
+  const tick = async (...indexes: number[]) => {
+    const boxes = screen.getAllByRole('checkbox');
+    for (const index of indexes) await userEvent.click(boxes[index]!);
+  };
+
+  it('AC-2: removes 2 of 3 customers, who all still exist', async () => {
+    const { customers } = await open(3);
+    const [, stays] = await customers.listInGroup('loyal', 50);
+    await tick(0, 2);
+    await press('Remove from group');
+    expect(status()).toBe('2 customers were removed from Loyal customers.');
+    expect(screen.getByText('1 customer')).toBeTruthy();
+    expect(rows().map(({ textContent }) => textContent)).toEqual([stays!.email]);
+    expect(await customers.listInGroup('loyal', 50)).toEqual([stays]);
+    expect(await customers.count()).toBe(3);
+  });
+
+  it('removes the shown ones, then all others, and still shows the result', async () => {
+    const { customers } = await open(120);
+    await press('Select all shown');
+    await press('Remove from group');
+    expect(screen.getByText('70 customers')).toBeTruthy();
+    expect(screen.queryByRole('list')).toBeNull();
+    await press('Show more');
+    expect(rows()).toHaveLength(50);
+
+    customers.reads = 0;
+    await press('Select all customers');
+    expect(customers.reads).toBe(70);
+    await press('Remove from group');
+    expect(status()).toBe('70 customers were removed from Loyal customers.');
+    expect(screen.getByText(/^This group has no customers/)).toBeTruthy();
+    expect(await customers.countInGroup('loyal')).toBe(0);
+    expect(await customers.count()).toBe(120);
+  });
+
+  it('counts correctly when others joined or left the group on another device', async () => {
+    const services = await open(2);
+    const { customers } = services;
+    const [ana] = await customers.listInGroup('loyal', 50);
+    const added = await addCustomer(services, {
+      email: 'z@example.com',
+      firstName: '',
+      lastName: '',
+    });
+    if (added.status !== 'added') throw new Error('The customer was not added.');
+    await customers.setInGroup(added.customer, 'loyal', true);
+    await press('Select all customers');
+    expect(screen.getByText('3 customers')).toBeTruthy();
+    await customers.setInGroup(ana!, 'loyal', false);
+    await press('Remove from group');
+    expect(status()).toBe(
+      '2 customers were removed from Loyal customers. 1 customer was not in it any more.',
+    );
+    expect(screen.getByText(/^This group has no customers/)).toBeTruthy();
+  });
+
+  it('uses the new name after a rename', async () => {
+    await open(1);
+    await rename('Regulars');
+    await tick(0);
+    await press('Remove from group');
+    expect(screen.getByText('1 customer was removed from Regulars.')).toBeTruthy();
   });
 });
 

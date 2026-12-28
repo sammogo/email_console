@@ -114,6 +114,22 @@ td {
   padding: 0.5rem 0;
 }
 
+.selectable {
+  display: flex;
+  align-items: center;
+}
+
+.selectable .choice {
+  flex: none;
+  width: 44px;
+}
+
+.selectable a {
+  flex: 1;
+  /* Without this, a long address makes the page scroll sideways. */
+  min-width: 0;
+}
+
 dd {
   margin: 0 0 0.75rem;
 }

@@ -5,6 +5,7 @@ import {
   type EditedCustomer,
   type EditStatus,
   type InGroupStatus,
+  type ManyInGroupStatus,
   type SearchField,
 } from '../../modules/contacts/customers.ts';
 import {
@@ -26,7 +27,10 @@ export class FakeCustomers implements CustomerStore, ImportStore {
   offline = false;
   /** How many customers were read. Counting them all is not a read. */
   reads = 0;
-  /** How many records imports saved, with links and do-not-send entries. */
+  /**
+   * How many records imports saved, with links and do-not-send entries, and how many customers
+   * setManyInGroup() saved.
+   */
   writes = 0;
   /** An import can save this many steps before the free limit is reached. */
   stepsUntilLimit = Infinity;
@@ -167,6 +171,23 @@ export class FakeCustomers implements CustomerStore, ImportStore {
     if (isMember && !(await this.#groups.get(groupId))) return 'group-missing';
     this.#setGroup(current, groupId, isMember);
     return 'saved';
+  }
+
+  async setManyInGroup(
+    customers: CustomerKey[],
+    groupId: string,
+    isMember: boolean,
+  ): Promise<ManyInGroupStatus[] | 'group-missing'> {
+    await this.#connect();
+    if (!(await this.#groups.get(groupId))) return 'group-missing';
+    return customers.map((customer) => {
+      const current = this.#current(customer);
+      if (!current) return 'missing';
+      if ((current.groupIds ?? []).includes(groupId) === isMember) return 'unchanged';
+      this.#setGroup(current, groupId, isMember);
+      this.writes += 1;
+      return 'changed';
+    });
   }
 
   async emptyGroup(groupId: string, limit: number): Promise<number> {

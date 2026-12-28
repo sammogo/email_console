@@ -27,6 +27,7 @@ import {
   type EditedCustomer,
   type EditStatus,
   type InGroupStatus,
+  type ManyInGroupStatus,
   type SearchField,
   type TypedCustomer,
 } from '../modules/contacts/customers.ts';
@@ -240,6 +241,32 @@ export class FirebaseCustomers implements CustomerStore, ImportStore {
         groupIds: isMember ? arrayUnion(groupId) : arrayRemove(groupId),
       });
       return 'saved';
+    });
+  }
+
+  setManyInGroup(
+    customers: CustomerKey[],
+    groupId: string,
+    isMember: boolean,
+  ): Promise<ManyInGroupStatus[] | 'group-missing'> {
+    /** The customers that an earlier run changed. It was saved if its answer was only lost. */
+    const changed = new Set<string>();
+    return saveTogether(this.#database, async (transaction) => {
+      const read: Read = (name, id) => transaction.get(doc(this.#database, name, id));
+      if (!(await read('groups', groupId)).exists()) return 'group-missing';
+      // A transaction must read everything before its first change.
+      const entries = await Promise.all(customers.map(({ id }) => read('customers', id)));
+      return customers.map((customer, index) => {
+        const entry = entries[index]!;
+        if (!isCurrent(entry, customer)) return 'missing';
+        const isAlready = (toCustomer(entry).groupIds ?? []).includes(groupId) === isMember;
+        if (isAlready) return changed.has(customer.id) ? 'changed' : 'unchanged';
+        transaction.update(doc(this.#database, 'customers', customer.id), {
+          groupIds: isMember ? arrayUnion(groupId) : arrayRemove(groupId),
+        });
+        changed.add(customer.id);
+        return 'changed';
+      });
     });
   }
 

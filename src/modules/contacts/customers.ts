@@ -58,6 +58,16 @@ export interface CustomerStore extends CurrentCustomers {
    * Changes nothing unless it returns "saved".
    */
   setInGroup(customer: CustomerKey, groupId: string, isMember: boolean): Promise<InGroupStatus>;
+  /**
+   * Does the same for many customers in one step, and saves only those who are not yet as asked.
+   * Returns the results in the same order. When the answer to a save was lost, they are still those
+   * of that save. Changes nothing when the group no longer exists.
+   */
+  setManyInGroup(
+    customers: CustomerKey[],
+    groupId: string,
+    isMember: boolean,
+  ): Promise<ManyInGroupStatus[] | 'group-missing'>;
   /** Takes at most `limit` customers out of a group in one step, and returns how many. */
   emptyGroup(groupId: string, limit: number): Promise<number>;
 }
@@ -65,6 +75,8 @@ export interface CustomerStore extends CurrentCustomers {
 export type SearchField = 'firstName' | 'lastName' | 'email';
 export type EditedCustomer = TypedCustomer & Pick<Customer, 'id'>;
 export type InGroupStatus = 'saved' | 'changed-elsewhere' | 'group-missing';
+/** "missing" means that she was deleted or has another address by now. */
+export type ManyInGroupStatus = 'changed' | 'unchanged' | 'missing';
 export type EditStatus = 'saved' | 'exists' | 'missing' | 'damaged-entry';
 
 interface TypingMistake {
