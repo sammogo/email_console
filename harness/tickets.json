@@ -226,14 +226,39 @@
     ]
   },
   "EC-011": {
-    "status": "approved",
-    "failures": 0,
+    "status": "done",
+    "failures": 1,
     "ticketHash": "a86fa3f298c7120de7fbc07726b8719cbbeb251d47a0ac171ec91223de50fb7c",
     "history": [
       {
         "at": "2026-12-28T17:35:52.018Z",
         "status": "approved",
         "note": "Approved by the project owner."
+      },
+      {
+        "at": "2026-12-28T20:16:56.049Z",
+        "status": "in_progress",
+        "note": "Work started."
+      },
+      {
+        "at": "2026-12-28T20:33:14.355Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code d4ce506f26e1."
+      },
+      {
+        "at": "2026-12-28T20:42:59.802Z",
+        "status": "in_progress",
+        "note": "AC-1: a new group is reported as name taken when the reply to saving it was lost"
+      },
+      {
+        "at": "2026-12-28T20:48:12.831Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code 962e46cac38a."
+      },
+      {
+        "at": "2026-12-28T20:58:31.124Z",
+        "status": "done",
+        "note": "QA passed. Gates passed (full) for code 962e46cac38a."
       }
     ]
   },

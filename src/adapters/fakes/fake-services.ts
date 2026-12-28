@@ -3,15 +3,18 @@ import type { Services } from '../connect.ts';
 import { FakeAccess } from './fake-access.ts';
 import { FakeClock } from './fake-clock.ts';
 import { FakeCustomers } from './fake-customers.ts';
+import { FakeGroups } from './fake-groups.ts';
 import { FakeSuppressions } from './fake-suppressions.ts';
 
 /** Everything a screen needs, without outside services. The "random" bytes are 1, then 2, and so on. */
 export function fakeServices(access = new FakeAccess(['owner@example.com'])) {
   let calls = 0;
   const suppressions = new FakeSuppressions();
+  const groups = new FakeGroups();
   return {
     access,
-    customers: new FakeCustomers(suppressions),
+    customers: new FakeCustomers(suppressions, groups),
+    groups,
     suppressions,
     clock: new FakeClock(),
     sha256: (text: string) => Promise.resolve(createHash('sha256').update(text).digest('hex')),
