@@ -53,6 +53,30 @@ service cloud.firestore {
         && request.resource.data.customerIds.size() > 0;
     }
 
+    // Only these fields are allowed, so that no name or address can end up in the list.
+    function isSuppression(data) {
+      return data.keys().hasOnly(['unsubscribedAt', 'unsubscribedVia', 'bouncedAt'])
+        && data.keys().hasAny(['unsubscribedAt', 'bouncedAt'])
+        && ('unsubscribedAt' in data) == ('unsubscribedVia' in data)
+        && (!('unsubscribedAt' in data)
+          || (data.unsubscribedAt is timestamp && data.unsubscribedVia in ['owner']))
+        && (!('bouncedAt' in data) || data.bouncedAt is timestamp);
+    }
+
+    // The do-not-send list. An unsubscribe is permanent.
+    match /suppressions/{customerId} {
+      allow read: if isApproved();
+      allow create: if isApproved()
+        && customerId.matches('[0-9a-f]{64}')
+        && isSuppression(request.resource.data);
+      allow update: if isApproved()
+        && isSuppression(request.resource.data)
+        && (!('unsubscribedAt' in resource.data)
+          || (request.resource.data.unsubscribedAt == resource.data.unsubscribedAt
+            && request.resource.data.unsubscribedVia == resource.data.unsubscribedVia));
+      allow delete: if isApproved() && !('unsubscribedAt' in resource.data);
+    }
+
     // Everything is closed by default. Tickets open only what they need.
     match /{document=**} {
       allow read, write: if false;
