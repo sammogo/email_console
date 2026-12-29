@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import {
   changeDraft,
@@ -39,11 +39,15 @@ interface Props {
   onSaved: () => void;
   /** Called instead after "Review" saved the draft with this ID. */
   onReview: (id: string) => void;
+  /** Called with the ID of the draft, after saving it. Open the new template then. */
+  onNewTemplate: (id: string) => void;
   /** Where "Cancel" goes. */
   cancelAddress: string;
 }
 
 type Mode = 'everyone' | 'groups' | 'customers';
+/** Where the buttons that save are: next to the template, or at the end. */
+type Place = 'template' | 'save';
 
 const MODES: { mode: Mode; label: string }[] = [
   { mode: 'everyone', label: 'Everyone' },
@@ -74,6 +78,7 @@ export function CampaignEditor({
   choices: { customerTotal, templates, groups: loadedGroups },
   onSaved,
   onReview,
+  onNewTemplate,
   cancelAddress,
 }: Props) {
   const makeNew = () => ({ id: newCampaignId(services.randomBytes), isNew: true });
@@ -87,9 +92,9 @@ export function CampaignEditor({
   const selection = useSelection(keysOf(start.audience));
   const [groups, setGroups] = useState(loadedGroups);
   const [finished, setFinished] = useState(false);
+  const [reasonPlace, setReasonPlace] = useState<Place>('save');
+  const reasonBox = useRef<HTMLDivElement>(null);
   const isOpen = useIsOpen();
-  /** Where the pressed button leads after saving. */
-  const leave = useRef<(id: string) => void>(onSaved);
 
   // Sorted by ID and then by link code, so that choosing the same again is not a change.
   const selected =
@@ -117,23 +122,47 @@ export function CampaignEditor({
   const deleted = deletedParts(content, { templates, groups });
   const isReady = !isGone && isReadyForReview(content, { templates, groups });
 
-  const { run, busy, error } = useAction(async () => {
-    const result = target.isNew
-      ? await createDraft(services, { id: target.id, createdBy: account }, content)
-      : await changeDraft(services, target.id, content);
-    if (result === 'missing') setTarget(makeNew());
-    else if (result === 'saved') {
-      // Leaving must not ask any more. If she was already on her way out, this closes the editor.
-      flushSync(() => setFinished(true));
-      if (isOpen.current) leave.current(target.id);
+  /** Saves the draft, and then leaves the editor with `leave`. `place` is where she pressed. */
+  const { run, busy, error } = useAction(async (leave: (id: string) => void, place: Place) => {
+    let isSaved = false;
+    try {
+      const result = target.isNew
+        ? await createDraft(services, { id: target.id, createdBy: account }, content)
+        : await changeDraft(services, target.id, content);
+      isSaved = result === 'saved';
+      if (result === 'missing') setTarget(makeNew());
+    } finally {
+      // Only now, so that an old message does not move, and is not read out again, while saving.
+      if (!isSaved) setReasonPlace(place);
     }
-    // Any other result is a problem that is already shown.
+    if (!isSaved) return;
+    // Leaving must not ask any more. If she was already on her way out, this closes the editor.
+    flushSync(() => setFinished(true));
+    if (isOpen.current) leave(target.id);
   });
-  const saveAnd = (next: (id: string) => void) => {
-    if (busy || selection.isReading) return;
-    leave.current = next;
-    void run();
-  };
+
+  useEffect(() => {
+    // The pressed button can be at the edge of the screen. The keyboard focus stays on it.
+    if (!busy) reasonBox.current?.scrollIntoView({ block: 'nearest' });
+  }, [busy]);
+
+  /** Why nothing was saved. It is shown in one place only, so that it is read out once. */
+  const reason = (isGone || problem || error !== undefined) && (
+    <div ref={reasonBox}>
+      {isGone && (
+        <p role="alert" className="error">
+          Nothing was saved, because this draft was deleted or confirmed on another device. Your
+          choices are still here. You can save them as a new campaign.
+        </p>
+      )}
+      {problem && (
+        <p role="alert" className="error">
+          {PROBLEMS[problem]}
+        </p>
+      )}
+      {error !== undefined && <ErrorMessage error={error} />}
+    </div>
+  );
 
   const exists = (groupId: string) => groups.some((group) => group.id === groupId);
   const removeDeletedGroups = () => {
@@ -178,6 +207,19 @@ export function CampaignEditor({
           </select>
         </label>
       )}
+      <p>
+        <button
+          type="button"
+          // Waits like "Save", because it saves the draft first.
+          aria-disabled={busy || selection.isReading}
+          onClick={() => {
+            if (!selection.isReading) void run(onNewTemplate, 'template');
+          }}
+        >
+          New template
+        </button>
+      </p>
+      {reasonPlace === 'template' && reason}
       {deleted.template && (
         <p role="alert" className="error">
           The template of this campaign was deleted. Choose another one.
@@ -260,24 +302,15 @@ export function CampaignEditor({
         }
       />
 
-      {isGone && (
-        <p role="alert" className="error">
-          Nothing was saved, because this draft was deleted or confirmed on another device. Your
-          choices are still here. You can save them as a new campaign.
-        </p>
-      )}
-      {problem && (
-        <p role="alert" className="error">
-          {PROBLEMS[problem]}
-        </p>
-      )}
-      {error !== undefined && <ErrorMessage error={error} />}
+      {reasonPlace === 'save' && reason}
       <div className="buttons">
         {/* Both wait while the selection is about to change, and keep the keyboard focus. */}
         <button
           type="button"
           aria-disabled={busy || selection.isReading}
-          onClick={() => saveAnd(onSaved)}
+          onClick={() => {
+            if (!selection.isReading) void run(onSaved, 'save');
+          }}
         >
           {isGone ? 'Save as a new campaign' : 'Save'}
         </button>
@@ -288,7 +321,7 @@ export function CampaignEditor({
           aria-disabled={!isReady || busy || selection.isReading}
           onClick={() => {
             // It saves first, so that the review shows what is on this screen.
-            if (isReady) saveAnd(onReview);
+            if (isReady && !selection.isReading) void run(onReview, 'save');
           }}
         >
           Review

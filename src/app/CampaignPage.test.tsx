@@ -15,7 +15,11 @@ import type { Customer } from '../modules/contacts/customers.ts';
 import { createTemplate, EMPTY_TEMPLATE } from '../modules/templates/templates.ts';
 import { EditCampaignPage, NewCampaignPage } from './CampaignPage.tsx';
 
-beforeEach(() => window.history.replaceState(null, '', '/#/campaigns/open'));
+beforeEach(() => {
+  window.history.replaceState(null, '', '/#/campaigns/open');
+  // jsdom has no screen to scroll.
+  Element.prototype.scrollIntoView = vi.fn();
+});
 afterEach(cleanup);
 
 type Fakes = ReturnType<typeof fakeServices>;
@@ -616,7 +620,7 @@ describe('EC-021: "Select all customers" while it is still reading', () => {
     expect(shown()).toBe('No customers selected');
   });
 
-  const WAITING = ['Save', 'Count recipients', 'Review'];
+  const WAITING = ['New template', 'Save', 'Count recipients', 'Review'];
   const waiting = () =>
     WAITING.filter((name) => button(name).getAttribute('aria-disabled') === 'true');
   const box = (id: string) =>

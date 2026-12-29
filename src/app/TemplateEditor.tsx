@@ -30,6 +30,8 @@ interface Props {
   start: TemplateContent;
   /** The pictures at first. Without it, there are none. */
   startPictures?: TemplatePicture[];
+  /** Saves a new template, and can do more in the same step. */
+  create?: typeof changeTemplate;
   /** Called after saving. Leave the editor then. */
   onSaved: (template: Template) => void;
   /** Where "Cancel" goes. */
@@ -48,6 +50,7 @@ export function TemplateEditor({
   id,
   start,
   startPictures = [],
+  create = createTemplate,
   onSaved,
   cancelAddress,
 }: Props) {
@@ -68,7 +71,7 @@ export function TemplateEditor({
 
   const { run, busy, error } = useAction(async () => {
     setProblems([]);
-    const save = target.isNew ? createTemplate : changeTemplate;
+    const save = target.isNew ? create : changeTemplate;
     const result = await save(services, target.id, typed, pictures.list);
     if (result.status === 'refused') setProblems(result.problems);
     else if (result.status === 'missing') setTarget(makeNew());

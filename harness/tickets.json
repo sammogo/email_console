@@ -1052,14 +1052,34 @@
     ]
   },
   "EC-047": {
-    "status": "approved",
-    "failures": 0,
+    "status": "qa",
+    "failures": 1,
     "ticketHash": "adc0e6eef4bcf24bf54fe37f0c883845eff6bdad23ee7744b9f68fc78ccf55a6",
     "history": [
       {
         "at": "2026-12-28T17:35:52.018Z",
         "status": "approved",
         "note": "Approved by the project owner."
+      },
+      {
+        "at": "2026-12-29T06:28:09.428Z",
+        "status": "in_progress",
+        "note": "Work started."
+      },
+      {
+        "at": "2026-12-29T06:38:35.170Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code e3a0bb6b9cc9."
+      },
+      {
+        "at": "2026-12-29T07:15:27.096Z",
+        "status": "in_progress",
+        "note": "When New template cannot save the campaign, the message is outside the visible screen, so the button seems to do nothing."
+      },
+      {
+        "at": "2026-12-29T07:21:24.569Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code 3cc0ea5f1316."
       }
     ]
   }

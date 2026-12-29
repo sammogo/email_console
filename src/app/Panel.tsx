@@ -1,8 +1,10 @@
 import type { Services } from '../adapters/connect.ts';
 import { STARTER_TEMPLATES } from '../modules/templates/starter-templates.ts';
 import { AskBeforeLeaving } from './AskBeforeLeaving.tsx';
+import { campaignTemplateAt } from './campaign-template-address.ts';
 import { EditCampaignPage, NewCampaignPage } from './CampaignPage.tsx';
 import { CampaignsPage } from './CampaignsPage.tsx';
+import { CampaignTemplatePage } from './CampaignTemplatePage.tsx';
 import { CustomerPage } from './CustomerPage.tsx';
 import { CustomersPage } from './CustomersPage.tsx';
 import { EditCustomerPage } from './EditCustomerPage.tsx';
@@ -45,6 +47,7 @@ function menuItemOf(address: string): string {
   if (ONE_GROUP.test(address)) return GROUPS;
   if (address === NEW_TEMPLATE || ONE_TEMPLATE.test(address)) return TEMPLATES;
   if (address === NEW_CAMPAIGN || ONE_CAMPAIGN.test(address)) return CAMPAIGNS;
+  if (campaignTemplateAt(address)) return CAMPAIGNS;
   if (address === EXAMPLES || exampleAt(address)) return TEMPLATES;
   return address;
 }
@@ -62,6 +65,7 @@ export function Panel({ address: account, services }: { address: string; service
   const groupId = ONE_GROUP.exec(address)?.[1];
   const templateId = ONE_TEMPLATE.exec(address)?.[1];
   const [, campaignId, review] = ONE_CAMPAIGN.exec(address) ?? [];
+  const campaignTemplate = campaignTemplateAt(address);
   const menuAddress = menuItemOf(address);
   return (
     <>
@@ -109,6 +113,15 @@ export function Panel({ address: account, services }: { address: string; service
               services={services}
               account={account}
               id={campaignId}
+            />
+          </>
+        ) : campaignTemplate ? (
+          <>
+            <PageHeading name="New template" />
+            <CampaignTemplatePage
+              key={campaignTemplate.campaignId}
+              services={services}
+              {...campaignTemplate}
             />
           </>
         ) : (

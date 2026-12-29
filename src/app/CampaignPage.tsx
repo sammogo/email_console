@@ -1,6 +1,7 @@
 import { useCallback } from 'react';
 import { EMPTY_DRAFT } from '../modules/campaigns/drafts.ts';
 import { sortByName } from '../modules/groups/groups.ts';
+import { campaignAddress, newTemplateAddress } from './campaign-template-address.ts';
 import { CampaignEditor, type EditorServices } from './CampaignEditor.tsx';
 import { useTask } from './use-task.ts';
 import { Waiting } from './Waiting.tsx';
@@ -18,6 +19,11 @@ const backToList = () => window.location.replace(LIST);
 const openReview = (id: string) => {
   window.history.replaceState(null, '', `${LIST}/${id}`);
   window.location.hash = `${LIST}/${id}/review`;
+};
+/** The Back button then returns to the saved draft, also when the campaign was just started. */
+const openNewTemplate = (id: string) => {
+  window.history.replaceState(null, '', campaignAddress(id));
+  window.location.hash = newTemplateAddress(id);
 };
 
 /** Reads what can be chosen, but no customers. */
@@ -39,6 +45,7 @@ export function NewCampaignPage({ services, account }: Props) {
       choices={outcome.value}
       onSaved={backToList}
       onReview={openReview}
+      onNewTemplate={openNewTemplate}
       cancelAddress={LIST}
     />
   );
@@ -64,9 +71,16 @@ export function EditCampaignPage({ services, account, id }: Props & { id: string
       choices={choices}
       onSaved={backToList}
       onReview={openReview}
+      onNewTemplate={openNewTemplate}
       cancelAddress={LIST}
     />
   ) : (
+    <MissingDraft />
+  );
+}
+
+export function MissingDraft() {
+  return (
     <>
       <p>This campaign draft does not exist.</p>
       <p>
