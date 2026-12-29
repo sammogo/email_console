@@ -1,0 +1,97 @@
+// @vitest-environment jsdom
+import { cleanup, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { fakeServices } from '../adapters/fakes/fake-services.ts';
+import { createDraft, EMPTY_DRAFT } from '../modules/campaigns/drafts.ts';
+import { CampaignsPage } from './CampaignsPage.tsx';
+
+beforeEach(() => {
+  // jsdom does not have these two functions of the browser.
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+    this.dispatchEvent(new Event('close'));
+  };
+});
+afterEach(cleanup);
+
+/** Creates one draft each minute, with its name as its ID. */
+const setUp = async (...names: string[]) => {
+  const services = fakeServices();
+  for (const name of names) {
+    const created = { id: name || 'none', createdBy: 'owner@example.com' };
+    await createDraft(services, created, { ...EMPTY_DRAFT, name });
+    services.clock.advanceMinutes(1);
+  }
+  return services;
+};
+const open = async (...names: string[]) => {
+  const services = await setUp(...names);
+  render(<CampaignsPage services={services} />);
+  await screen.findByRole('link', { name: 'New campaign' });
+  return services;
+};
+const rows = () =>
+  within(screen.getByRole('list', { name: 'Campaigns' }))
+    .getAllByRole('link')
+    .map((link) => [link.textContent, link.getAttribute('href')]);
+const press = (name: string) => userEvent.click(screen.getByRole('button', { name }));
+const confirm = (name: string) =>
+  userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name }));
+
+it('EC-021: explains an empty list, and leads to a new campaign', async () => {
+  await open();
+  expect(screen.getByText(/^There are no campaigns yet/)).toBeTruthy();
+  expect(screen.queryByRole('list')).toBeNull();
+  const link = screen.getByRole('link', { name: 'New campaign' });
+  expect(link.getAttribute('href')).toBe('#/campaigns/new');
+});
+
+it('EC-021 AC-1: lists the drafts, newest first, also one without a name', async () => {
+  const services = await open('Spring', '', 'Autumn');
+  expect(rows()).toEqual([
+    ['AutumnDraft', '#/campaigns/Autumn'],
+    ['Untitled campaignDraft', '#/campaigns/none'],
+    ['SpringDraft', '#/campaigns/Spring'],
+  ]);
+  expect(services.campaigns.reads).toBe(3);
+});
+
+it('EC-021 AC-6: deletes only the chosen draft, after confirming', async () => {
+  const services = await open('Spring', '');
+  await press('Delete Untitled campaign');
+  expect(screen.getByRole('dialog', { name: 'Delete campaign?' }).textContent).toContain(
+    'Untitled campaign will be deleted. This cannot be undone.',
+  );
+  await confirm('Cancel');
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(rows()).toHaveLength(2);
+
+  await press('Delete Untitled campaign');
+  await confirm('Delete');
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(rows()).toEqual([['SpringDraft', '#/campaigns/Spring']]);
+  expect((await services.campaigns.listDrafts()).map(({ id }) => id)).toEqual(['Spring']);
+});
+
+it('EC-021 AC-6: keeps the draft when deleting fails', async () => {
+  const services = await open('Spring');
+  services.campaigns.offline = true;
+  await press('Delete Spring');
+  await confirm('Delete');
+  expect(screen.getByRole('alert').textContent).toContain('internet connection');
+  expect(rows()).toHaveLength(1);
+});
+
+it('can try again when the campaigns could not be read', async () => {
+  const services = await setUp('Spring');
+  services.campaigns.offline = true;
+  render(<CampaignsPage services={services} />);
+  expect((await screen.findByRole('alert')).textContent).toContain('internet connection');
+  services.campaigns.offline = false;
+  await press('Try again');
+  expect(rows()).toHaveLength(1);
+});

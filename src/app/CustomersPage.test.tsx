@@ -4,7 +4,11 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fakeError } from '../adapters/fakes/fake-error.ts';
 import { fakeServices } from '../adapters/fakes/fake-services.ts';
-import { addCustomer, type ManyInGroupStatus } from '../modules/contacts/customers.ts';
+import {
+  addCustomer,
+  type Customer,
+  type ManyInGroupStatus,
+} from '../modules/contacts/customers.ts';
 import { CustomersPage } from './CustomersPage.tsx';
 
 afterEach(cleanup);
@@ -295,6 +299,24 @@ describe('EC-012: selecting customers', () => {
     expect(selected()).toBe('1 customer selected');
   });
 
+  it('EC-021: waits until everyone is selected, before it adds them to a group', async () => {
+    const { customers } = await setUp(3);
+    await tick(1);
+    await choose(LOYAL.name);
+    const everyone = await customers.list(50);
+    const reading = Promise.withResolvers<Customer[]>();
+    vi.spyOn(customers, 'list').mockReturnValueOnce(reading.promise);
+    await press('Select all customers');
+    expect(isDisabled('Add to group')).toBe(true);
+    await press('Add to group');
+    expect(document.activeElement).toBe(button('Add to group'));
+    expect(await customers.countInGroup('loyal')).toBe(0);
+    reading.resolve(everyone);
+    expect(await screen.findByText('3 customers selected')).toBeTruthy();
+    await press('Add to group');
+    expect(await customers.countInGroup('loyal')).toBe(3);
+  });
+
   it('works with the keyboard', async () => {
     const { customers } = await setUp(1);
     box(1).focus();
@@ -401,6 +423,58 @@ describe('EC-012: selecting customers', () => {
     expect(selected()).toBe('1 customer selected');
     expect(box(2).checked).toBe(true);
     expect(change).toHaveBeenCalledOnce();
+  });
+
+  it('EC-021: keeps a customer who is ticked at her new address while her old one is saved', async () => {
+    const { customers } = await setUp(1);
+    const reply = Promise.withResolvers<ManyInGroupStatus[]>();
+    vi.spyOn(customers, 'setManyInGroup').mockReturnValue(reply.promise);
+    await tick(1);
+    await choose(LOYAL.name);
+    await press('Add to group');
+    const [before] = await customers.list(1);
+    const after = { id: 'new', email: 'new@example.com', firstName: 'C1', lastName: '' };
+    expect(await customers.edit(before!, after)).toBe('saved');
+    await type('Search by first name, last name or email', 'new');
+    await press('Search');
+    const moved = await screen.findByRole<HTMLInputElement>('checkbox', {
+      name: 'Select C1 new@example.com',
+    });
+    await userEvent.click(moved);
+    expect(selected()).toBe('1 customer selected');
+    reply.resolve(['missing']);
+    expect(await screen.findByText(/^1 customer was skipped/)).toBeTruthy();
+    expect(moved.checked).toBe(true);
+    expect(selected()).toBe('1 customer selected');
+  });
+
+  it('EC-021: keeps the new owner of an address who is ticked while the earlier one is saved', async () => {
+    const { customers } = await setUp(1);
+    const reply = Promise.withResolvers<ManyInGroupStatus[]>();
+    const change = vi.spyOn(customers, 'setManyInGroup').mockReturnValueOnce(reply.promise);
+    await tick(1);
+    await choose(LOYAL.name);
+    await press('Add to group');
+    const [before] = await customers.list(1);
+    const moved = { id: 'new', email: 'new@example.com', firstName: 'C1', lastName: '' };
+    expect(await customers.edit(before!, moved)).toBe('saved');
+    const zoe = { ...before!, firstName: 'Zoe', linkCode: 'zoe' };
+    expect(await customers.add(zoe)).toBe(true);
+    await search('zoe');
+    const zoeBox = await screen.findByRole<HTMLInputElement>('checkbox', {
+      name: 'Select Zoe c1@example.com',
+    });
+    expect(zoeBox.checked).toBe(false);
+    await userEvent.click(zoeBox);
+    expect(selected()).toBe('2 customers selected');
+    reply.resolve(['missing']);
+    expect(await screen.findByText(/^1 customer was skipped/)).toBeTruthy();
+    expect(zoeBox.checked).toBe(true);
+    expect(selected()).toBe('1 customer selected');
+    await press('Add to group');
+    expect(change).toHaveBeenLastCalledWith([zoe], 'loyal', true);
+    expect((await customers.listInGroup('loyal', 50)).map(({ id }) => id)).toEqual([zoe.id]);
+    expect(selected()).toBe('No customers selected');
   });
 
   it('keeps everyone selected when the group was deleted on another device', async () => {

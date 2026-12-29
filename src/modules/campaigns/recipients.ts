@@ -15,6 +15,11 @@ export interface Audience {
   everyone: boolean;
   groupIds: string[];
   customerIds: string[];
+  /**
+   * The link code of each selected customer, in the order of `customerIds`. An ID belongs to an
+   * address, so without the code somebody who gets that address later would be chosen instead.
+   */
+  linkCodes: string[];
   excludedGroupIds: string[];
 }
 
@@ -33,7 +38,7 @@ export interface WorkedOut {
   /** Chosen or excluded, but no longer in the database. They count nowhere. */
   missing: {
     groupIds: string[];
-    /** They were deleted, or have another address by now. */
+    /** They were deleted, or have another address by now. One ID for each of them. */
     customerIds: string[];
   };
 }
@@ -50,7 +55,10 @@ export async function workOutRecipients(
   { everyone, ...chosen }: Audience,
 ): Promise<WorkedOut> {
   const groupIds = new Set(everyone ? [] : chosen.groupIds);
-  const customerIds = new Set(everyone ? [] : chosen.customerIds);
+  /** A customer who was selected again after her address changed is here with each ID. */
+  const selectedKeys = everyone
+    ? []
+    : chosen.customerIds.map((id, index) => ({ id, linkCode: chosen.linkCodes[index] }));
   const excludedIds = new Set(chosen.excludedGroupIds);
 
   // Customers can keep the ID of a deleted group, so only groups that still exist count.
@@ -70,9 +78,15 @@ export async function workOutRecipients(
   for (const step of inSteps([...groupIds], GROUPS_PER_READ)) {
     read.push(...(await customers.listInGroups(step)));
   }
-  for (const { id } of read) customerIds.delete(id);
-  const selected = await customers.getMany([...customerIds]);
-  for (const { id } of selected) customerIds.delete(id);
+  const chosenCodes = new Set([...read, ...selectedKeys].map(({ linkCode }) => linkCode));
+  /** The selected keys of customers who are not among these records under any ID. */
+  const notIn = (records: Customer[]) => {
+    const codes = new Set<string | undefined>(records.map(({ linkCode }) => linkCode));
+    return selectedKeys.filter(({ linkCode }) => !codes.has(linkCode));
+  };
+  const selected = await customers.getMany(notIn(read).map(({ id }) => id));
+  // By link code, so that a customer with several IDs is missing once.
+  const missing = new Map(notIn([...read, ...selected]).map(({ id, linkCode }) => [linkCode, id]));
 
   // This comes last, so that it includes who unsubscribed while the customers were read.
   const entries = await suppressions.list();
@@ -80,9 +94,11 @@ export async function workOutRecipients(
   const result: WorkedOut = {
     recipients: [],
     skipped: [],
-    missing: { groupIds: [...missingGroups], customerIds: [...customerIds] },
+    missing: { groupIds: [...missingGroups], customerIds: [...missing.values()] },
   };
   for (const customer of newestOnly([...read, ...selected])) {
+    // Somebody else has the address of a selected customer by now.
+    if (!chosenCodes.has(customer.linkCode)) continue;
     const reason = skipReason(customer, entries.get(customer.id), excludedIds);
     if (reason) result.skipped.push({ customer, reason });
     else result.recipients.push(customer);

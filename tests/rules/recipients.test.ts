@@ -10,7 +10,7 @@ import { fakeServices } from '../../src/adapters/fakes/fake-services.ts';
 import { FirebaseCustomers } from '../../src/adapters/firebase-customers.ts';
 import { FirebaseGroups } from '../../src/adapters/firebase-groups.ts';
 import { FirebaseSuppressions } from '../../src/adapters/firebase-suppressions.ts';
-import { workOutRecipients } from '../../src/modules/campaigns/recipients.ts';
+import { workOutRecipients, type Audience } from '../../src/modules/campaigns/recipients.ts';
 import { FIRESTORE, PROJECT_ID } from '../support/emulators.ts';
 
 const OWNER = 'owner@example.com';
@@ -70,11 +70,12 @@ beforeEach(async () => {
   });
 });
 
-const summary = async (choice: object) => {
+const summary = async (choice: Partial<Audience>) => {
   const { recipients, skipped, missing } = await workOutRecipients(connect(OWNER), {
     everyone: false,
     groupIds: [],
     customerIds: [],
+    linkCodes: (choice.customerIds ?? []).map((id) => `code${parseInt(id, 16)}`),
     excludedGroupIds: [],
     ...choice,
   });

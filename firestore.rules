@@ -46,6 +46,31 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/senders/$(request.resource.data.senderId));
     }
 
+    // Who gets a campaign. The limit is that of the app in src/modules/campaigns/drafts.ts. An ID
+    // belongs to an address, so each selected customer also has her link code, in the same order.
+    function isAudience(data) {
+      return data is map
+        && data.keys().hasOnly(['everyone', 'groupIds', 'customerIds', 'linkCodes',
+          'excludedGroupIds'])
+        && data.everyone is bool
+        && data.groupIds is list
+        && data.customerIds is list && data.customerIds.size() <= 1500
+        && data.linkCodes is list && data.linkCodes.size() == data.customerIds.size()
+        && data.excludedGroupIds is list;
+    }
+
+    // A draft can be incomplete. Then its name or template is an empty text.
+    function isDraft(data) {
+      return data.keys().hasOnly(['name', 'status', 'templateId', 'audience', 'createdBy',
+          'createdAt'])
+        && data.status == 'draft'
+        && data.name is string && data.name.size() <= 100
+        && data.templateId is string && data.templateId.size() <= 100
+        && isAudience(data.audience)
+        && data.createdBy is string
+        && data.createdAt is timestamp;
+    }
+
     // How many emails may be sent per day. The cloud job reads it too. The numbers are those of the
     // app in src/modules/sending/daily-limit.ts.
     match /settings/sending {
@@ -57,9 +82,18 @@ service cloud.firestore {
         && request.resource.data.dailyLimit <= 400;
     }
 
-    // The panel reads the counts of running campaigns.
+    // The panel changes only drafts. It also reads the counts of running campaigns.
     match /campaigns/{id} {
       allow read: if isApproved();
+      allow create: if isApproved()
+        && isDraft(request.resource.data)
+        && request.resource.data.createdBy == ownAddress();
+      allow update: if isApproved()
+        && resource.data.status == 'draft'
+        && isDraft(request.resource.data)
+        && request.resource.data.createdBy == resource.data.createdBy
+        && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isApproved() && resource.data.status == 'draft';
     }
 
     // At least 128 random bits as hexadecimal text.

@@ -2,6 +2,7 @@ import { setLogLevel } from 'firebase/app';
 import type { Access } from '../modules/access/access.ts';
 import type { BusinessServices } from '../modules/campaigns/business-details.ts';
 import type { CampaignStore } from '../modules/campaigns/counts.ts';
+import type { DraftStore } from '../modules/campaigns/drafts.ts';
 import type { AddServices, CustomerStore } from '../modules/contacts/customers.ts';
 import type { ImportStore } from '../modules/contacts/import-customers.ts';
 import type { GroupServices } from '../modules/groups/groups.ts';
@@ -34,7 +35,7 @@ export interface Services
     SuppressionServices,
     TemplateServices {
   access: Access;
-  campaigns: CampaignStore;
+  campaigns: CampaignStore & DraftStore;
   customers: CustomerStore & ImportStore;
   /**
    * Where the panel and the unsubscribe page are, such as "https://shop.example.com". The property

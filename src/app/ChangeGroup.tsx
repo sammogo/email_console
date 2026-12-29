@@ -31,7 +31,7 @@ export function ChangeGroup({ store, selection, group, isMember, onDone }: Props
     setResult(undefined);
     const report = await changeGroup({ customers: store }, selected, group.id, isMember);
     const done = [...report.changed, ...report.unchanged];
-    selection.change([...done, ...report.missing], false);
+    selection.remove([...done, ...report.missing]);
     setResult({ groupName: group.name, report });
     onDone?.(done);
   });
@@ -41,8 +41,10 @@ export function ChangeGroup({ store, selection, group, isMember, onDone }: Props
       <button
         type="button"
         // Not `disabled`, because the pressed button would then lose the keyboard focus.
-        aria-disabled={busy || !group || selected.length === 0}
-        onClick={() => void run()}
+        aria-disabled={busy || !group || selected.length === 0 || selection.isReading}
+        onClick={() => {
+          if (!selection.isReading) void run();
+        }}
       >
         {label}
       </button>

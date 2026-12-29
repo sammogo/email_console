@@ -1,6 +1,13 @@
 import { createHash } from 'node:crypto';
 import type { Page } from '@playwright/test';
 import { FIRESTORE, PROJECT_ID } from '../support/emulators.ts';
+import {
+  expectOnlyConnectionCheck,
+  hold,
+  pressWithKeyboard,
+  READING,
+  SAVING,
+} from './support/slow.ts';
 import { expect, test } from './support/test.ts';
 
 const OWNER = 'owner@example.com';
@@ -297,6 +304,219 @@ test('EC-012: a connection lost in the second step keeps the rest selected, and 
     .filter((url) => !url.startsWith('https://www.google.com/images/cleardot.gif?'));
   expect(others).toEqual([]);
 });
+
+/** 120 customers, so three pages. */
+const many = (groupIds?: string[], length = 120): Seed[] =>
+  Array.from({ length }, (_, index) => ({
+    email: `c${index}@example.com`,
+    firstName: `C${index}`,
+    ...(groupIds && { groupIds }),
+  }));
+const total = (page: Page) => page.getByText(/^\d+ customers?$/);
+const readingAll = (page: Page) => section(page).getByText(/Selecting all customers…/);
+
+test('EC-021: Customers: "Show more" and "Select all customers" during a slow change of a group', async ({
+  page,
+}) => {
+  await seed([LOYAL], many());
+  await signIn(page, '/#/customers');
+  await box(page, 'C0').check();
+  await box(page, 'C1').check();
+  await groupChoice(page).selectOption(LOYAL.name);
+  const saving = await hold(page, SAVING);
+  await button(page, 'Add to group').click();
+  await saving.started();
+  await button(page, 'Show more').click();
+  await expect(rows(page)).toHaveCount(100);
+  await button(page, 'Select all customers').click();
+  await expect(selected(page)).toHaveText('120 customers selected');
+  expect(await membersOf(LOYAL.id)).toBe(0);
+  await saving.finish();
+  await expect(result(page)).toHaveText('2 customers were added to Loyal customers.');
+  // Those who are done are no longer selected, and all others still are.
+  await expect(selected(page)).toHaveText('118 customers selected');
+  await expect(box(page, 'C0')).not.toBeChecked();
+  await expect(box(page, 'C99')).toBeChecked();
+  await expect(rows(page)).toHaveCount(100);
+  await expect(total(page)).toHaveText('120 customers');
+  expect(await membersOf(LOYAL.id)).toBe(2);
+
+  await button(page, 'Add to group').click();
+  await expect(result(page)).toHaveText('118 customers were added to Loyal customers.');
+  expect(await membersOf(LOYAL.id)).toBe(120);
+});
+
+test('EC-021: Customers: a group change that ends first stops "Select all customers", and the screen says so', async ({
+  page,
+}) => {
+  await seed([LOYAL], many());
+  await signIn(page, '/#/customers');
+  await box(page, 'C0').check();
+  await groupChoice(page).selectOption(LOYAL.name);
+  const saving = await hold(page, SAVING);
+  await button(page, 'Add to group').click();
+  await saving.started();
+  const read = await hold(page, READING);
+  await button(page, 'Select all customers').click();
+  await read.started();
+  await expect(readingAll(page)).toBeVisible();
+  await saving.finish();
+  await expect(result(page)).toHaveText('1 customer was added to Loyal customers.');
+  await expect(selected(page)).toHaveText('No customers selected');
+  await read.finish();
+  await expect(selected(page)).toHaveText('No customers selected');
+  await expect(page.getByRole('checkbox', { checked: true })).toHaveCount(0);
+  expect(await membersOf(LOYAL.id)).toBe(1);
+});
+
+/**
+ * All but two are removed. The other list is read before the first of them is out of the group,
+ * between the two steps that 298 customers need, or when only the last answer is still missing.
+ */
+for (const { moment, members, left, inList, shown } of [
+  { moment: 'before the first step', members: 120, left: 120, inList: 120, shown: 100 },
+  { moment: 'between two steps', members: 300, left: 51, inList: 51, shown: 99 },
+  { moment: 'before the last answer', members: 120, left: 2, inList: undefined, shown: undefined },
+]) {
+  for (const name of ['Select all customers', 'Show more']) {
+    test(`EC-021: Group: "${name}" ${moment} of a removal leaves the right number`, async ({
+      page,
+    }) => {
+      await seed([LOYAL], many([LOYAL.id], members));
+      await signIn(page, `/#/groups/${LOYAL.id}`);
+      await expect(total(page)).toHaveText(`${members} customers`);
+      await button(page, 'Select all customers').click();
+      await expect(selected(page)).toHaveText(`${members} customers selected`);
+      // The first two who are shown stay. A group is not sorted by date.
+      const staying = (await rows(page).allInnerTexts()).slice(0, 2);
+      await rows(page).nth(0).getByRole('checkbox').uncheck();
+      await rows(page).nth(1).getByRole('checkbox').uncheck();
+      let firstStepSent = false;
+      const isFirstStep = (url: string) => {
+        if (moment !== 'between two steps' || firstStepSent) return false;
+        firstStepSent = url.includes('documents:commit');
+        return true;
+      };
+      const saving =
+        moment === 'before the last answer'
+          ? await hold(page, /documents:commit/, 'reply')
+          : await hold(page, SAVING, 'request', isFirstStep);
+      await button(page, 'Remove from group').click();
+      await saving.started();
+      expect(await membersOf(LOYAL.id)).toBe(left);
+      await button(page, name).click();
+      // Before the last answer, the local database gives no list, so only the end is checked.
+      if (inList !== undefined) {
+        if (name === 'Show more') await expect(rows(page)).toHaveCount(shown);
+        else await expect(selected(page)).toHaveText(`${inList} customers selected`);
+      }
+      await saving.finish();
+      await expect(result(page)).toHaveText(
+        `${members - 2} customers were removed from Loyal customers.`,
+      );
+      await expect(total(page)).toHaveText('2 customers');
+      await expect(rows(page)).toHaveCount(2);
+      expect(await rows(page).allInnerTexts()).toEqual(staying);
+      await expect(button(page, 'Show more')).toHaveCount(0);
+      await expect(selected(page)).toHaveText(
+        // The end of the removal stops a "Select all customers" that is still reading.
+        name === 'Show more' || inList === undefined
+          ? 'No customers selected'
+          : '2 customers selected',
+      );
+      expect(await membersOf(LOYAL.id)).toBe(2);
+      await page.reload();
+      await expect(total(page)).toHaveText('2 customers');
+    });
+  }
+}
+
+for (const name of ['Select all customers', 'Show more']) {
+  test(`EC-021: Group: a late "${name}" does not bring removed customers back`, async ({
+    page,
+  }) => {
+    await seed([LOYAL], many([LOYAL.id]));
+    await signIn(page, `/#/groups/${LOYAL.id}`);
+    const address = await rows(page).first().getByRole('link').getAttribute('href');
+    const removed = page.locator(`main a[href="${address}"]`);
+    await expect(removed).toHaveCount(1);
+    await rows(page).first().getByRole('checkbox').check();
+    const saving = await hold(page, SAVING);
+    await button(page, 'Remove from group').click();
+    await saving.started();
+    const read = await hold(page, READING);
+    await button(page, name).click();
+    await read.started();
+    await saving.finish();
+    await expect(result(page)).toHaveText('1 customer was removed from Loyal customers.');
+    await read.finish();
+    await expect(selected(page)).toHaveText('No customers selected');
+    await expect(total(page)).toHaveText('119 customers');
+    await expect(removed).toHaveCount(0);
+    await expect(rows(page)).toHaveCount(49);
+    expect(await membersOf(LOYAL.id)).toBe(119);
+    // Pressing it again works.
+    await button(page, 'Show more').click();
+    await expect(rows(page)).toHaveCount(99);
+    await button(page, 'Show more').click();
+    await expect(rows(page)).toHaveCount(119);
+    await expect(total(page)).toHaveText('119 customers');
+  });
+}
+
+for (const [screen, address, label, before] of [
+  ['Customers', '/#/customers', 'Add to group', 0],
+  ['Group', `/#/groups/${LOYAL.id}`, 'Remove from group', 5],
+] as const) {
+  for (const end of ['success', 'failure', 'cancelling'] as const) {
+    test(`EC-021: ${screen}: the group button waits while all customers are read, and works after ${end}`, async ({
+      page,
+      outsideRequests,
+    }) => {
+      test.setTimeout(90_000);
+      const members = Object.fromEntries(NAMES.map((name) => [name, [LOYAL.id]]));
+      await seed([LOYAL], five(screen === 'Group' ? members : {}));
+      await signIn(page, address);
+      await box(page, 'Ana').check();
+      if (screen === 'Customers') await groupChoice(page).selectOption(LOYAL.name);
+      const read = await hold(page, READING);
+      await pressWithKeyboard(page, 'Select all customers');
+      await read.started();
+      await expect(readingAll(page)).toContainText('Please wait, or press “Clear selection”');
+      await expect(button(page, label)).toHaveAttribute('aria-disabled', 'true');
+      await pressWithKeyboard(page, label);
+      await expect(result(page)).toHaveCount(0);
+      expect(await membersOf(LOYAL.id)).toBe(before);
+
+      let changed = 5;
+      if (end === 'success') {
+        await read.finish();
+        await expect(selected(page)).toHaveText('5 customers selected');
+        await expect(button(page, label)).toBeFocused();
+      } else if (end === 'failure') {
+        read.fail();
+        await expect(problem(page)).toContainText('internet connection', { timeout: 40_000 });
+        await expect(selected(page)).toHaveText('1 customer selected');
+        await read.repair();
+        changed = 1;
+      } else {
+        await pressWithKeyboard(page, 'Clear selection');
+        await box(page, 'Mia').check();
+        await box(page, 'Zoë').check();
+        await read.finish();
+        await expect(selected(page)).toHaveText('2 customers selected');
+        changed = 2;
+      }
+      await expect(readingAll(page)).toHaveCount(0);
+      await expect(button(page, label)).toHaveAttribute('aria-disabled', 'false');
+      await pressWithKeyboard(page, label);
+      await expect(result(page)).toContainText(changed === 1 ? '1 customer was' : `${changed} `);
+      await expect(selected(page)).toHaveText('No customers selected');
+      expect(await membersOf(LOYAL.id)).toBe(Math.abs(before - changed));
+      expectOnlyConnectionCheck(outsideRequests);
+    });
+  }
+}
 
 test('EC-012: a long address and group name fit a narrow phone, and checkboxes are easy to press', async ({
   page,

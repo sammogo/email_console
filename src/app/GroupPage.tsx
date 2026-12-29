@@ -131,27 +131,46 @@ interface MembersProps {
   loaded: Loaded;
 }
 
+interface ShownMembers extends Loaded {
+  /**
+   * All members, as soon as they were read. When that was during a removal, the removed ones can
+   * already be missing here, so subtracting them from the total could count them twice.
+   */
+  everyone?: Customer[] | undefined;
+}
+
 function Members({ store, group, loaded }: MembersProps) {
-  const [{ total, customers }, setShown] = useState(loaded);
+  const [{ total, customers }, setShown] = useState<ShownMembers>(loaded);
   const selection = useSelection();
-  const loadAll = async () => {
-    const all = await readAll((limit, after) => store.listInGroup(group.id, limit, after));
-    // This is more up to date than the first count.
-    setShown((shown) => ({ ...shown, total: all.length }));
-    return all;
-  };
+  const showMore = (more: Customer[]) =>
+    setShown((shown) => {
+      // Customers were removed meanwhile, and this page can still contain them.
+      if (shown.customers !== customers) return shown;
+      const next = withNextPage(shown, more);
+      return { ...next, everyone: more.length < PAGE_SIZE ? next.customers : shown.everyone };
+    });
   const takeOut = (removed: Customer[]) => {
     const ids = new Set(removed.map(({ id }) => id));
-    setShown((shown) => ({
-      total: shown.total - removed.length,
-      customers: shown.customers.filter(({ id }) => !ids.has(id)),
-    }));
+    const staying = (before: Customer[]) => before.filter(({ id }) => !ids.has(id));
+    setShown((shown) => {
+      const everyone = shown.everyone && staying(shown.everyone);
+      return {
+        total: everyone ? everyone.length : shown.total - removed.length,
+        customers: staying(shown.customers),
+        everyone,
+      };
+    });
   };
   return (
     <>
       {/* It stays when the last customer was removed, because it shows the result. */}
       {loaded.customers.length > 0 && (
-        <SelectCustomers selection={selection} loadAll={loadAll}>
+        <SelectCustomers
+          selection={selection}
+          loadAll={() => readAll((limit, after) => store.listInGroup(group.id, limit, after))}
+          // This is more up to date than the first count.
+          onLoaded={(all) => setShown((shown) => ({ ...shown, total: all.length, everyone: all }))}
+        >
           <ChangeGroup
             store={store}
             selection={selection}
@@ -173,7 +192,7 @@ function Members({ store, group, loaded }: MembersProps) {
           {customers.length < total && (
             <ShowMore
               loadPage={() => store.listInGroup(group.id, PAGE_SIZE, customers.at(-1))}
-              onMore={(more) => setShown((shown) => withNextPage(shown, more))}
+              onMore={showMore}
             />
           )}
         </>

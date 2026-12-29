@@ -594,8 +594,8 @@
     ]
   },
   "EC-021": {
-    "status": "in_progress",
-    "failures": 0,
+    "status": "done",
+    "failures": 1,
     "ticketHash": "386c44897bc4f638d9d37c5798129fd01d070a654b0cb362f0faaf9b4494c51a",
     "history": [
       {
@@ -642,6 +642,26 @@
         "at": "2026-12-29T05:08:06.226Z",
         "status": "in_progress",
         "note": "Unblocked: Cause: the selection is changed from several places, and a late answer can change it after the owner went on. New approach: the selection itself owns reading all customers. Any change by the owner cancels that reading, and everything that uses the selection waits until it is finished."
+      },
+      {
+        "at": "2026-12-29T05:27:25.055Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code af794ce75a00."
+      },
+      {
+        "at": "2026-12-29T06:01:44.839Z",
+        "status": "in_progress",
+        "note": "Count recipients loses the keyboard focus when Select all customers succeeds, because CampaignEditor.tsx replaces the whole component with a new key."
+      },
+      {
+        "at": "2026-12-29T06:09:13.292Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code f99cbd24336d."
+      },
+      {
+        "at": "2026-12-29T06:27:51.688Z",
+        "status": "done",
+        "note": "QA passed. Gates passed (full) for code f99cbd24336d."
       }
     ]
   },
