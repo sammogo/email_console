@@ -62,7 +62,6 @@ Points that agents noticed while building, to check before the first real use (E
 | After the build | Small tests are missing for the three buttons of `CampaignEditor.tsx`: a failed "Review" after a failed "New template", "Review" and "New template" pressed while the other one saves, a double press on "Review", and leaving during a slow "Review". They were checked only by reading. |
 | After the build | Some tests in `CampaignTemplatePage.test.tsx` and `CampaignPage.test.tsx` read the messages directly after a press. If one fails only on a busy computer, let it wait with `waitFor`. |
 | EC-026, EC-027 | The job uses only campaigns with `status: 'running'`, oldest `confirmedAt` first. The frozen email is in `template` and `details`. The site address is not saved with it. Recipients start with `status: 'waiting'` and `attempts: 0`. |
-| EC-031 | Extend `src/app/ShownCampaign.tsx`. Approved accounts can read the recipients of a campaign. |
 | EC-027, EC-032 | Add every new campaign status to `STATUSES` in `src/adapters/firebase-campaigns.ts`, to the `Campaign` type and to `STATUS_NAMES`. Otherwise the campaign is not listed and opens as "does not exist". The rules for these changes are still closed. |
 | EC-045 | A draft can hold leftover recipients of a stopped attempt until it is confirmed again or deleted. `audience` of a confirmed campaign still holds customer IDs and link codes. |
 | EC-038 | Confirming saves up to 400 recipients in one step, and the rules look up the same 2 documents for each. The emulator accepts it. Confirm one large made-up campaign on the real database, before the cloud job runs there. |
@@ -75,7 +74,6 @@ Points that agents noticed while building, to check before the first real use (E
 | EC-028 | Apply waiting requests at the start of `run()` in `src/modules/sending/send-queue.ts`, and check each recipient in `#sendTo()` before "sending" is saved. `saveOutcome()` already accepts `skipped`. `read()` fails for a damaged record on purpose, because it must never mean "not blocked". |
 | EC-029 | `#isOver()` in `send-queue.ts` ends a run. Give back the place in the daily limit after "limit-reached" and "too-late". Two copies of the job share that counter. |
 | EC-032 | `saveOutcome()` in `save-outcome.ts` sets `finished` without looking at the current status. Protect "paused" and "cancelled" there. Old "sending" entries are closed only in running campaigns, so also close those of paused and cancelled ones. |
-| EC-031 | No reason is saved for "failed" and "uncertain", but AC-3 of EC-031 must show one. Save a short code for it in `saveOutcome()`, never Google's text. |
 | EC-032 | Add "paused" and "cancelled" to `src/modules/sending/has-sent-before.ts`. Otherwise a lost `worker/state` could be taken for the very first run, and more emails than the limit could be sent. |
 | EC-035, EC-046 | A backup without `worker/state` makes sending pause for 24 hours once after restoring finished campaigns. That is safe. Tell the owner. |
 | EC-038 | If `worker/state` holds a kind of value the job does not know, every run fails until that record is deleted by hand in the Firebase console. The job itself never writes such a value. |
@@ -95,3 +93,10 @@ Points that agents noticed while building, to check before the first real use (E
 | EC-038 | Send one test with pictures and check it in a real inbox. This also proves that the real Firestore deletes the pictures of the test afterwards. |
 | After the build | Two small tests are missing for the limit report in `src/modules/sending/own-account.ts`: exactly two failed reads, and a failed read that takes more than a minute near the end of a run. They were checked only by reading. |
 | After the build | `src/modules/sending/qa-probe.test.ts` is a real test with 300 random runs. A fitting name is `random-reports.test.ts`. |
+| EC-032 | The campaign page follows a campaign with `useWatch()` and also shows a pause of the whole sending (`src/app/SendingPause.tsx`). Keep both correct for paused and cancelled campaigns, and never say that nothing is being sent while a run still sends. |
+| EC-032, EC-033 | Extend `src/app/ShownCampaign.tsx` and `src/app/CampaignProgress.tsx`. Every new call of `SendLimit.start()` must also pass the `OwnReport`. |
+| EC-033 | A confirmed campaign that no longer exists says "This campaign draft does not exist." Use a text without "draft". A clearer text for "Finished, but not every email was certainly sent" would also help. |
+| EC-035, EC-046 | `senders/{id}` can hold `limitReached` with `until`, `queue` and `dailyLimit`. The job writes it again by itself, so a backup does not need it. |
+| EC-038 | The page can only say that an account reached its limit when that account runs the newest version of the job. Update the job in every account. |
+| EC-038 | The list of recipients asks for one status, ordered by document ID, 50 at a time. This should need no extra index, but the emulator cannot prove it. Open each list once on the real database. |
+| Owner | The finish date does not count waiting test emails, and is too early when Gmail allows fewer emails than the daily limit in Settings. |
