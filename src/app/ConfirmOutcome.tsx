@@ -1,5 +1,6 @@
 /** Explains why a campaign was not confirmed, and what she can do next. */
 import type { ReactNode } from 'react';
+import { problemOf } from '../adapters/firebase-problem.ts';
 import type { Campaign } from '../modules/campaigns/campaigns.ts';
 import type { ConfirmResult, ReviewChange } from '../modules/campaigns/confirm.ts';
 import { campaignAddress } from './campaign-template-address.ts';
@@ -19,7 +20,7 @@ const ELSEWHERE: Record<Campaign['status'], string> = {
   draft:
     'Nothing was sent. Preparing the campaign was interrupted for too long, so it is a draft again. Press “Refresh review”.',
   preparing:
-    'This campaign is already being prepared, perhaps on another device. If that stopped, it becomes a draft again after 5 minutes.',
+    'This campaign is already being prepared, perhaps on another device. If that stopped, it becomes a draft again after 5 minutes, or tomorrow if today’s free limit is used up.',
   running: 'This campaign was already confirmed, perhaps on another device. It is sent only once.',
 };
 
@@ -29,7 +30,7 @@ export function ConfirmOutcome({ result, id }: { result: NotConfirmed; id: strin
     case 'refused':
       return (
         <Alert>
-          Nothing was saved or sent, because this review is out of date. Press “Refresh review”.
+          This was not possible, because this review is out of date. Press “Refresh review”.
         </Alert>
       );
     case 'changed':
@@ -60,17 +61,44 @@ export function ConfirmOutcome({ result, id }: { result: NotConfirmed; id: strin
         <>
           <ErrorMessage error={result.error} />
           <p>
-            The campaign is not confirmed, so nothing is sent. If a part of it was already saved, it
-            becomes a draft again after 5 minutes. Then you can review and confirm it again.
+            <Stopped at={result.at} isLimit={isLimit(result.error)} link={link} />
           </p>
         </>
       );
     case 'uncertain':
       return (
         <Alert>
-          The connection was lost at the last step, so the campaign may already be confirmed. Check
-          its status before you do anything else. {link}
+          {isLimit(result.error) && "Today's free limit is used up. "}The status of this campaign
+          could not be read, so it may already be confirmed. Check its status before you do anything
+          else. {link}
         </Alert>
+      );
+  }
+}
+
+const isLimit = (error: unknown) => problemOf(error) === 'free-limit';
+
+interface StoppedProps {
+  at: Extract<ConfirmResult, { status: 'stopped' }>['at'];
+  /** Then nothing can be saved today, so the campaign cannot become a draft again before. */
+  isLimit: boolean;
+  link: ReactNode;
+}
+
+function Stopped({ at, isLimit, link }: StoppedProps) {
+  const when = isLimit ? 'tomorrow' : 'after 5 minutes';
+  switch (at) {
+    case 'draft':
+      return `Nothing was sent, and the campaign is still a draft. You can confirm it again${isLimit ? ' tomorrow' : ''}.`;
+    case 'preparing':
+      return `Nothing is sent. The campaign becomes a draft again ${when}. Then you can review and confirm it again.`;
+    case 'last-step':
+      return (
+        <>
+          The campaign was not confirmed yet when this page checked, but the last step can still
+          arrive late. Check its status before you do anything else. {link} If it is still being
+          prepared, it becomes a draft again {when}.
+        </>
       );
   }
 }

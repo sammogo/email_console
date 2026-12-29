@@ -625,14 +625,50 @@ describe('EC-024: confirming', () => {
     expect(screen.queryByRole('link', { name: 'Show the campaign' })).toBeNull();
   });
 
-  it('AC-3: explains a used-up free limit, and is a draft again after 5 minutes', async () => {
+  it.each([
+    ['startAttempt', 'unavailable', /^Nothing was sent, .* still a draft\. .* confirm it again\.$/],
+    ['startAttempt', 'resource-exhausted', /^Nothing was sent, .* confirm it again tomorrow\.$/],
+    ['changeRecipients', 'unavailable', /^Nothing is sent\. .* draft again after 5 minutes\./],
+    ['changeRecipients', 'resource-exhausted', /^Nothing is sent\. .* draft again tomorrow\./],
+    ['finishAttempt', 'unavailable', /can still arrive late\. .* draft again after 5 minutes\.$/],
+    ['finishAttempt', 'resource-exhausted', /can still arrive late\. .* draft again tomorrow\.$/],
+  ] as const)('explains a failed %s (%s)', async (step, code, expected) => {
     const services = await setUp();
     await open(services);
-    services.campaigns.problem = fakeError('resource-exhausted');
+    vi.spyOn(services.campaigns, step).mockRejectedValueOnce(fakeError(code));
+    await press('Confirm and send');
+    const isLimit = code === 'resource-exhausted';
+    expect(await alert()).toContain(isLimit ? 'free limit is used up' : 'internet connection');
+    const explanation = screen.getByRole('alert').nextElementSibling!.textContent;
+    expect(explanation).toMatch(expected);
+    if (isLimit) expect(explanation).not.toContain('5 minutes');
+    // A late last step could still confirm it, so there is no promise, but a way to check.
+    if (step === 'finishAttempt') {
+      expect(document.body.textContent).not.toMatch(/nothing (is|was|has been) sent/i);
+      expect(showLink().getAttribute('href')).toBe(CAMPAIGN);
+    }
+  });
+
+  it('shows next to the button that it is saving, and reads it out only once', async () => {
+    const services = await setUp();
+    await open(services);
+    const slow = Promise.withResolvers<BusinessDetails>();
+    vi.spyOn(services.business, 'get').mockReturnValueOnce(slow.promise);
+    await press('Confirm and send');
+    const shown = button('Confirm and send').parentElement!.nextElementSibling!;
+    expect(shown.textContent).toMatch(/^Saving .* Please keep this page open\.$/);
+    expect(shown.getAttribute('aria-hidden')).toBe('true');
+    expect(screen.getByRole('status').textContent).toBe(shown.textContent);
+    slow.resolve(DETAILS);
+    expect(await screen.findByText('1 waiting of 1')).toBeTruthy();
+  });
+
+  it('AC-3: can be reviewed and confirmed again 5 minutes after it stopped', async () => {
+    const services = await setUp();
+    await open(services);
     stopAfter(services, 2);
     await press('Confirm and send');
-    expect(await alert()).toContain("Today's free limit is used up.");
-    expect(screen.getByText(/^The campaign is not confirmed, so nothing is sent/)).toBeTruthy();
+    await alert();
     services.campaigns.stepsLeft = Infinity;
     expect(await services.campaigns.runningCounts()).toEqual([]);
 
@@ -647,13 +683,17 @@ describe('EC-024: confirming', () => {
     expect(await screen.findByText('1 waiting of 1')).toBeTruthy();
   });
 
-  it('does not guess when the connection is lost during the last step', async () => {
+  it.each([
+    ['unavailable', /^The status of this campaign could not be read, so it may already be/],
+    ['resource-exhausted', /^Today's free limit is used up\. The status of this campaign could/],
+  ])('does not guess when the status cannot be read either (%s)', async (code, expected) => {
     const services = await setUp();
     await open(services);
+    services.campaigns.problem = fakeError(code);
     services.campaigns.losesAnswer = true;
     stopAfter(services, 3);
     await press('Confirm and send');
-    expect(await alert()).toMatch(/^The connection was lost at the last step/);
+    expect(await alert()).toMatch(expected);
     expect(screen.getByRole('status').textContent).toBe('');
     expect(showLink().getAttribute('href')).toBe(CAMPAIGN);
   });
@@ -708,6 +748,8 @@ describe('EC-024: confirming', () => {
     services.suppressions.offline = true;
     await press('Confirm and send');
     expect(await alert()).toContain('internet connection');
+    // Another device may have confirmed it since the review was read.
+    expect(screen.getByRole('status').textContent).toBe('');
     services.suppressions.offline = false;
     await press('Refresh review');
     await waitFor(() => expect(confirm()).toEqual(READY));

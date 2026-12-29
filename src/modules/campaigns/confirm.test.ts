@@ -100,12 +100,20 @@ const statusOf = async ({ campaigns }: Fakes) => (await campaigns.getCampaign('o
 const savedIds = ({ campaigns }: Fakes) => campaigns.recipients('one').map(({ id }) => id);
 const idsOf = (review: Review) => review.workedOut.recipients.map(({ id }) => id).sort();
 
-/** Loses the connection after this many steps that change something, and returns the result. */
-const stopAfter = async (services: Fakes, review: Review, saves: number) => {
+/**
+ * Loses the connection after this many steps of an attempt, and returns the result. The connection
+ * is back when the status is read, unless `canRead` is false.
+ */
+const stopAfter = async (services: Fakes, review: Review, saves: number, canRead = true) => {
   const { campaigns } = services;
   const start = campaigns.startAttempt.bind(campaigns);
+  const get = campaigns.getCampaign.bind(campaigns);
   vi.spyOn(campaigns, 'startAttempt').mockImplementationOnce((...values) => {
     campaigns.stepsLeft = saves;
+    vi.spyOn(campaigns, 'getCampaign').mockImplementationOnce((id) => {
+      if (canRead) campaigns.stepsLeft = Infinity;
+      return get(id);
+    });
     return start(...values);
   });
   const result = await confirm(services, review);
@@ -206,7 +214,8 @@ describe('EC-024 AC-3: a stop halfway', () => {
     const services = await many(1400);
     // The start, reading the leftovers, and two of the four groups.
     const result = await stopAfter(services, await reviewOf(services), 4);
-    expect(result).toEqual({ status: 'stopped', error: services.campaigns.problem });
+    const { problem } = services.campaigns;
+    expect(result).toEqual({ status: 'stopped', at: 'preparing', error: problem });
     expect(savedIds(services)).toHaveLength(800);
     expect(await services.campaigns.runningCounts()).toEqual([]);
 
@@ -235,16 +244,25 @@ describe('EC-024 AC-3: a stop halfway', () => {
     expect(await loadCampaign(campaigns, 'one')).toMatchObject({ status: 'draft' });
   });
 
-  it.each([false, true])(
-    'is never half confirmed after any step, and can be confirmed again (answer lost: %s)',
-    async (losesAnswer) => {
-      const results: ConfirmResult['status'][] = [];
+  // The steps are the start, the leftovers, three groups, and the last step.
+  const preparing = Array<string>(4).fill('stopped preparing');
+  const unknown = Array<string>(6).fill('uncertain');
+  it.each([
+    ['saved nothing', true, ['stopped draft', ...preparing, 'stopped last-step']],
+    ['lost its answer', true, ['stopped preparing', ...preparing, 'confirmed']],
+    ['saved nothing', false, unknown],
+    ['lost its answer', false, unknown],
+  ])(
+    'is never half confirmed after a step that %s, and can be confirmed again (status can be read: %s)',
+    async (how, canRead, expected) => {
+      const results: string[] = [];
       for (let saves = 0; saves < 6; saves++) {
         const services = await many(900);
         const review = await reviewOf(services);
-        services.campaigns.losesAnswer = losesAnswer;
-        const { status } = await stopAfter(services, review, saves);
-        results.push(status);
+        services.campaigns.losesAnswer = how === 'lost its answer';
+        const result = await stopAfter(services, review, saves, canRead);
+        results.push(result.status === 'stopped' ? `stopped ${result.at}` : result.status);
+        if ('error' in result) expect(result.error).toBe(services.campaigns.problem);
         const running = await services.campaigns.runningCounts();
         if ((await statusOf(services)) === 'running') {
           expect([running, savedIds(services)]).toEqual([[counts(900)], idsOf(review)]);
@@ -256,8 +274,7 @@ describe('EC-024 AC-3: a stop halfway', () => {
         expect(await confirm(services, again)).toEqual({ status: 'confirmed' });
         expect(savedIds(services)).toEqual(idsOf(again));
       }
-      // The start, the leftovers, three groups, and the last step. There the status is unknown.
-      expect(results).toEqual([...Array<string>(5).fill('stopped'), 'uncertain']);
+      expect(results).toEqual(expected);
     },
   );
 });
@@ -321,11 +338,15 @@ describe('EC-024 AC-4: leftovers of a stopped attempt', () => {
   it('does not delete a campaign that is being prepared or was confirmed', async () => {
     const services = await three();
     await stopAfter(services, await reviewOf(services), 3);
-    await expect(deleteDraft(services.campaigns, 'one')).rejects.toThrow();
+    const remove = () => deleteDraft(services.campaigns, 'one');
+    expect(await remove()).toMatchObject({ id: 'one', status: 'preparing' });
     expect(savedIds(services)).toHaveLength(3);
     services.clock.advanceMinutes(5);
     await confirm(services, await reviewOf(services));
-    await expect(deleteDraft(services.campaigns, 'one')).rejects.toThrow();
+    expect(await remove()).toMatchObject({ id: 'one', status: 'running', counts: counts(3) });
+    vi.spyOn(services.campaigns, 'getCampaign').mockRejectedValueOnce(fakeError('unavailable'));
+    // The error of the deletion, not that of reading the status.
+    await expect(remove()).rejects.toMatchObject({ code: 'permission-denied' });
     expect(savedIds(services)).toHaveLength(3);
     expect(await statusOf(services)).toBe('running');
   });
@@ -537,8 +558,71 @@ describe('EC-024: failures', () => {
     const services = await many(900);
     services.campaigns.problem = fakeError('resource-exhausted');
     const result = await stopAfter(services, await reviewOf(services), 3);
-    expect(result).toEqual({ status: 'stopped', error: services.campaigns.problem });
+    const { problem } = services.campaigns;
+    expect(result).toEqual({ status: 'stopped', at: 'preparing', error: problem });
     expect(await services.campaigns.runningCounts()).toEqual([]);
+  });
+
+  describe('when another device confirmed meanwhile', () => {
+    type Step = 'startAttempt' | 'listRecipientIds' | 'changeRecipients' | 'finishAttempt';
+    const STEPS: Step[] = ['startAttempt', 'listRecipientIds', 'changeRecipients', 'finishAttempt'];
+    /** The other device confirms during this step, which then fails with a lost connection. */
+    const overtake = async (step: Step, canRead: boolean) => {
+      const services = await three();
+      const { campaigns, clock } = services;
+      const review = await reviewOf(services);
+      vi.spyOn(campaigns, step).mockImplementationOnce(async () => {
+        clock.advanceMinutes(5);
+        await loadCampaign(campaigns, 'one');
+        expect(await confirm(services, await reviewOf(services))).toEqual({ status: 'confirmed' });
+        campaigns.stepsLeft = canRead ? Infinity : 0;
+        throw campaigns.problem;
+      });
+      return { services, result: await confirm(services, review) };
+    };
+
+    it.each(STEPS)('says so after a failed %s', async (step) => {
+      const { result } = await overtake(step, true);
+      expect(result).toMatchObject({
+        status: 'elsewhere',
+        campaign: { status: 'running', attemptId: '02'.repeat(16) },
+      });
+    });
+
+    it.each(STEPS)('does not guess after a failed %s without a status', async (step) => {
+      const { services, result } = await overtake(step, false);
+      expect(result).toEqual({ status: 'uncertain', error: services.campaigns.problem });
+    });
+
+    it('does not guess when only reading the status fails', async () => {
+      const services = await three();
+      const { campaigns } = services;
+      const review = await reviewOf(services);
+      vi.spyOn(campaigns, 'startAttempt').mockImplementationOnce(async () => {
+        await confirm(services, review);
+        campaigns.stepsLeft = 0;
+        return 'not-a-draft';
+      });
+      expect(await confirm(services, review)).toEqual({
+        status: 'uncertain',
+        error: campaigns.problem,
+      });
+    });
+  });
+
+  it('says that it is a draft when a failed attempt was released meanwhile', async () => {
+    const services = await three();
+    const { campaigns, clock } = services;
+    vi.spyOn(campaigns, 'finishAttempt').mockImplementationOnce(async () => {
+      clock.advanceMinutes(5);
+      await loadCampaign(campaigns, 'one');
+      throw campaigns.problem;
+    });
+    expect(await confirm(services, await reviewOf(services))).toEqual({
+      status: 'stopped',
+      at: 'draft',
+      error: campaigns.problem,
+    });
   });
 
   /** The last step fails once, before or after it was saved, but the status can be read. */
@@ -559,6 +643,7 @@ describe('EC-024: failures', () => {
     const lost = await three();
     expect(await failAtTheEnd(lost, false)).toEqual({
       status: 'stopped',
+      at: 'last-step',
       error: lost.campaigns.problem,
     });
     expect(await lost.campaigns.runningCounts()).toEqual([]);
@@ -574,21 +659,6 @@ describe('EC-024: failures', () => {
       return finish(...values);
     });
     expect(await confirm(services, await reviewOf(services))).toEqual({ status: 'confirmed' });
-  });
-
-  it('shows the campaign of another attempt after a failed last step', async () => {
-    const services = await three();
-    const { campaigns, clock } = services;
-    vi.spyOn(campaigns, 'finishAttempt').mockImplementationOnce(async () => {
-      clock.advanceMinutes(5);
-      await loadCampaign(campaigns, 'one');
-      await confirm(services, await reviewOf(services));
-      throw campaigns.problem;
-    });
-    expect(await confirm(services, await reviewOf(services))).toMatchObject({
-      status: 'elsewhere',
-      campaign: { status: 'running', attemptId: '02'.repeat(16) },
-    });
   });
 });
 

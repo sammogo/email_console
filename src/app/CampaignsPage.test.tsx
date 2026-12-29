@@ -106,6 +106,27 @@ it('EC-021 AC-6: deletes only the chosen draft, after confirming', async () => {
   expect((await services.campaigns.listDrafts()).map(({ id }) => id)).toEqual(['Spring']);
 });
 
+it('EC-024 AC-6: says that a campaign is no longer a draft, and shows its status', async () => {
+  const services = await open('Spring', 'Summer');
+  await services.campaigns.startAttempt('Spring', 'a', () => true);
+  await press('Delete Spring');
+  await confirm('Delete');
+  expect(screen.queryByRole('dialog')).toBeNull();
+  const alert = screen.getByRole('alert');
+  expect(alert.textContent).toBe(
+    'Spring was not deleted, because it is no longer a draft. Its status is now “Being prepared”.',
+  );
+  expect(document.activeElement).toBe(alert);
+  expect(rows()).toEqual([
+    ['SummerDraft', '#/campaigns/Summer'],
+    ['SpringBeing prepared', '#/campaigns/Spring'],
+  ]);
+  expect(screen.queryByRole('button', { name: 'Delete Spring' })).toBeNull();
+  // The message does not stay when she does something else.
+  await press('Delete Summer');
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
 it('EC-021 AC-6: keeps the draft when deleting fails', async () => {
   const services = await open('Spring');
   services.campaigns.offline = true;

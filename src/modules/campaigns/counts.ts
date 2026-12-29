@@ -21,7 +21,7 @@ export const newCounts = (total: number): CampaignCounts => ({
   skipped: 0,
 });
 
-/** Checks the saved counts.A missing or strange number counts as 0. */
+/** Checks the saved counts. A missing or strange number counts as 0. */
 export function readCounts(data: unknown): CampaignCounts {
   const saved = (data ?? {}) as Partial<Record<keyof CampaignCounts, unknown>>;
   const read = (name: keyof CampaignCounts) => {

@@ -28,6 +28,7 @@ import { useTask } from './use-task.ts';
 
 /** How often the page looks at the clock. One long timer would stand still while a phone sleeps. */
 const LOOK_EVERY = 5_000;
+const SAVING = 'Saving the email and its recipients… Please keep this page open.';
 
 const countOf = (count: number, one: string) =>
   `${count.toLocaleString('en-US')} ${count === 1 ? one : `${one}s`}`;
@@ -68,13 +69,9 @@ export function ReviewPage({ services, account, id }: Props) {
         {status === 'loading' && (
           <p>Checking the campaign and its recipients… With many customers, this takes a while.</p>
         )}
-        {confirm.busy && (
-          <p>
-            Saving the email and its recipients… Please keep this page open. Nothing is sent before
-            this is finished.
-          </p>
-        )}
-        {status === 'done' && !confirm.busy && !result && (
+        {confirm.busy && <p>{SAVING}</p>}
+        {/* After a failure, another device may have confirmed the campaign. */}
+        {status === 'done' && !confirm.busy && !result && confirm.error === undefined && (
           <p>Nothing has been sent. Please check everything on this page.</p>
         )}
       </div>
@@ -201,6 +198,8 @@ function ShowReview({ review, clock, isConfirming, onConfirm }: ShowReviewProps)
           Confirm and send
         </button>
       </div>
+      {/* On a phone, the message at the top is out of sight. Screen readers read only that one. */}
+      {isConfirming && <p aria-hidden="true">{SAVING}</p>}
     </>
   );
 }

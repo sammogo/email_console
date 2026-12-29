@@ -740,7 +740,7 @@
     ]
   },
   "EC-024": {
-    "status": "in_progress",
+    "status": "qa",
     "failures": 1,
     "ticketHash": "00ed9aef6aed21d7bb49196b83ee21fa1b9c82011e612db7e52753c81fd74e45",
     "history": [
@@ -763,6 +763,11 @@
         "at": "2026-12-29T08:44:38.287Z",
         "status": "in_progress",
         "note": "After a lost connection before the last step, the page can say that nothing is sent while another device already confirmed the campaign"
+      },
+      {
+        "at": "2026-12-29T08:54:51.044Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code 62309f9a8507."
       }
     ]
   },

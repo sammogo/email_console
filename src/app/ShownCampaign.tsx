@@ -84,7 +84,10 @@ function Preparing({ onCheck }: { onCheck: () => void }) {
         {STATUS_NAMES.preparing}. The email and its recipients are being saved, perhaps on another
         device. Nothing is sent before this is finished.
       </p>
-      <p>If this stopped, the campaign becomes a draft again after 5 minutes.</p>
+      <p>
+        If this stopped, the campaign becomes a draft again after 5 minutes, or tomorrow if today’s
+        free limit is used up.
+      </p>
       <button type="button" onClick={onCheck}>
         Check again
       </button>

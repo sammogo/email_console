@@ -88,10 +88,13 @@ export type ConfirmResult =
   | { status: 'changed'; changes: ReviewChange[] }
   /** It is not this attempt's any more. `campaign` is how it is now, or missing when deleted. */
   | { status: 'elsewhere'; campaign: Campaign | undefined }
-  /** Nothing is sent. If the preparation had begun, the campaign becomes a draft again later. */
-  | { status: 'stopped'; error: unknown }
-  /** The last step may have been saved, and the status could not be read. */
-  | { status: 'uncertain' };
+  /**
+   * A step failed, and the status was read after that. With "draft" and "preparing", nothing is
+   * sent. With "last-step", the campaign was not confirmed yet, but the failed step can still arrive.
+   */
+  | { status: 'stopped'; at: 'draft' | 'preparing' | 'last-step'; error: unknown }
+  /** The status could not be read. This or another device may have confirmed the campaign. */
+  | { status: 'uncertain'; error: unknown };
 
 /** A review, or the campaign when it is not a draft. */
 export type OpenedReview =
@@ -128,26 +131,55 @@ export async function confirmCampaign(
 
   const attemptId = toHex(randomBytes(16));
   const recipients = review.workedOut.recipients.map(toRecipient);
+  let isLastStep = false;
+  let failure: { error: unknown } | undefined;
   try {
     const started = await campaigns.startAttempt(id, attemptId, (draft) =>
       isSame(contentOf(draft), contentOf(review.draft)),
     );
     if (started === 'changed') return { status: 'changed', changes: ['campaign'] };
-    if (started === 'not-a-draft' || !(await saveList(campaigns, id, attemptId, recipients))) {
-      return { status: 'elsewhere', campaign: await campaigns.getCampaign(id) };
+    if (started === 'started' && (await saveList(campaigns, id, attemptId, recipients))) {
+      // EC-044 copies the pictures here, as a part of this attempt and before the last step.
+      isLastStep = true;
+      const isConfirmed = await campaigns.finishAttempt(id, attemptId, {
+        template: withoutId(template),
+        details: review.details,
+        counts: newCounts(recipients.length),
+        confirmedBy: confirmedBy.toLowerCase(),
+      });
+      if (isConfirmed) return { status: 'confirmed' };
     }
   } catch (error) {
-    return { status: 'stopped', error };
+    failure = { error };
   }
+  return readOutcome(campaigns, id, attemptId, isLastStep, failure);
+}
 
-  // EC-044 copies the pictures here, as a part of this attempt and before the last step.
-
-  return finish(campaigns, id, attemptId, {
-    template: withoutId(template),
-    details: review.details,
-    counts: newCounts(recipients.length),
-    confirmedBy: confirmedBy.toLowerCase(),
-  });
+/**
+ * What became of an attempt that did not simply succeed. Only the campaign itself can tell: a step
+ * can be saved although its answer was lost, and another device can have confirmed meanwhile.
+ */
+async function readOutcome(
+  campaigns: StatusStore,
+  id: string,
+  attemptId: string,
+  isLastStep: boolean,
+  failure: { error: unknown } | undefined,
+): Promise<ConfirmResult> {
+  let campaign: Campaign | undefined;
+  try {
+    campaign = await campaigns.getCampaign(id);
+  } catch (error) {
+    return { status: 'uncertain', error: failure ? failure.error : error };
+  }
+  const isMine = campaign && 'attemptId' in campaign && campaign.attemptId === attemptId;
+  if (isMine && campaign?.status === 'running') return { status: 'confirmed' };
+  if (failure && campaign?.status === 'draft')
+    return { status: 'stopped', at: 'draft', ...failure };
+  if (failure && isMine) {
+    return { status: 'stopped', at: isLastStep ? 'last-step' : 'preparing', ...failure };
+  }
+  return { status: 'elsewhere', campaign };
 }
 
 /** Makes the list equal to `recipients`. Returns false when another attempt took over. */
@@ -170,42 +202,28 @@ async function saveList(
   return true;
 }
 
-async function finish(
-  campaigns: AttemptStore,
-  id: string,
-  attemptId: string,
-  content: FrozenContent,
-): Promise<ConfirmResult> {
-  let failure: { error: unknown } | undefined;
-  try {
-    if (await campaigns.finishAttempt(id, attemptId, content)) return { status: 'confirmed' };
-  } catch (error) {
-    // It can be saved although the answer was lost, so only the campaign itself can tell.
-    failure = { error };
-  }
-  let campaign: Campaign | undefined;
-  try {
-    campaign = await campaigns.getCampaign(id);
-  } catch {
-    return { status: 'uncertain' };
-  }
-  const isMine = campaign && 'attemptId' in campaign && campaign.attemptId === attemptId;
-  if (isMine && campaign?.status === 'running') return { status: 'confirmed' };
-  if (isMine && failure) return { status: 'stopped', ...failure };
-  return { status: 'elsewhere', campaign };
-}
-
-/** Deletes a draft, with the names and addresses that a stopped attempt left in it. */
+/**
+ * Deletes a draft, with the names and addresses that a stopped attempt left in it. Returns the
+ * campaign, and deletes nothing, when it is no longer a draft.
+ */
 export async function deleteDraft(
   campaigns: Pick<DraftStore, 'removeDraft'> &
-    Pick<AttemptStore, 'listRecipientIds' | 'removeLeftovers'>,
+    Pick<AttemptStore, 'getCampaign' | 'listRecipientIds' | 'removeLeftovers'>,
   id: string,
-): Promise<void> {
-  const leftovers = await campaigns.listRecipientIds(id);
-  for (const step of inSteps(leftovers, RECIPIENTS_PER_STEP)) {
-    await campaigns.removeLeftovers(id, step);
+): Promise<LockedCampaign | undefined> {
+  try {
+    const leftovers = await campaigns.listRecipientIds(id);
+    for (const step of inSteps(leftovers, RECIPIENTS_PER_STEP)) {
+      await campaigns.removeLeftovers(id, step);
+    }
+    await campaigns.removeDraft(id);
+    return undefined;
+  } catch (error) {
+    // The database refuses to delete a campaign that is no longer a draft.
+    const campaign = await campaigns.getCampaign(id).catch(() => undefined);
+    if (!campaign || campaign.status === 'draft') throw error;
+    return campaign;
   }
-  await campaigns.removeDraft(id);
 }
 
 const toRecipient = (customer: Customer): Recipient => ({
