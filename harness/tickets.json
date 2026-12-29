@@ -851,8 +851,8 @@
     ]
   },
   "EC-027": {
-    "status": "qa",
-    "failures": 0,
+    "status": "in_progress",
+    "failures": 1,
     "ticketHash": "935402267c30ea2b230f21da46a01ebeda5492704d9b04ef600f736ca9fa2cb6",
     "history": [
       {
@@ -869,6 +869,11 @@
         "at": "2026-12-29T11:27:48.169Z",
         "status": "qa",
         "note": "Gates passed (quick) for code 2d0bc8445a5f."
+      },
+      {
+        "at": "2026-12-29T11:39:34.538Z",
+        "status": "in_progress",
+        "note": "The panel says that a finished campaign was sent, also when nobody got an email"
       }
     ]
   },

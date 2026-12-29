@@ -728,3 +728,104 @@ describe('EC-027: a run that is interrupted at any place', () => {
     }
   });
 });
+
+/** Always gives the same numbers for the same start, so that a failure can be repeated. */
+const randomFrom = (start: number) => {
+  let state = start;
+  /** From 0 up to 1. */
+  return (): number => {
+    state = (state + 0x6d2b79f5) | 0;
+    let mixed = Math.imul(state ^ (state >>> 15), state | 1);
+    mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), mixed | 61);
+    return ((mixed ^ (mixed >>> 14)) >>> 0) / 2 ** 32;
+  };
+};
+
+describe('EC-027: many problems at once', () => {
+  const NAMES = ['ana', 'bea', 'cleo', 'dora', 'emma'];
+  const IDS = ['one', 'two'];
+
+  /** The same people get two campaigns. The subject tells which email it was. */
+  const setUp = () => {
+    const world = new World();
+    for (const id of IDS) {
+      world.addCampaign(id, NAMES, { template: { ...TEMPLATE, subject: `${id} {{firstName}}` } });
+    }
+    return world;
+  };
+
+  /** One run in which steps fail, are slow, lose their answers, or meet other runs. */
+  const runBadly = (world: World, random: () => number, depth = 0): void => {
+    const startedAt = world.clock.now().getTime();
+    const gone = new Error('The program is gone.');
+    let isGone = false;
+    const live = () => {
+      // Google stops a run after 6 minutes.
+      isGone ||= world.clock.now().getTime() - startedAt > 6 * 60_000 || random() < 0.01;
+      if (isGone) throw gone;
+    };
+    const meanwhile = () => {
+      if (random() < 0.1) world.clock.advanceMinutes(random() * 7);
+      if (depth < 3 && random() < 0.06) runBadly(world, random, depth + 1);
+      live();
+    };
+    const database = world.store.connect(({ kind }, moment) => {
+      live();
+      for (const id of IDS) world.expectConsistent(id);
+      meanwhile();
+      if (random() < 0.03) throw new JobError(kind === 'save' ? 'maybe-saved' : 'no-answer');
+      if (moment === 'before' && random() < 0.02) throw new JobError('refused-request');
+    });
+    const send = (message: EmailMessage) => {
+      meanwhile();
+      const chance = random();
+      if (chance < 0.1) throw new TemporarySendError();
+      if (chance < 0.15) throw new FailedSendError();
+      if (chance < 0.17) throw new DailyLimitError();
+      world.gmail.send(message);
+      meanwhile();
+      if (chance > 0.95) throw new Error('Nobody knows');
+    };
+    try {
+      world.run(database, { send });
+    } catch (error) {
+      if (error !== gone && !(error instanceof JobError)) throw error;
+    }
+  };
+
+  it('AC-3, AC-4, AC-7: nobody gets a second email or is forgotten, and the counts are right', () => {
+    const seen = new Set<string>();
+    for (let start = 0; start < 400; start++) {
+      const world = setUp();
+      const random = randomFrom(start);
+      for (let runs = 0; runs < 4; runs++) {
+        runBadly(world, random);
+        world.clock.advanceMinutes(random() * 12);
+      }
+      // Then everything works again.
+      for (let runs = 0; runs < 3; runs++) {
+        world.clock.advanceMinutes(11);
+        world.run();
+      }
+      const subjects = world.gmail.sent.map(({ subject }) => subject);
+      expect(new Set(subjects).size, `start ${start}`).toBe(subjects.length);
+      for (const id of IDS) {
+        world.expectConsistent(id);
+        expect(world.campaign(id).status, `start ${start}`).toBe('finished');
+        for (const name of NAMES) {
+          const status = world.person(name, id).status as string;
+          const isAccepted = subjects.includes(`${id} ${name}`);
+          seen.add(`${status}, ${isAccepted ? 'accepted' : 'not accepted'}`);
+        }
+      }
+    }
+    // Whoever may have an email is never "failed", and "sent" is always true. All four really
+    // happen, so the problems above are not too rare to prove something.
+    expect([...seen].sort()).toEqual([
+      'failed, not accepted',
+      'sent, accepted',
+      'uncertain, accepted',
+      'uncertain, not accepted',
+    ]);
+  });
+});

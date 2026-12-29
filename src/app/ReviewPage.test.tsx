@@ -782,6 +782,18 @@ describe('EC-024: confirming', () => {
     expect(showLink().getAttribute('href')).toBe(CAMPAIGN);
   });
 
+  it('EC-027: does not say that a finished campaign was sent when nobody got an email', async () => {
+    const services = await setUp();
+    await open(services);
+    const { review } = await openReview(services, ID);
+    await confirmCampaign(services, review!, 'helper@example.com');
+    services.campaigns.endSending(ID, { total: 1, sent: 0, failed: 1, uncertain: 0, skipped: 0 });
+    await press('Confirm and send');
+    const shown = await alert();
+    expect(shown).toContain('already confirmed');
+    expect(shown).not.toContain('confirmed and sent');
+  });
+
   it('shows a confirmed campaign instead of its review', async () => {
     const services = await setUp();
     const { review } = await openReview(services, ID);
