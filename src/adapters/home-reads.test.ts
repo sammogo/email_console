@@ -36,12 +36,9 @@ vi.mock('firebase/firestore', async (original) => {
       (docs) =>
         docs.slice(0, count),
     where:
-      (field: string, is: '==' | '>=' | '<=', value: unknown): Change =>
+      (field: string, _is: '==', value: unknown): Change =>
       (docs) =>
-        docs.filter((entry) => {
-          const order = compare(entry.data()[field], value);
-          return order === 0 || (is === '>=' && order > 0) || (is === '<=' && order < 0);
-        }),
+        docs.filter((entry) => entry.data()[field] === value),
     orderBy:
       (field: string): Change =>
       (docs) =>
@@ -82,7 +79,9 @@ const put = (path: string, data: Data) => saved.entries.set(path, data);
 const counts = { total: 1400, sent: 100, failed: 0, uncertain: 0, skipped: 0 };
 const putCampaigns = (count: number, status: string) => {
   for (let id = 0; id < count; id++) {
-    put(`campaigns/${status}${id}`, { name: 'May sale', status, counts, confirmedAt: now });
+    // One that is being prepared has no numbers and no confirmation yet.
+    const confirmed = status !== 'preparing' && { counts, confirmedAt: now };
+    put(`campaigns/${status}${id}`, { name: 'May sale', status, ...confirmed });
   }
 };
 
@@ -103,30 +102,41 @@ beforeEach(() => {
   put('settings/sending', { dailyLimit: 100 });
 });
 
-it('EC-037 AC-5: reads 7 entries for the steps with 1,400 customers', async () => {
-  const home = await loadHome(services);
-  expect(home).toMatchObject({ kind: 'steps', next: 'campaign', sending: { status: 'ready' } });
-  expect(saved.reads).toBe(7);
-});
+it.each([0, 1, 5, 7, 40])(
+  'EC-037 AC-5: reads 8 entries for the steps with 1,400 customers and %i campaigns in preparation',
+  async (preparing) => {
+    putCampaigns(preparing, 'preparing');
+    const home = await loadHome(services);
+    expect(home).toMatchObject({ kind: 'steps', next: 'campaign', sending: { status: 'ready' } });
+    expect(saved.reads).toBe(8);
+  },
+);
 
 it.each([
-  [1, 0, [1, 0], 4],
-  [0, 1, [0, 1], 4],
-  [2, 3, [2, 3], 8],
-  [7, 0, [7, 0], 10],
-  [40, 40, [7, 0], 10],
-  [1, 40, [1, 6], 10],
-  [0, 40, [0, 7], 10],
+  [1, 0, [1, 0], false, 5],
+  [0, 1, [0, 1], false, 5],
+  [2, 3, [2, 3], false, 8],
+  [6, 0, [6, 0], false, 10],
+  [6, 1, [6, 1], true, 10],
+  [6, 3, [6, 1], true, 10],
+  [7, 0, [7, 0], true, 10],
+  [7, 3, [7, 0], true, 10],
+  [40, 40, [7, 0], true, 10],
+  [1, 40, [1, 6], true, 10],
+  [0, 5, [0, 5], false, 9],
+  // Finding no running one costs a read, which leaves 6.
+  [0, 6, [0, 6], true, 10],
+  [0, 40, [0, 6], true, 10],
 ])(
-  'EC-037 AC-5: with %i running and %i paused campaigns, shows %j and reads %i entries',
-  async (running, paused, shown, reads) => {
-    // Paused ones first, so that only the query can put them last.
+  'EC-037 AC-5: with %i running and %i paused campaigns, shows %j (more: %s) and reads %i entries',
+  async (running, paused, shown, isMore, reads) => {
+    // Paused ones first, so that only the queries can put them last.
     putCampaigns(paused, 'paused');
     putCampaigns(running, 'running');
-    putCampaigns(40, 'finished');
-    putCampaigns(40, 'cancelled');
+    // None of these may use up a place.
+    for (const status of ['preparing', 'finished', 'cancelled']) putCampaigns(40, status);
     const home = await loadHome(services);
-    expect(home).toMatchObject({ kind: 'current', isMore: reads === 10 });
+    expect(home).toMatchObject({ kind: 'current', isMore });
     const isPaused = home.kind === 'current' ? home.campaigns.map((one) => one.isPaused) : [];
     expect([false, true].map((wanted) => isPaused.filter((one) => one === wanted).length)).toEqual(
       shown,
@@ -135,18 +145,22 @@ it.each([
   },
 );
 
-it('EC-037 AC-5: does not show a campaign that is being prepared', async () => {
-  putCampaigns(2, 'preparing');
-  putCampaigns(1, 'paused');
-  const home = await loadHome(services);
-  expect(home.kind === 'current' && home.campaigns.map(({ id }) => id)).toEqual(['paused0']);
-  expect(saved.reads).toBe(6);
-});
+it.each([7, 40])(
+  'EC-037 AC-5: shows a paused campaign next to %i that are being prepared',
+  async (preparing) => {
+    putCampaigns(preparing, 'preparing');
+    putCampaigns(1, 'paused');
+    const home = await loadHome(services);
+    expect(home.kind === 'current' && home.campaigns.map(({ id }) => id)).toEqual(['paused0']);
+    expect(saved.reads).toBe(5);
+  },
+);
 
-it('EC-037 AC-5: reads 2 entries when all campaigns are finished', async () => {
+it('EC-037 AC-5: reads 3 entries when all campaigns are finished or being prepared', async () => {
   putCampaigns(40, 'finished');
+  putCampaigns(40, 'preparing');
   expect(await loadHome(services)).toMatchObject({ kind: 'last', campaign: { counts } });
-  expect(saved.reads).toBe(2);
+  expect(saved.reads).toBe(3);
 });
 
 it('EC-037: shows no steps after a campaign with a status that this version does not know', async () => {

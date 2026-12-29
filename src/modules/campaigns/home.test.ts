@@ -180,17 +180,39 @@ describe('EC-037 AC-4: a running campaign', () => {
       { campaignId: 'may', emails: 150 },
     ];
     services.dailyLimit.saved = 70;
+    await confirm('other', newCounts(60));
     await confirm('may', newCounts(150));
     chooseAccount(0, { until, queue, dailyLimit: 70 });
     // 60 and 150 emails need 3 days.
-    const paused = { kind: 'expected', date: inDays(2, until), dailyLimit: 70 };
-    expect(await finishes()).toEqual([['may', { ...paused, isLimitReached: true }]]);
+    const reached = { kind: 'expected', dailyLimit: 70, isLimitReached: true };
+    const afterPause = [
+      ['other', { ...reached, date: inDays(0, until) }],
+      ['may', { ...reached, date: inDays(2, until) }],
+    ];
+    expect(await finishes()).toEqual(afterPause);
     chooseAccount(0, { until, queue });
-    expect(await finishes()).toEqual([['may', { ...paused, isLimitReached: true }]]);
+    expect(await finishes()).toEqual(afterPause);
     // The owner changed the limit after the report, so emails can be sent again.
     chooseAccount(0, { until, queue, dailyLimit: 100 });
+    const sending = { ...reached, isLimitReached: false };
     expect(await finishes()).toEqual([
-      ['may', { kind: 'expected', date: inDays(2), dailyLimit: 70, isLimitReached: false }],
+      ['other', { ...sending, date: inDays(0) }],
+      ['may', { ...sending, date: inDays(2) }],
+    ]);
+  });
+
+  it('counts the whole report when there can be running campaigns that it did not read', async () => {
+    const until = new Date(services.clock.now().getTime() + 20 * 60 * 60_000);
+    for (let id = 1; id <= MOST_CURRENT; id++) await confirm(`${id}`, newCounts(1));
+    const queue = [
+      { campaignId: 'not read', emails: 100 },
+      { campaignId: '1', emails: 1 },
+    ];
+    chooseAccount(0, { until, queue });
+    const [first] = await finishes();
+    expect(first).toEqual([
+      '1',
+      { kind: 'expected', date: inDays(1, until), dailyLimit: 100, isLimitReached: true },
     ]);
   });
 
@@ -244,6 +266,21 @@ describe('EC-037 AC-4: a paused campaign', () => {
     ]);
   });
 
+  it('is not counted from a report that was made before it was cancelled', async () => {
+    await pause('may', newCounts(500));
+    await controlCampaign(services.campaigns, 'may', 'cancel');
+    await confirm('june', newCounts(100));
+    const until = new Date(services.clock.now().getTime() + 20 * 60 * 60_000);
+    const queue = [
+      { campaignId: 'may', emails: 500 },
+      { campaignId: 'june', emails: 100 },
+    ];
+    chooseAccount(0, { until, queue });
+    expect(await finishes()).toEqual([
+      ['june', { kind: 'expected', date: inDays(0, until), dailyLimit: 100, isLimitReached: true }],
+    ]);
+  });
+
   it('is paused also with a problem or without an account, but damaged numbers come first', async () => {
     await pause('may', newCounts(5));
     services.campaigns.stopSending('may', 'damaged-pictures');
@@ -257,6 +294,9 @@ describe('EC-037 AC-4: a paused campaign', () => {
   it('leaves the dates of the running ones when there can be more paused ones', async () => {
     chooseAccount();
     for (let id = 1; id <= MOST_CURRENT; id++) await pause(`${id}`, newCounts(1));
+    // Finding no running one takes a place.
+    const { isMore, campaigns } = await open('current');
+    expect([isMore, campaigns.length]).toEqual([true, 6]);
     await confirm('june', newCounts(1));
     expect((await open('current')).isMore).toBe(true);
     const kinds = (await finishes()).map(([, { kind }]) => kind);

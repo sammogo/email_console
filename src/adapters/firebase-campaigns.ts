@@ -14,6 +14,7 @@ import {
   type DocumentReference,
   type DocumentSnapshot,
   type Firestore,
+  type QueryLimitConstraint,
   type Timestamp,
   type Transaction,
 } from 'firebase/firestore';
@@ -84,22 +85,19 @@ export class FirebaseCampaigns
   }
 
   async listCurrent(atMost: number): Promise<CurrentCampaigns> {
-    // One query, so that a campaign that is paused or resumed meanwhile is not missed. A range of
-    // one field needs no index of its own, and the end of the alphabet puts "running" first.
-    const current = query(
-      collection(this.#database, 'campaigns'),
-      where('status', '>=', 'paused'),
-      where('status', '<=', 'running'),
-      orderBy('status', 'desc'),
-      limit(atMost),
-    );
-    const { docs } = await getDocsFromServer(current);
-    // "preparing" is between the two.
-    const campaigns = docs
-      .map(toCampaign)
-      .filter(isConfirmed)
-      .filter(({ status }) => status === 'running' || status === 'paused');
-    return { campaigns, isMore: docs.length === atMost };
+    // Two queries that compare only the status need no index of their own. A range from "paused" to
+    // "running" would also read those that are "preparing".
+    const running = await this.#confirmedWith('running', atMost);
+    // Finding nothing costs a read too.
+    const left = atMost - Math.max(running.length, 1);
+    const paused = left > 0 ? await this.#confirmedWith('paused', left) : [];
+    // One that was paused between the two queries is in both.
+    const stillRunning = running.filter(({ id }) => !paused.some((one) => one.id === id));
+    return { campaigns: [...stillRunning, ...paused], isMore: paused.length === left };
+  }
+
+  async #confirmedWith(status: 'running' | 'paused', atMost: number): Promise<ConfirmedCampaign[]> {
+    return (await this.#withStatus(status, limit(atMost))).map(toCampaign).filter(isConfirmed);
   }
 
   async lastConfirmed(): Promise<LastCampaign | undefined> {
@@ -308,9 +306,10 @@ export class FirebaseCampaigns
     });
   }
 
-  async #withStatus(status: string) {
+  async #withStatus(status: string, ...limits: QueryLimitConstraint[]) {
     const campaigns = collection(this.#database, 'campaigns');
-    return (await getDocsFromServer(query(campaigns, where('status', '==', status)))).docs;
+    const found = query(campaigns, where('status', '==', status), ...limits);
+    return (await getDocsFromServer(found)).docs;
   }
 
   #campaign(id: string) {

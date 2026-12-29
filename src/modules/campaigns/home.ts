@@ -35,7 +35,10 @@ export interface CurrentCampaigns {
 }
 
 export interface CurrentCampaignStore {
-  /** Reads at most `atMost` running and paused campaigns. Paused ones never displace a running one. */
+  /**
+   * Costs at most `atMost` reads for running and paused campaigns. Finding no running one costs a
+   * read too, so then there is one place less. Paused ones never displace a running one.
+   */
   listCurrent(atMost: number): Promise<CurrentCampaigns>;
   /** Reads only one. Gives undefined when no campaign was ever confirmed. */
   lastConfirmed(): Promise<LastCampaign | undefined>;
@@ -143,12 +146,15 @@ interface Situation {
   isMoreRunning: boolean;
 }
 
-/** The last report can still count campaigns that were paused after it, but nobody waits for them. */
-function withoutPaused(sender: Sender | undefined, paused: ConfirmedCampaign[]) {
+/**
+ * The last report can still count campaigns that were paused or cancelled after it, but nobody waits
+ * for them. `running` must be all running campaigns.
+ */
+function withOnlyRunning(sender: Sender | undefined, running: ConfirmedCampaign[]) {
   if (!sender?.limitReached) return sender;
   const { limitReached } = sender;
-  const queue = limitReached.queue.filter(
-    ({ campaignId }) => !paused.some(({ id }) => id === campaignId),
+  const queue = limitReached.queue.filter(({ campaignId }) =>
+    running.some(({ id }) => id === campaignId),
   );
   return { ...sender, limitReached: { ...limitReached, queue } };
 }
@@ -187,9 +193,9 @@ async function loadCurrent(
   const oldestFirst = found.toSorted((a, b) => a.confirmedAt.getTime() - b.confirmedAt.getTime());
   const running = oldestFirst.filter(({ status }) => status === 'running');
   const paused = oldestFirst.filter(({ status }) => status === 'paused');
-  const sender = withoutPaused(chosen.sender, paused);
-  // Running ones are read first, so all of them are here when anything else is.
+  // Running ones are read first, so only they can take all places.
   const isMoreRunning = running.length === MOST_CURRENT;
+  const sender = isMoreRunning ? chosen.sender : withOnlyRunning(chosen.sender, running);
   const situation = { ...chosen, sender, dailyLimit, isMoreRunning };
   let waitingFirst = 0;
   const campaigns = [...running, ...paused].map((campaign) => {

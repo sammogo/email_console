@@ -107,6 +107,7 @@ it('EC-037 AC-4, AC-5: reads running campaigns before paused ones, whatever thei
     return [found.map(({ status }) => status), isMore];
   };
   expect(await list(2)).toEqual([['running', 'running'], true]);
+  expect(await list(3)).toEqual([['running', 'running', 'paused'], true]);
   expect(await list(6)).toEqual([['running', 'running', 'paused', 'paused'], false]);
 });
 

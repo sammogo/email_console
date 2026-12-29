@@ -129,12 +129,17 @@ export class FakeCampaigns
 
   listCurrent(atMost: number): Promise<CurrentCampaigns> {
     return this.#step(() => {
-      const all = this.#confirmed();
-      const campaigns = (['running', 'paused'] as const)
-        .flatMap((wanted) => all.filter(({ status }) => status === wanted))
-        .slice(0, atMost);
+      const find = (wanted: Campaign['status'], count: number) =>
+        this.#confirmed()
+          .filter(({ status }) => status === wanted)
+          .slice(0, count);
+      const running = find('running', atMost);
+      // As in the real database, finding nothing takes a place too.
+      const left = atMost - Math.max(running.length, 1);
+      const paused = find('paused', left);
+      const campaigns = [...running, ...paused];
       this.reads += campaigns.length;
-      return { campaigns, isMore: campaigns.length === atMost };
+      return { campaigns, isMore: paused.length === left };
     });
   }
 
