@@ -14,6 +14,10 @@ export interface JobCampaign extends HeldRecord {
   template: EmailParts['template'];
   details: BusinessDetails;
   confirmedAt: Date;
+  /** How many pictures the owner confirmed. */
+  pictureCount: number;
+  /** What an earlier run saved as the reason why nothing is sent. Null when there is none. */
+  problem: unknown;
 }
 
 export interface JobRecipient {
@@ -33,11 +37,15 @@ export function readExactCounts(data: unknown): CampaignCounts {
   return counts;
 }
 
-/** Fails when the campaign is damaged, or when the job cannot send its email completely. */
+/** Fails when the campaign is damaged. Its pictures are read later, and only when they are needed. */
 export function readCampaign({ path, updateTime, data }: StoredRecord): JobCampaign {
-  const { template, details, confirmedAt, pictureCount } = data as Partial<JobCampaign> & {
-    pictureCount?: unknown;
-  };
+  const {
+    template,
+    details,
+    confirmedAt,
+    pictureCount,
+    problem = null,
+  } = data as Partial<JobCampaign>;
   const counts = readExactCounts(data['counts']);
   if (
     !hasTexts(template, ['subject', 'heading', 'text', 'buttonLabel', 'buttonUrl']) ||
@@ -46,13 +54,16 @@ export function readCampaign({ path, updateTime, data }: StoredRecord): JobCampa
     !(confirmedAt instanceof Date) ||
     // The step that saves the last result also finishes the campaign.
     remaining(counts) <= 0 ||
-    typeof pictureCount !== 'number'
+    // Without this number, nobody would notice a missing picture.
+    !Number.isSafeInteger(pictureCount) ||
+    pictureCount! < 0
   ) {
     throw new JobError('damaged-campaign');
   }
-  // EC-044 sends them. Until then, nobody may get the email without them.
-  if (pictureCount !== 0) throw new JobError('campaign-with-pictures');
-  return { path, updateTime, counts, template: template!, details: details!, confirmedAt };
+  return {
+    ...{ path, updateTime, counts, template: template!, details: details!, confirmedAt },
+    ...{ pictureCount: pictureCount!, problem },
+  };
 }
 
 /** Returns nothing when the recipient is damaged. */

@@ -2,15 +2,15 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing';
 import {
-  Bytes,
   deleteDoc,
   doc,
+  GeoPoint,
   getDoc,
   setDoc,
   Timestamp,
   type Firestore,
 } from 'firebase/firestore';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadWorker } from '../../harness/lib/worker-simulator.ts';
 import { FirestoreRest } from '../../src/adapters/apps-script/firestore-rest.ts';
 import { FakeAppsScript } from '../../src/adapters/fakes/fake-apps-script.ts';
@@ -212,7 +212,7 @@ describe('EC-026: the cloud job with the local Firestore', () => {
   }, 60_000);
 
   it('EC-027: finds a record with an unknown kind of value without hiding the others', async () => {
-    await put(ANA, { ...ana, picture: Bytes.fromUint8Array(new Uint8Array([1, 2])) });
+    await put(ANA, { ...ana, place: new GeoPoint(1, 2) });
     await put('campaigns/one/recipients/bea', ana);
     const { database } = connect();
     const query = { collection: 'campaigns/one/recipients', field: 'status', limit: 10 };
@@ -250,9 +250,9 @@ describe('EC-027: the built job with a campaign that the panel confirmed', () =>
         super(value ?? Date.now() + later * 60_000);
       }
     }
-    const { UrlFetchApp, ScriptApp, LockService, PropertiesService, MailApp } = apps;
+    const { UrlFetchApp, ScriptApp, LockService, PropertiesService, MailApp, Utilities } = apps;
     const services = { UrlFetchApp, ScriptApp, LockService, PropertiesService, MailApp };
-    const { runQueue } = loadWorker(code, { ...services, Date: MovedDate });
+    const { runQueue } = loadWorker(code, { ...services, Utilities, Date: MovedDate });
     const advanceMinutes = (minutes: number) => {
       later += minutes;
     };
@@ -432,12 +432,50 @@ describe('EC-027: the built job with a campaign that the panel confirmed', () =>
     expect(await shown()).toMatchObject({ status: 'finished' });
   }, 60_000);
 
-  it('sends nothing of a campaign with pictures', async () => {
-    await confirm(['ana'], [rose]);
+  it('EC-044 AC-4: sends the 3 largest pictures to everybody, with every byte as it was', async () => {
+    const pictures = [0, 1, 2].map((start) => ({
+      ...rose,
+      // Every possible byte, and different ones in each picture.
+      data: Uint8Array.from({ length: 100 * 1024 }, (_, index) => index * 7 + start),
+      alt: `Picture ${start}`,
+    }));
+    await confirm(['ana', 'bea'], pictures);
     const { apps, runQueue } = copy();
-    expect(runQueue).toThrow('A campaign has pictures, which this job cannot send yet.');
+    const fetch = vi.spyOn(apps.UrlFetchApp, 'fetch');
+    expect(runQueue()).toEqual({ sent: 2 });
+    const searches = fetch.mock.calls.filter(([, { payload }]) => payload.includes('"pictures"'));
+    expect(searches).toHaveLength(1);
+    expect(apps.emails.map(({ to }) => to)).toEqual(['ana@example.com', 'bea@example.com']);
+    for (const { htmlBody, inlineImages } of apps.emails) {
+      const names = [...htmlBody.matchAll(/src="cid:([^"]*)"/g)].map(([, name]) => name);
+      expect(names).toEqual(['picture1', 'picture2', 'picture3']);
+      expect(Object.keys(inlineImages!)).toEqual(names);
+      Object.values(inlineImages!).forEach((blob, index) => {
+        expect(blob.getContentType()).toBe('image/jpeg');
+        const bytes = Buffer.from(new Uint8Array(blob.getBytes()));
+        expect(bytes.equals(pictures[index]!.data)).toBe(true);
+      });
+    }
+    expect(await shown()).toMatchObject({ status: 'finished' });
+  }, 60_000);
+
+  it('EC-044 AC-6: sends nothing while a picture is missing or damaged, and says so', async () => {
+    await confirm(['ana'], [rose, { ...rose, alt: 'A tulip' }]);
+    const PICTURE = 'campaigns/one/pictures/2';
+    const whole = (await stored(PICTURE))!;
+    const { apps, runQueue } = copy();
+    const problem = 'A picture of a running campaign is missing or damaged.';
+    await inPanel((database) => deleteDoc(doc(database, PICTURE)));
+    expect(runQueue).toThrow(problem);
+    await put(PICTURE, { ...whole, place: new GeoPoint(1, 2) });
+    expect(runQueue).toThrow(problem);
     expect(apps.emails).toEqual([]);
     expect(await statusOf('ana')).toBe('waiting');
-    expect(await shown()).toMatchObject({ status: 'running' });
+    expect(await shown()).toMatchObject({ status: 'running', problem: 'damaged-pictures' });
+    await put(PICTURE, whole);
+    expect(runQueue()).toEqual({ sent: 1 });
+    expect(Object.keys(apps.emails[0]!.inlineImages!)).toEqual(['picture1', 'picture2']);
+    expect(await shown()).toMatchObject({ status: 'finished' });
+    expect(await shown()).not.toHaveProperty('problem');
   }, 60_000);
 });

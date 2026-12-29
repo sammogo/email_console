@@ -191,6 +191,29 @@ service cloud.firestore {
           || (campaign().status == 'preparing' && campaign().progressAt == request.time));
     }
 
+    // The campaign's own copies of the pictures. As with the recipients, only the current attempt can
+    // change them, and nobody after confirming. A step looks up the same 2 documents.
+    match /campaigns/{id}/pictures/{number} {
+      function campaign() {
+        return getAfter(/databases/$(database)/documents/campaigns/$(id)).data;
+      }
+
+      function isInAttempt() {
+        return campaign().status == 'preparing' && campaign().progressAt == request.time;
+      }
+
+      allow read: if isApproved();
+      allow create, update: if isApproved()
+        && number in ['1', '2', '3']
+        && isPicture(request.resource.data)
+        && isInAttempt();
+      // A draft can still have pictures of an attempt that stopped. They are deleted in the same step
+      // as the draft, so this looks at the campaign as it was before.
+      allow delete: if isApproved()
+        && (get(/databases/$(database)/documents/campaigns/$(id)).data.status == 'draft'
+          || isInAttempt());
+    }
+
     // At least 128 random bits as hexadecimal text.
     function isLinkCode(code) {
       return code is string && code.matches('[0-9a-f]{32,}');

@@ -563,7 +563,7 @@ describe('EC-027: damaged data', () => {
 
   it.each<[JobProblem, Record<string, unknown>]>([
     ['damaged-campaign', { template: undefined }],
-    ['campaign-with-pictures', { pictureCount: 1 }],
+    ['damaged-pictures', { pictureCount: 1 }],
   ])('sends nothing for one campaign (%s), but sends the others', (problem, change) => {
     const world = new World().addCampaign('one', ['ana'], change);
     world.addCampaign('two', ['bea'], later);
@@ -575,9 +575,9 @@ describe('EC-027: damaged data', () => {
   });
 
   it('reports the first problem', () => {
-    const world = new World().addCampaign('one', ['ana'], { pictureCount: 1 });
-    world.addCampaign('two', ['bea'], { details: undefined });
-    expect(problemOf(() => world.run())).toBe('campaign-with-pictures');
+    const world = new World().addCampaign('one', ['ana'], { details: undefined });
+    world.addCampaign('two', ['bea'], { pictureCount: 1 });
+    expect(problemOf(() => world.run())).toBe('damaged-campaign');
   });
 
   it('makes a damaged recipient "failed", and sends to the others', () => {
@@ -1073,41 +1073,45 @@ describe('EC-027: many problems at once', () => {
     }
   };
 
-  it('AC-3, AC-4, AC-7: nobody gets a second email or is forgotten, and the counts are right', () => {
-    const seen = new Set<string>();
-    for (let start = 0; start < 400; start++) {
-      const world = setUp();
-      const random = randomFrom(start);
-      for (let runs = 0; runs < 4; runs++) {
-        runBadly(world, random);
-        world.clock.advanceMinutes(random() * 12);
-      }
-      // Then everything works again.
-      for (let runs = 0; runs < 3; runs++) {
-        world.clock.advanceMinutes(11);
-        world.run();
-      }
-      const subjects = world.gmail.sent.map(({ subject }) => subject);
-      expect(new Set(subjects).size, `start ${start}`).toBe(subjects.length);
-      for (const id of IDS) {
-        world.expectConsistent(id);
-        expect(world.campaign(id).status, `start ${start}`).toBe('finished');
-        for (const name of NAMES) {
-          const status = world.person(name, id).status as string;
-          const isAccepted = subjects.includes(`${id} ${name}`);
-          seen.add(`${status}, ${isAccepted ? 'accepted' : 'not accepted'}`);
+  // 400 histories in 4 tests, because a busy computer needs more than 5 seconds for all of them.
+  it.each([0, 100, 200, 300])(
+    'AC-3, AC-4, AC-7: nobody gets a second email or is forgotten, and the counts are right (from history %i)',
+    (first) => {
+      const seen = new Set<string>();
+      for (let start = first; start < first + 100; start++) {
+        const world = setUp();
+        const random = randomFrom(start);
+        for (let runs = 0; runs < 4; runs++) {
+          runBadly(world, random);
+          world.clock.advanceMinutes(random() * 12);
+        }
+        // Then everything works again.
+        for (let runs = 0; runs < 3; runs++) {
+          world.clock.advanceMinutes(11);
+          world.run();
+        }
+        const subjects = world.gmail.sent.map(({ subject }) => subject);
+        expect(new Set(subjects).size, `start ${start}`).toBe(subjects.length);
+        for (const id of IDS) {
+          world.expectConsistent(id);
+          expect(world.campaign(id).status, `start ${start}`).toBe('finished');
+          for (const name of NAMES) {
+            const status = world.person(name, id).status as string;
+            const isAccepted = subjects.includes(`${id} ${name}`);
+            seen.add(`${status}, ${isAccepted ? 'accepted' : 'not accepted'}`);
+          }
         }
       }
-    }
-    // Whoever may have an email is never "failed", and "sent" is always true. All four really
-    // happen, so the problems above are not too rare to prove something.
-    expect([...seen].sort()).toEqual([
-      'failed, not accepted',
-      'sent, accepted',
-      'uncertain, accepted',
-      'uncertain, not accepted',
-    ]);
-  });
+      // Whoever may have an email is never "failed", and "sent" is always true. All four really
+      // happen, so the problems above are not too rare to prove something.
+      expect([...seen].sort()).toEqual([
+        'failed, not accepted',
+        'sent, accepted',
+        'uncertain, accepted',
+        'uncertain, not accepted',
+      ]);
+    },
+  );
 
   it('EC-029, AC-1, AC-3: no 24 hours have more accepted emails than the limit', () => {
     let fullDays = 0;

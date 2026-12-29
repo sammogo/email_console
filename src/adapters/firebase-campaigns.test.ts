@@ -39,6 +39,14 @@ const content = {
 };
 const created = { createdBy: 'owner@example.com', createdAt: new Date('2026-01-05T09:00:00.000Z') };
 const draft = { id: 'one', ...content, ...created };
+const rose: TemplatePicture = {
+  data: new Uint8Array([1]),
+  type: 'image/jpeg',
+  width: 10,
+  height: 10,
+  alt: 'A rose',
+  position: 'above',
+};
 
 beforeEach(() => vi.clearAllMocks());
 
@@ -112,14 +120,6 @@ it('EC-021: changes only the content, and only while it is a draft', async () =>
 
 it('EC-047 AC-6: adds a template, and in the same step chooses it only in a draft', async () => {
   const fields = { ...EMPTY_TEMPLATE, name: 'News', updatedAt: created.createdAt };
-  const rose: TemplatePicture = {
-    data: new Uint8Array([1]),
-    type: 'image/jpeg',
-    width: 10,
-    height: 10,
-    alt: 'A rose',
-    position: 'above',
-  };
   const add = () => store.addTemplate('one', { id: 'new', ...fields }, [rose]);
   const template = [
     ['set', 'templates/new', fields],
@@ -137,10 +137,50 @@ it('EC-047 AC-6: adds a template, and in the same step chooses it only in a draf
   }
 });
 
-it('EC-021 AC-6: deletes a draft, and does nothing when it is gone', async () => {
+it('EC-044 AC-2: makes the pictures equal to the list, only as the current attempt', async () => {
+  const save = (pictures: TemplatePicture[], attemptId = 'mine') =>
+    store.savePictures('one', attemptId, pictures);
+  const progress = { attemptId: 'mine', progressAt: 'time of the database' };
+  const tulip = { ...rose, alt: 'A tulip', data: new Uint8Array([2]) };
+  expect(await calls('preparing', () => save([rose, tulip]))).toEqual({
+    result: true,
+    done: [
+      read,
+      ['set', 'campaigns/one/pictures/1', { ...rose, data: { saved: rose.data } }],
+      ['set', 'campaigns/one/pictures/2', { ...tulip, data: { saved: tulip.data } }],
+      ['delete', 'campaigns/one/pictures/3'],
+      ['update', 'campaigns/one', progress],
+    ],
+  });
+  // Also without pictures, because a stopped attempt can have left some.
+  expect((await calls('preparing', () => save([]))).done).toEqual([
+    read,
+    ...[1, 2, 3].map((number) => ['delete', `campaigns/one/pictures/${number}`]),
+    ['update', 'campaigns/one', progress],
+  ]);
+  for (const status of [undefined, 'draft', 'running']) {
+    expect(await calls(status, () => save([rose]))).toEqual({ result: false, done: [read] });
+  }
+  const old = await calls('preparing', () => save([rose], 'old'));
+  expect(old).toEqual({ result: false, done: [read] });
+});
+
+it.each([
+  ['damaged-pictures', { problem: 'damaged-pictures' }],
+  [null, {}],
+  ['something new', {}],
+])('EC-044 AC-6: gets the problem of a campaign (%s)', async (problem, expected) => {
+  const data = () => ({ status: 'running', problem });
+  vi.mocked(getDocFromServer).mockResolvedValue({ id: 'one', data } as never);
+  const { problem: found } = (await store.getCampaign('one')) as { problem?: string };
+  expect(found === undefined ? {} : { problem: found }).toEqual(expected);
+});
+
+it('EC-021 AC-6: deletes a draft with leftover pictures, and does nothing when it is gone', async () => {
   expect((await calls('draft', () => store.removeDraft('one'))).done).toEqual([
     read,
     ['delete', 'campaigns/one'],
+    ...[1, 2, 3].map((number) => ['delete', `campaigns/one/pictures/${number}`]),
   ]);
   expect((await calls(undefined, () => store.removeDraft('one'))).done).toEqual([read]);
 });

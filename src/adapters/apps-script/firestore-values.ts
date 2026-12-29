@@ -22,11 +22,19 @@ export function toRest(value: FieldValue): RestValue {
   return { mapValue: { fields: toRestFields(value) } };
 }
 
-/** Firestore leaves out `fields` when there are none. */
-export const fromRestFields = (fields: RestFields = {}): Record<string, unknown> =>
-  Object.fromEntries(Object.entries(fields).map(([name, value]) => [name, fromRest(value)]));
+/** Reads base64, which is how Firestore sends bytes. */
+export type ReadBytes = (base64: string) => Uint8Array;
 
-export function fromRest(rest: RestValue): unknown {
+/** Firestore leaves out `fields` when there are none. */
+export const fromRestFields = (
+  fields: RestFields | undefined,
+  readBytes: ReadBytes,
+): Record<string, unknown> =>
+  Object.fromEntries(
+    Object.entries(fields ?? {}).map(([name, value]) => [name, fromRest(value, readBytes)]),
+  );
+
+export function fromRest(rest: RestValue, readBytes: ReadBytes): unknown {
   const [kind, value] = Object.entries(rest)[0]!;
   switch (kind) {
     case 'nullValue':
@@ -39,12 +47,16 @@ export function fromRest(rest: RestValue): unknown {
     case 'timestampValue':
       // It can have nanoseconds, and a Date drops everything after the milliseconds.
       return new Date(value as string);
+    case 'bytesValue':
+      return readBytes(value as string);
     case 'arrayValue':
-      return ((value as { values?: RestValue[] }).values ?? []).map(fromRest);
+      return ((value as { values?: RestValue[] }).values ?? []).map((one) =>
+        fromRest(one, readBytes),
+      );
     case 'mapValue':
-      return fromRestFields((value as { fields?: RestFields }).fields);
+      return fromRestFields((value as { fields?: RestFields }).fields, readBytes);
     default:
-      // The job must not continue with a value that it does not know. EC-044 adds the pictures.
+      // The job must not continue with a value that it does not know.
       throw new Error('Unknown kind of value.');
   }
 }

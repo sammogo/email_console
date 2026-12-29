@@ -8,6 +8,9 @@ interface AnyCampaign {
   createdAt: Date;
 }
 
+/** Why the cloud job sends nothing of a campaign. It saves this code, and removes it afterwards. */
+export type CampaignProblem = 'damaged-pictures';
+
 /** A campaign that was confirmed. Nobody can change its email or recipients any more. */
 export interface ConfirmedCampaign extends AnyCampaign {
   /** The cloud job finishes it, together with the result of the last email. */
@@ -19,6 +22,8 @@ export interface ConfirmedCampaign extends AnyCampaign {
   subject: string;
   confirmedBy: string;
   confirmedAt: Date;
+  /** Missing when there is none. */
+  problem?: CampaignProblem;
 }
 
 export type Campaign =

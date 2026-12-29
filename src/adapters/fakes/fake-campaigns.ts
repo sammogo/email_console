@@ -1,5 +1,5 @@
 import type { Clock } from '../../shared/clock.ts';
-import type { Campaign } from '../../modules/campaigns/campaigns.ts';
+import type { Campaign, CampaignProblem } from '../../modules/campaigns/campaigns.ts';
 import type { AttemptStore, FrozenContent, Recipient } from '../../modules/campaigns/confirm.ts';
 import type { CampaignCounts, CampaignStore } from '../../modules/campaigns/counts.ts';
 import type { Draft, DraftContent, DraftStore } from '../../modules/campaigns/drafts.ts';
@@ -19,6 +19,8 @@ interface Saved {
   progressAt: Date;
   frozen?: FrozenContent & { confirmedAt: Date };
   recipients: Map<string, SavedRecipient>;
+  pictures: TemplatePicture[];
+  problem?: CampaignProblem;
 }
 
 const STOPPED_AFTER = 5 * 60_000;
@@ -60,6 +62,16 @@ export class FakeCampaigns implements CampaignStore, DraftStore, AttemptStore {
     return saved.sort((a, b) => a.id.localeCompare(b.id));
   }
 
+  /** The campaign's own pictures, also those that a stopped attempt left there. */
+  pictures(id: string): TemplatePicture[] {
+    return this.#campaigns.get(id)?.pictures ?? [];
+  }
+
+  /** Does what the cloud job does when it cannot send a confirmed campaign. */
+  stopSending(id: string, problem: CampaignProblem): void {
+    this.#campaigns.get(id)!.problem = problem;
+  }
+
   /** Does what the cloud job does with the last result of a confirmed campaign. */
   endSending(id: string, counts: CampaignCounts): void {
     const saved = this.#campaigns.get(id)!;
@@ -87,6 +99,7 @@ export class FakeCampaigns implements CampaignStore, DraftStore, AttemptStore {
         attemptId: '',
         progressAt: new Date(0),
         recipients: new Map(),
+        pictures: [],
         ...saved,
         status: 'draft',
         draft: { ...draft, createdBy, createdAt },
@@ -192,6 +205,16 @@ export class FakeCampaigns implements CampaignStore, DraftStore, AttemptStore {
     });
   }
 
+  savePictures(id: string, attemptId: string, pictures: TemplatePicture[]): Promise<boolean> {
+    return this.#step(() => {
+      const saved = this.#attempt(id, attemptId);
+      if (!saved) return false;
+      saved.pictures = structuredClone(pictures);
+      saved.progressAt = this.#clock.now();
+      return true;
+    });
+  }
+
   finishAttempt(id: string, attemptId: string, content: FrozenContent): Promise<boolean> {
     return this.#step(() => {
       const saved = this.#attempt(id, attemptId);
@@ -233,12 +256,13 @@ export class FakeCampaigns implements CampaignStore, DraftStore, AttemptStore {
   }
 }
 
-function toCampaign({ draft, status, attemptId, frozen }: Saved): Campaign {
+function toCampaign({ draft, status, attemptId, frozen, problem }: Saved): Campaign {
   const shared = { id: draft.id, name: draft.name, createdAt: draft.createdAt };
   if (frozen && (status === 'running' || status === 'finished')) {
     const { counts, template, confirmedBy, confirmedAt } = frozen;
     const { subject } = template;
-    return { ...shared, status, attemptId, counts, subject, confirmedBy, confirmedAt };
+    const sent = { counts, subject, confirmedBy, confirmedAt, ...(problem && { problem }) };
+    return { ...shared, status, attemptId, ...sent };
   }
   return status === 'preparing' ? { ...shared, status, attemptId } : { ...shared, status: 'draft' };
 }

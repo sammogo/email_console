@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { EMPTY_DRAFT } from '../../modules/campaigns/drafts.ts';
 import { DailyLimitError, TemporarySendError } from '../../modules/sending/email-sender.ts';
+import { FakeAppsScript } from './fake-apps-script.ts';
 import { FakeCampaigns } from './fake-campaigns.ts';
 import { FakeClock } from './fake-clock.ts';
 import { FakeGmail } from './fake-gmail.ts';
@@ -28,7 +29,7 @@ describe('FakeCampaigns', () => {
     const campaigns = new FakeCampaigns();
     const created = { createdBy: 'owner@example.com', createdAt: new Date(0) };
     const draft = { ...EMPTY_DRAFT, ...created, id: 'one' };
-    expect(campaigns.recipients('one')).toEqual([]);
+    expect([campaigns.recipients('one'), campaigns.pictures('one')]).toEqual([[], []]);
     await campaigns.addDraft(draft);
     expect(await campaigns.startAttempt('one', 'a', () => true)).toBe('started');
     await expect(campaigns.addDraft(draft)).rejects.toThrow();
@@ -38,6 +39,19 @@ describe('FakeCampaigns', () => {
       campaigns.changeRecipients('one', 'a', { save: [], remove: ids });
     await expect(change(remove)).rejects.toThrow();
     expect(await change(remove.slice(1))).toBe(true);
+  });
+});
+
+describe('FakeAppsScript', () => {
+  it('EC-044: accepts only bytes as Apps Script has them', () => {
+    const { Utilities } = new FakeAppsScript();
+    expect(Utilities.base64Decode('AX+A/w==')).toEqual([1, 127, -128, -1]);
+    expect(() => Utilities.base64Decode('A?')).toThrow('Could not decode string.');
+    const blob = (data: unknown) => Utilities.newBlob(data as number[], 'image/jpeg', 'one');
+    expect(blob([-128, 127]).getBytes()).toEqual([-128, 127]);
+    for (const data of [[128], [-129], [0.5], new Uint8Array([1])]) {
+      expect(() => blob(data)).toThrow('Cannot convert to Byte[].');
+    }
   });
 });
 

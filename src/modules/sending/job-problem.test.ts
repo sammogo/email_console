@@ -37,8 +37,8 @@ const PROBLEMS: [JobProblem, string][] = [
   ],
   ['damaged-campaign', 'A running campaign is damaged, so nothing is sent for it.'],
   [
-    'campaign-with-pictures',
-    'A campaign has pictures, which this job cannot send yet. Its emails keep waiting.',
+    'damaged-pictures',
+    'A picture of a running campaign is missing or damaged. Its emails keep waiting.',
   ],
 ];
 

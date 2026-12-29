@@ -651,6 +651,42 @@ describe('EC-017: attempts to break the email', () => {
     });
   });
 
+  // One "&" in a web address needs 10 bytes, and one "“" needs 3 bytes.
+  it.each<[string, string]>([
+    ['quotes', '"'],
+    ['paragraphs of one quote', '"\n\n'],
+    ['short web addresses', 'http://a&&&& '],
+    ['paragraphs with a web address', 'http://a&&\n\n'],
+    ['letters of 3 bytes', '“'],
+    ['one long web address', '&'],
+  ])('EC-044: the largest template stays below 200 KB with %s', (name, repeated) => {
+    const start = name === 'one long web address' ? 'http://a' : '';
+    const picture: TemplatePicture = {
+      ...{ data: new Uint8Array([1]), type: 'image/jpeg', width: 1000, height: 1 },
+      ...{ alt: '"'.repeat(200), position: 'above' },
+    };
+    const { html, text } = built({
+      template: {
+        subject: '"'.repeat(150),
+        heading: '"'.repeat(150),
+        text: (start + repeated.repeat(10_000)).slice(0, 9_967) + '\n{{firstName}} {{lastName}}',
+        buttonLabel: '"'.repeat(50),
+        buttonUrl: `https://a.example/${'&'.repeat(1_982)}`,
+      },
+      pictures: [picture, picture, picture],
+      customer: { firstName: '"'.repeat(100), lastName: '"'.repeat(100) },
+      details: {
+        name: '"'.repeat(100),
+        address: '"'.repeat(500),
+        email: `${'&'.repeat(64)}@example.com`,
+        phone: '"'.repeat(50),
+      },
+    });
+    const bytes = (part: string) => new TextEncoder().encode(part).length;
+    // Together, although Google only says "the body".
+    expect(bytes(html) + bytes(text)).toBeLessThan(200_000);
+  });
+
   it('works without URL, which Apps Script does not have', () => {
     const expected = buildEmail(parts);
     vi.stubGlobal('URL', undefined);
