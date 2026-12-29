@@ -30,8 +30,20 @@ Use one simple command per Bash call, without `$(...)` or file redirection.
    - `VERDICT: FAIL`, a failing gate or files changed outside the role: record a failure.
 7. **Save.** Run `git add -A`, `git commit -m "<ID>: <title>"`, `git switch integration`, then `git merge --no-ff ticket/<ID> -m "Merge <ID>"`. Go back to step 1.
 
+## Several tickets at once
+The project owner wants up to three tickets built at the same time, and allowed pushing `integration` and the `ticket/` branches to GitHub for this. Never push `main` or use force.
+1. **Choose** approved tickets whose dependencies are all `done` and that change different parts of the app.
+2. **Give each ticket its own copy** of the project: `git worktree add .claude/worktrees/<ID> -b ticket/<ID> integration`, then `npm ci` inside it. The main folder stays on `integration`, and nobody edits files there.
+3. **Follow "For each ticket"** inside the copy. Every command and the `role` and `ticket` steps run there. Tell each agent the full path of its copy.
+4. **Full check:** after `VERDICT: PASS`, commit, run `git push -u origin ticket/<ID>`, then `node harness/bin/github-check.ts <ID>` in the background. It replaces your own `verify:full`, because GitHub runs the same checks on exactly this code. Then run `ticket -- pass <ID>`.
+5. **Merge** one ticket at a time. If another ticket was merged meanwhile, first run `git merge integration` in the copy, solve conflicts by keeping both changes, run `npm run verify`, and push again for a new full check when the merge changed code of this ticket.
+6. **Push `integration`** after each merge. GitHub then runs all browser tests, which also shows whether tickets fit together. A failure there comes before new tickets.
+7. Remove the copy with `git worktree remove .claude/worktrees/<ID>` when the ticket is merged.
+
+Use short, plain commands. Nobody is there to answer a question.
+
 ## Browser tests
-The project owner decided that each ticket runs only its own browser tests, to save time. Never ask an agent for `npm run verify:full` without a ticket ID, and never ask the Developer for it at all. The complete browser suite runs once in "Finish", and on GitHub after a push.
+The project owner decided that each ticket runs only its own browser tests, to save time. Never ask an agent for `npm run verify:full` without a ticket ID, and never ask the Developer for it at all. The complete browser suite runs on GitHub after each push of `integration`, and once in "Finish".
 
 ## Recording a failure
 Run `npm run ticket -- fail <ID> "<short, exact reason>"` and look at the new status.
@@ -59,7 +71,7 @@ If a Developer or QA agent shows that the ticket itself is wrong, do not count m
 If the answer would cost money, or change who gets an email or what happens to customer data, leave the ticket blocked and continue with the others.
 
 ## Never
-Push, deploy, send email or approve new tickets without the project owner's own message, change the gates, skip QA, or work around the safety check. Unblocking and correcting approved tickets need no message.
+Push anything except as described in "Several tickets at once", deploy, send email or approve new tickets without the project owner's own message, change the gates, skip QA, or work around the safety check. Unblocking and correcting approved tickets need no message.
 
 ## Finish
 Run `npm run verify:full` once without a ticket ID, so that all browser tests run. If an older one fails, find the ticket that broke it and have a Developer fix it before you report.
