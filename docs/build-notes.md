@@ -59,3 +59,5 @@ Points that agents noticed while building, to check before the first real use (E
 | EC-023 | "Review" in `CampaignEditor.tsx` only shows a placeholder. `reviewing` there is never reset, so replace it. |
 | EC-024 | The rules let the panel change only drafts, and the campaign list shows only drafts. Add the status changes and the other statuses. |
 | All that select customers | Change a selection only through `useSelection()`. While `isReading` is true, everything that uses the selection must wait. |
+| EC-024 | Save exactly the `Review` that the owner saw (`src/modules/campaigns/review.ts`), and call `checkReview()` again when confirming. When the draft, its template or its recipients changed on another device after the review, save nothing and show the new review. |
+| EC-038 | Saving the largest template together with a new campaign that has 1,500 selected customers is proven only in the emulator. Try it once on the real database. |
