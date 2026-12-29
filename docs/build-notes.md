@@ -82,3 +82,7 @@ Points that agents noticed while building, to check before the first real use (E
 | EC-032 | `saveOutcome()` in `save-outcome.ts` sets `finished` without looking at the current status. Protect "paused" and "cancelled" there. Old "sending" entries are closed only in running campaigns, so also close those of paused and cancelled ones. |
 | EC-044 | A confirmed campaign has `pictureCount`. The job refuses a campaign with pictures in `readCampaign()` (`job-campaign.ts`), and everybody keeps waiting. Replace that refusal and the empty `pictures` list in `#sendTo()`. |
 | EC-031 | No reason is saved for "failed" and "uncertain", but AC-3 of EC-031 must show one. Save a short code for it in `saveOutcome()`, never Google's text. |
+| EC-030 | Test emails use the same `SendLimit` (`src/modules/sending/send-limit.ts`): `open()` once in a run, then `isReached()`, `start()`, `handOver()`, and `settle()` or `giveBack()`. `run()` opens it only when there is a healthy campaign, so also open it for a waiting test. |
+| EC-032 | Add "paused" and "cancelled" to `src/modules/sending/has-sent-before.ts`. Otherwise a lost `worker/state` could be taken for the very first run, and more emails than the limit could be sent. |
+| EC-035, EC-046 | A backup without `worker/state` makes sending pause for 24 hours once after restoring finished campaigns. That is safe. Tell the owner. |
+| EC-038 | If `worker/state` holds a kind of value the job does not know, every run fails until that record is deleted by hand in the Firebase console. The job itself never writes such a value. |
