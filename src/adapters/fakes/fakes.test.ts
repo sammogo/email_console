@@ -59,6 +59,18 @@ describe('FakeJobDatabase', () => {
       { status: 'waiting' },
       { status: 'waiting' },
     ]);
+    database.remove('a/b/c/3');
+    expect(database.read(['a/b/c/3'])).toEqual([undefined]);
+    expect(database.list('a/b/c')).toEqual([{ status: 'sent' }, { status: 'waiting' }]);
+  });
+
+  it('EC-028: finds a time and everything later, and no other kind of value', () => {
+    const database = new FakeJobDatabase(new FakeClock());
+    [new Date(999), new Date(1000), new Date(1001), 1002, 'later'].forEach((at, index) =>
+      database.put(`a/${index}`, { at }),
+    );
+    const query = { collection: 'a', field: 'at', from: new Date(1000), limit: 9 };
+    expect(database.find(query).map(({ path }) => path)).toEqual(['a/1', 'a/2']);
   });
 
   it('EC-027: saves all changes or none, and only with the right times', () => {

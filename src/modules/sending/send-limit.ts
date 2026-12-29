@@ -25,7 +25,7 @@ export interface LimitServices {
 }
 
 export type StartResult =
-  | { status: 'started'; updateTime: string; sendingAt: Date }
+  | { status: 'started'; updateTime: string }
   /** Certainly not saved: the record was changed meanwhile, or there is no place left. */
   | { status: 'not-started' };
 
@@ -58,26 +58,26 @@ export class SendLimit {
   }
 
   /**
-   * Takes a place and saves `data` with the time as `sendingAt`, in one step. Only after "started"
-   * may the email be sent. An error can leave a place taken that nobody uses, but never the reverse.
+   * Takes a place and saves `data` in one step. Only after "started" may the email be sent. An error
+   * can leave a place taken that nobody uses, but never the reverse. This can take several tries, so
+   * the caller must know how old its own checks are.
    */
   start({ path, updateTime }: HeldRecord, data: Fields): StartResult {
-    const { database, clock } = this.#services;
     for (let tries = 0; tries < START_TRIES; tries++) {
       // Usually only the places were changed, and then she keeps her turn.
       const isChanged = tries > 0 && this.#read([path])[0]?.updateTime !== updateTime;
       if (isChanged || this.isReached()) return { status: 'not-started' };
-      const sendingAt = clock.now();
-      const sentAt = [...this.#recent(), new Date(sendingAt.getTime() + LONGEST_RUN)];
-      const result = database.save([
-        { path, updateTime, data: { ...data, sendingAt } },
+      // The time of this try, so that the place is never free too early.
+      const sentAt = [...this.#recent(), new Date(this.#now() + LONGEST_RUN)];
+      const result = this.#services.database.save([
+        { path, updateTime, data },
         { path: STATE, updateTime: this.#updateTime, data: { sentAt } },
       ]);
       if (result.status === 'saved') {
         this.#sentAt = sentAt;
         this.#updateTime = result.updateTimes[1];
         this.#gmailLeft -= 1;
-        return { status: 'started', updateTime: result.updateTimes[0]!, sendingAt };
+        return { status: 'started', updateTime: result.updateTimes[0]! };
       }
     }
     throw new JobError('places-not-saved');
@@ -105,7 +105,7 @@ export class SendLimit {
 
   /** Brings the limit and the places up to date, and returns the other records. */
   #read(paths: string[]): (StoredRecord | undefined)[] {
-    const [setting, state, ...others] = this.#services.database.read([SETTING, STATE, ...paths]);
+    const [setting, state, ...others] = this.#readRecords([SETTING, STATE, ...paths]);
     this.#limit = limitIn(setting);
     const sentAt = this.#timesIn(state);
     if (sentAt) {
@@ -115,6 +115,16 @@ export class SendLimit {
       this.#startAgain(state);
     }
     return others;
+  }
+
+  /** A record that cannot be read concerns all recipients here, so it must end the run. */
+  #readRecords(paths: string[]): (StoredRecord | undefined)[] {
+    try {
+      return this.#services.database.read(paths);
+    } catch (error) {
+      const isDamaged = error instanceof JobError && error.problem === 'damaged-record';
+      throw isDamaged ? new JobError('damaged-limit') : error;
+    }
   }
 
   /** Nothing when the state is missing or damaged. */

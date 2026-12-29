@@ -45,6 +45,11 @@ export class FakeJobDatabase implements JobDatabase {
     this.#records.set(path, { path, updateTime, data: structuredClone(data) });
   }
 
+  /** Deletes a record, as only the panel can do. */
+  remove(path: string): void {
+    this.#records.delete(path);
+  }
+
   /** What is saved now, or undefined. */
   data(path: string): Record<string, unknown> | undefined {
     return structuredClone(this.#records.get(path)?.data);
@@ -74,9 +79,13 @@ export class FakeJobDatabase implements JobDatabase {
     };
   }
 
-  find({ collection, field, is, limit }: RecordQuery): StoredRecord[] {
+  find({ collection, field, limit, ...condition }: RecordQuery): StoredRecord[] {
+    const fits = (value: unknown) =>
+      'from' in condition
+        ? value instanceof Date && value >= condition.from
+        : value === condition.is;
     const found = this.#in(collection)
-      .filter(({ data }) => data[field] === is)
+      .filter(({ data }) => fits(data[field]))
       .slice(0, limit);
     this.reads += Math.max(1, found.length);
     return structuredClone(found);

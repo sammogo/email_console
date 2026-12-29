@@ -15,8 +15,22 @@ describe('runQueue', () => {
   it('EC-026, AC-1: looks for running campaigns in the project, and sends nothing without one', () => {
     const apps = new FakeAppsScript();
     expect(runQueue(apps)).toEqual({ sent: 0 });
-    expect(apps.requests).toHaveLength(1);
-    const { url, options } = apps.requests[0]!;
+    expect(apps.requests).toHaveLength(2);
+    // EC-028: first the open requests to unsubscribe.
+    expect(JSON.parse(apps.requests[0]!.options.payload)).toEqual({
+      structuredQuery: {
+        from: [{ collectionId: 'unsubscribes' }],
+        where: {
+          fieldFilter: {
+            field: { fieldPath: '`applied`' },
+            op: 'EQUAL',
+            value: { booleanValue: false },
+          },
+        },
+        limit: 50,
+      },
+    });
+    const { url, options } = apps.requests[1]!;
     expect(url).toBe(
       'https://firestore.googleapis.com/v1/projects/demo-example-shop/databases/(default)/documents:runQuery',
     );
@@ -42,7 +56,8 @@ describe('runQueue', () => {
     const apps = new FakeAppsScript();
     const clock = new FakeClock();
     const updateTime = '2026-01-05T08:00:00.123456Z';
-    const root = 'projects/demo-example-shop/databases/(default)/documents/campaigns/one';
+    const documents = 'projects/demo-example-shop/databases/(default)/documents';
+    const root = `${documents}/campaigns/one`;
     const campaign = toRestFields({
       confirmedAt: clock.now(),
       template: { ...EMPTY_TEMPLATE, subject: 'Hello', text: 'Hi {{firstName}}' },
@@ -52,24 +67,31 @@ describe('runQueue', () => {
     });
     const names = { firstName: 'Ana', lastName: '' };
     const ana = { ...names, email: 'ana@example.com', linkCode: 'code1', attempts: 0 };
+    apps.answer([]);
     apps.answer([{ document: { name: root, updateTime, fields: campaign } }]);
     apps.answer([]);
-    const documents = 'projects/demo-example-shop/databases/(default)/documents';
     const state = `${documents}/worker/state`;
-    const fields = toRestFields({ sentAt: [] });
     apps.answer([
-      { found: { name: state, updateTime, fields } },
+      { found: { name: state, updateTime, fields: toRestFields({ sentAt: [] }) } },
       { missing: `${documents}/settings/sending` },
     ]);
     const name = `${root}/recipients/ana`;
     apps.answer([{ document: { name, updateTime, fields: toRestFields(ana) } }]);
+    // EC-028: no request is open.
+    apps.answer([]);
+    const fields = toRestFields({ linkCode: 'code1' });
+    apps.answer([
+      { found: { name: `${documents}/customers/ana`, updateTime, fields } },
+      { missing: `${documents}/suppressions/ana` },
+      { missing: `${documents}/unsubscribes/code1` },
+    ]);
     apps.answer({ writeResults: [{ updateTime }, { updateTime }] });
     apps.answer({ writeResults: [{ updateTime }, { updateTime }] });
     expect(runQueue(apps, clock)).toEqual({ sent: 1 });
     expect(apps.emails).toMatchObject([{ to: 'ana@example.com', name: 'Shop', subject: 'Hello' }]);
     expect(apps.emails[0]!.body).toContain('https://shop.example.com/unsubscribe#code1');
-    expect(apps.requests).toHaveLength(6);
-    const saved = JSON.parse(apps.requests[4]!.options.payload) as { writes: unknown[] };
+    expect(apps.requests).toHaveLength(9);
+    const saved = JSON.parse(apps.requests[7]!.options.payload) as { writes: unknown[] };
     expect(saved.writes).toMatchObject([
       {
         update: {
@@ -110,7 +132,7 @@ describe('runQueue', () => {
       });
       expect(runQueue(apps)).toEqual({ sent: 0 });
       expect(calls).toEqual(busy ? ['try for 0 ms'] : ['try for 0 ms', 'release']);
-      expect(apps.requests).toHaveLength(busy ? 0 : 1);
+      expect(apps.requests).toHaveLength(busy ? 0 : 2);
     },
   );
 
