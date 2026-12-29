@@ -45,7 +45,7 @@ export class FakeJobDatabase implements JobDatabase {
     this.#records.set(path, { path, updateTime, data: structuredClone(data) });
   }
 
-  /** Deletes a record, as only the panel can do. */
+  /** Deletes a record without any checks, as the panel does. */
   remove(path: string): void {
     this.#records.delete(path);
   }
@@ -72,9 +72,9 @@ export class FakeJobDatabase implements JobDatabase {
       find: (query) =>
         watched({ kind: 'find', paths: [query.collection], changes: [] }, () => this.find(query)),
       read: (paths) => watched({ kind: 'read', paths, changes: [] }, () => this.read(paths)),
-      save: (changes) => {
-        const paths = changes.map(({ path }) => path);
-        return watched({ kind: 'save', paths, changes }, () => this.save(changes));
+      save: (changes, removed = []) => {
+        const paths = [...changes.map(({ path }) => path), ...removed];
+        return watched({ kind: 'save', paths, changes }, () => this.save(changes, removed));
       },
     };
   }
@@ -96,11 +96,12 @@ export class FakeJobDatabase implements JobDatabase {
     return paths.map((path) => structuredClone(this.#records.get(path)));
   }
 
-  save(changes: RecordChange[]): SaveResult {
+  save(changes: RecordChange[], removed: string[] = []): SaveResult {
     const isAsRead = ({ path, updateTime }: RecordChange) =>
       this.#records.get(path)?.updateTime === updateTime;
     if (!changes.every(isAsRead)) return { status: 'changed' };
     for (const { path, data } of changes) this.put(path, { ...this.data(path), ...data });
+    for (const path of removed) this.#records.delete(path);
     this.writes += changes.length;
     const updateTimes = changes.map(({ path }) => this.#records.get(path)!.updateTime);
     return { status: 'saved', updateTimes };

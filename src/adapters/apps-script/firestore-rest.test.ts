@@ -290,6 +290,24 @@ describe('save', () => {
     });
   });
 
+  it('EC-030: deletes records in the same step, and returns only the times of the changes', () => {
+    const { apps, database, lastBody } = setUp();
+    apps.answer({ writeResults: [{ updateTime: LATER }, {}, {}], commitTime: LATER });
+    expect(database.save([change], ['a/1', 'a/2'])).toEqual({
+      status: 'saved',
+      updateTimes: [LATER],
+    });
+    const { writes } = lastBody() as { writes: unknown[] };
+    expect(writes).toHaveLength(3);
+    expect(writes[0]).toMatchObject({ currentDocument: { updateTime: TIME } });
+    expect(writes.slice(1)).toEqual([{ delete: `${ROOT}/a/1` }, { delete: `${ROOT}/a/2` }]);
+    // One result is missing, so nobody knows what was done.
+    apps.answer({ writeResults: [{ updateTime: LATER }, {}] });
+    expect(() => database.save([change], ['a/1', 'a/2'])).toThrow(
+      expect.objectContaining({ problem: 'maybe-saved' }),
+    );
+  });
+
   it.each([
     [400, 'FAILED_PRECONDITION'],
     [409, 'ALREADY_EXISTS'],

@@ -8,19 +8,30 @@ const LIST = '#/templates';
 /** Leaves this page for good, so that the Back button does not return to an old form. */
 const backToList = () => window.location.replace(LIST);
 
-interface NewProps {
+interface Props {
   services: EditorServices;
+  /** The address of the signed-in owner. */
+  account: string;
+}
+
+interface NewProps extends Props {
   /** An example to start from. Without it, the fields are empty. */
   start?: TemplateContent;
 }
 
-export function NewTemplatePage({ services, start = EMPTY_TEMPLATE }: NewProps) {
+export function NewTemplatePage({ services, account, start = EMPTY_TEMPLATE }: NewProps) {
   return (
-    <TemplateEditor services={services} start={start} onSaved={backToList} cancelAddress={LIST} />
+    <TemplateEditor
+      services={services}
+      account={account}
+      start={start}
+      onSaved={backToList}
+      cancelAddress={LIST}
+    />
   );
 }
 
-export function EditTemplatePage({ services, id }: { services: EditorServices; id: string }) {
+export function EditTemplatePage({ services, account, id }: Props & { id: string }) {
   const { templates } = services;
   const { outcome, retry } = useTask(
     useCallback(() => templates.getWithPictures(id), [templates, id]),
@@ -29,6 +40,7 @@ export function EditTemplatePage({ services, id }: { services: EditorServices; i
   return outcome.value ? (
     <TemplateEditor
       services={services}
+      account={account}
       id={id}
       start={outcome.value.template}
       startPictures={outcome.value.pictures}

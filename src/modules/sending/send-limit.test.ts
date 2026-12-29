@@ -361,6 +361,39 @@ describe('EC-043: the chosen account', () => {
   });
 });
 
+describe('EC-030: what a test email needs', () => {
+  const APPROVAL = 'allowedUsers/owner@example.com';
+
+  it.each([
+    [true, 'started'],
+    [false, 'not-started'],
+  ])('a new try needs the required record (there: %s)', (isThere, status) => {
+    const world = setUp(5, []);
+    world.store.put(APPROVAL, {});
+    const limit = world.open();
+    const ana = world.record(ANA);
+    world.store.put('worker/state', { sentAt: times(1) });
+    if (!isThere) world.store.remove(APPROVAL);
+    expect(limit.start(ana, { status: 'sending' }, [APPROVAL]).status).toBe(status);
+    expect(world.store.data(ANA)).toEqual({ status: isThere ? 'sending' : 'waiting' });
+    expect(world.sentTimes()).toHaveLength(isThere ? 2 : 1);
+  });
+
+  it('only the chosen account can be full', () => {
+    const world = setUp(1, times(1));
+    expect(world.open().isFull()).toBe(true);
+    world.choose('other-id');
+    const other = world.open();
+    expect([other.isFull(), other.isReached()]).toEqual([false, true]);
+    expect(setUp(1, []).open().isFull()).toBe(false);
+    expect(
+      setUp(1, [])
+        .open(() => 0)
+        .isFull(),
+    ).toBe(true);
+  });
+});
+
 describe('EC-029: a missing or damaged state', () => {
   const addCampaign = ({ store }: World, status: string, counts: unknown = newCounts(2)) =>
     store.put('campaigns/one', { status, counts });
@@ -370,13 +403,26 @@ describe('EC-029: a missing or damaged state', () => {
     addCampaign(world, 'running', { ...newCounts(3), skipped: 1 });
     const limit = world.open();
     expect(world.sentTimes()).toEqual([]);
-    // The setting, the state, the chosen account, the finished and the running campaigns, and who is
-    // "sending".
-    expect([world.store.reads, world.store.writes]).toEqual([6, 1]);
+    // The setting, the state, the chosen account, the finished campaigns, the tests with 4 kinds of
+    // status, the running campaigns, and who is "sending".
+    expect([world.store.reads, world.store.writes]).toEqual([10, 1]);
     expect(limit.start(world.record(ANA), {}).status).toBe('started');
     // It did not have to read again.
-    expect(world.store.reads).toBe(7);
+    expect(world.store.reads).toBe(11);
     expect(world.sentTimes()).toEqual([world.at(6)]);
+  });
+
+  it.each([
+    ['sending', true],
+    ['sent', true],
+    ['uncertain', true],
+    ['failed', true],
+    ['waiting', false],
+  ])('EC-030: a test that is "%s" shows that an email may have left: %s', (status, expected) => {
+    const world = setUp(2);
+    world.store.put('testEmails/one', { status });
+    expect(problemOf(() => world.open())).toBe(expected ? 'lost-places' : undefined);
+    expect(world.sentTimes()).toHaveLength(expected ? 400 : 0);
   });
 
   /** Fails unless nothing can be sent for 24 hours, and then everything works again. */

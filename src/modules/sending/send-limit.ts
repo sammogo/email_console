@@ -59,20 +59,29 @@ export class SendLimit {
   }
 
   isReached(): boolean {
+    return !this.#isChosen || this.isFull();
+  }
+
+  /** Whether this account is the chosen one, and must wait until it may send more. */
+  isFull(): boolean {
     // Written like this, a strange answer of Gmail also means that nothing is left.
     const isEmpty = !(this.#gmailLeft >= 1);
-    return !this.#isChosen || isEmpty || this.#recent().length >= this.#limit;
+    return this.#isChosen && (isEmpty || this.#recent().length >= this.#limit);
   }
 
   /**
    * Takes a place and saves `data` in one step. Only after "started" may the email be sent. An error
    * can leave a place taken that nobody uses, but never the reverse. This can take several tries, so
-   * the caller must know how old its own checks are.
+   * the caller must know how old its own checks are. Every new try needs the records in `required`.
    */
-  start({ path, updateTime }: HeldRecord, data: Fields): StartResult {
+  start(
+    { path, updateTime }: HeldRecord,
+    data: Fields,
+    required: readonly string[] = [],
+  ): StartResult {
     for (let tries = 0; tries < START_TRIES; tries++) {
       // Usually only the places were changed, and then she keeps her turn.
-      const isChanged = tries > 0 && this.#read([path])[0]?.updateTime !== updateTime;
+      const isChanged = tries > 0 && !this.#isAsBefore(path, updateTime, required);
       if (isChanged || this.isReached()) return { status: 'not-started' };
       // The time of this try, so that the place is never free too early.
       const sentAt = [...this.#recent(), new Date(this.#now() + LONGEST_RUN)];
@@ -108,6 +117,11 @@ export class SendLimit {
       this.#sentAt = sentAt;
       this.#updateTime = result.updateTimes[0];
     }
+  }
+
+  #isAsBefore(path: string, updateTime: string, required: readonly string[]): boolean {
+    const [record, ...others] = this.#read([path, ...required]);
+    return record?.updateTime === updateTime && others.every((other) => other !== undefined);
   }
 
   /** Brings the choice, the limit and the places up to date, and returns the other records. */

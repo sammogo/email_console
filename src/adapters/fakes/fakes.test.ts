@@ -1,11 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { EMPTY_DRAFT } from '../../modules/campaigns/drafts.ts';
 import { DailyLimitError, TemporarySendError } from '../../modules/sending/email-sender.ts';
+import type { NewTestEmail } from '../../modules/sending/test-email.ts';
 import { FakeAppsScript } from './fake-apps-script.ts';
 import { FakeCampaigns } from './fake-campaigns.ts';
 import { FakeClock } from './fake-clock.ts';
 import { FakeGmail } from './fake-gmail.ts';
 import { FakeJobDatabase } from './fake-job-database.ts';
+import { FakeTestEmails } from './fake-test-emails.ts';
 
 const email = {
   to: 'ana@example.com',
@@ -39,6 +41,24 @@ describe('FakeCampaigns', () => {
       campaigns.changeRecipients('one', 'a', { save: [], remove: ids });
     await expect(change(remove)).rejects.toThrow();
     expect(await change(remove.slice(1))).toBe(true);
+  });
+});
+
+describe('FakeTestEmails', () => {
+  it('EC-030: tells only who watches the changed test', async () => {
+    const testEmails = new FakeTestEmails();
+    const test = { status: 'waiting' } as NewTestEmail;
+    const seen: unknown[] = [];
+    for (const content of ['a', 'b']) {
+      const id = await testEmails.request(content, test, []);
+      testEmails.watch(id, ({ status }) => seen.push([id, status]), vi.fn());
+    }
+    testEmails.change('a-1', { status: 'sent' });
+    expect(seen).toEqual([
+      ['a-1', 'waiting'],
+      ['b-1', 'waiting'],
+      ['a-1', 'sent'],
+    ]);
   });
 });
 
@@ -118,6 +138,21 @@ describe('FakeJobDatabase', () => {
     expect(database.save([change])).toEqual({ status: 'changed' });
     expect(database.data('a/1')).toEqual({ x: 1, y: 2 });
     expect(database.writes).toBe(2);
+  });
+
+  it('EC-030: deletes records only together with the changes', () => {
+    const database = new FakeJobDatabase(new FakeClock());
+    database.put('a/1', { x: 1 });
+    database.put('a/2', { x: 2 });
+    const change = { path: 'a/1', updateTime: 'old', data: { x: 3 } };
+    expect(database.save([change], ['a/2', 'a/9'])).toEqual({ status: 'changed' });
+    expect(database.data('a/2')).toEqual({ x: 2 });
+    const { updateTime } = database.read(['a/1'])[0]!;
+    expect(database.save([{ ...change, updateTime }], ['a/2', 'a/9'])).toMatchObject({
+      status: 'saved',
+      updateTimes: [expect.any(String)],
+    });
+    expect(database.list('a')).toEqual([{ x: 3 }]);
   });
 
   it('EC-027: can fail before a step, and lose its answer', () => {

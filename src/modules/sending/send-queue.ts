@@ -13,22 +13,36 @@
  *
  * The same check reads which account the owner chose. Every copy of the job applies requests, ends
  * old "sending" entries and reports itself, but only the copy of the chosen account sends.
+ *
+ * The tests that the owner asked for come before all campaigns, in the same steps. Their own last
+ * check is that the address belongs to somebody who may use the panel.
  */
 import type { Clock } from '../../shared/clock.ts';
 import type { TemplatePicture } from '../templates/pictures.ts';
 import { applyRequests } from './apply-requests.ts';
 import { buildEmail } from './build-email.ts';
-import { picturesOf } from './campaign-pictures.ts';
+import { picturesOf, readPictures } from './campaign-pictures.ts';
 import { checkBeforeEmail } from './check-before-email.ts';
 import type { EmailMessage, EmailSender } from './email-sender.ts';
 import { handOver, type SendResult } from './hand-over.ts';
-import { readCampaign, readRecipient, type HeldRecord, type JobCampaign } from './job-campaign.ts';
+import { readCampaign, readRecipient, type JobCampaign } from './job-campaign.ts';
 import type { JobDatabase, StoredRecord } from './job-database.ts';
 import { JobError, type JobProblem } from './job-problem.ts';
+import {
+  approvalOf,
+  checkBeforeTest,
+  endTest,
+  findTests,
+  readTestEmail,
+  saveDelay,
+  saveTestOutcome,
+  STOPPED,
+} from './job-test-email.ts';
 import { OpenRequests } from './open-requests.ts';
 import { reportAccount, type OwnAccount } from './own-account.ts';
 import { saveOutcome, type Outcome } from './save-outcome.ts';
 import { SendLimit } from './send-limit.ts';
+import type { TestFailure } from './test-status.ts';
 
 export interface QueueServices {
   database: JobDatabase;
@@ -54,6 +68,9 @@ const MAX_TROUBLES = 3;
 const BATCH = 20;
 const MAX_CAMPAIGNS = 100;
 
+/** What can become of an email after it was started. */
+type SentOutcome = Exclude<Outcome, { status: 'skipped' }>;
+
 /** These concern only one campaign or recipient. Any other problem ends the whole run. */
 const LOCAL_PROBLEMS: JobProblem[] = [
   'refused-request',
@@ -69,7 +86,7 @@ const OUTCOMES = {
   failed: { status: 'failed', reason: 'refused-by-gmail' },
   temporary: { status: 'failed', reason: 'tried-3-times' },
   uncertain: { status: 'uncertain', reason: 'unknown-answer' },
-} satisfies Partial<Record<SendResult, Outcome>>;
+} satisfies Partial<Record<SendResult, SentOutcome>>;
 
 /**
  * One run of the job. When one campaign has a problem, the others still get their turn. The first
@@ -121,8 +138,75 @@ class QueueRun {
     // This comes first for all campaigns, because sending can end the run at any time. When it fails
     // for a campaign, the results of new emails could not be saved either, so none are sent.
     const healthy = campaigns.filter((campaign) => this.#attempt(() => this.#closeOld(campaign)));
-    if (healthy.length > 0) this.#limit.open();
+    const tests = this.#attempt(() => findTests(this.#services.database)) ?? [];
+    const waiting = this.#attempt(() => this.#closeOldTests(tests)) ?? [];
+    if (healthy.length > 0 || waiting.length > 0) this.#limit.open();
+    for (const test of waiting) this.#attempt(() => this.#handleTest(test));
     for (const campaign of healthy) this.#attempt(() => this.#sendWaiting(campaign));
+    if (tests.length > 0) this.#endTests();
+  }
+
+  /** The same as closeOld(). Returns the tests that are waiting, oldest first. */
+  #closeOldTests(tests: StoredRecord[]): StoredRecord[] {
+    const having = (status: string) => tests.filter(({ data }) => data['status'] === status);
+    for (const test of having('sending')) {
+      if (this.#now() - sendingSince(test) > UNCERTAIN_AFTER) {
+        saveTestOutcome(this.#services.database, test, STOPPED);
+      }
+    }
+    return having('waiting').sort((a, b) => requestedAt(a) - requestedAt(b));
+  }
+
+  #handleTest(test: StoredRecord): void {
+    if (this.#isLimitReached || this.#limit.isFull()) saveDelay(this.#services.database, test);
+    else if (!this.#isOver()) this.#sendTest(test);
+  }
+
+  /** The same steps as for a recipient. One that can never be sent gets a final status at once. */
+  #sendTest(record: StoredRecord): void {
+    const { database, clock, siteAddress, account } = this.#services;
+    const fail = (reason: TestFailure) =>
+      saveTestOutcome(database, record, { status: 'failed', reason });
+    const test = readTestEmail(record);
+    if (!test) return fail('cannot-be-built');
+    const { path } = record;
+    const { template, details, customer, pictureCount, attempts } = test;
+    const pictures = pictureCount === 0 ? [] : readPictures(database, { path, pictureCount });
+    if (!pictures) return fail('damaged-pictures');
+    const built = buildEmail({ template, details, siteAddress, customer, pictures });
+    if (built.status === 'refused') return fail('cannot-be-built');
+    const email = { ...built.email, subject: `[Test] ${built.email.subject}` };
+    // Read before checking and saving, as for a recipient.
+    const sendingAt = clock.now();
+    const check = checkBeforeTest(this.#services, email.to);
+    if (check === 'not-approved') return fail(check);
+    if (check === 'not-chosen') {
+      this.#isReplaced = true;
+      return;
+    }
+    const data = { status: 'sending', attempts: attempts + 1, sendingAt, senderId: account!.id };
+    const started = this.#limit.start(record, data, [approvalOf(email.to)]);
+    if (started.status !== 'started') return;
+    const sending = { ...record, updateTime: started.updateTime };
+    this.#handOver({ email, attempts, sendingAt }, (outcome) =>
+      saveTestOutcome(database, sending, outcome, this.#isLimitReached),
+    );
+  }
+
+  /**
+   * Deletes the pictures of tests that have their final status, with one try for each in a run. It
+   * comes after all emails, so a problem here never stops one. The next run tries again.
+   */
+  #endTests(): void {
+    const { database } = this.#services;
+    try {
+      for (const test of findTests(database)) {
+        if (this.#isLate()) return;
+        this.#attempt(() => endTest(database, test));
+      }
+    } catch (error) {
+      this.#problem ??= error as Error;
+    }
   }
 
   /**
@@ -143,8 +227,7 @@ class QueueRun {
   #closeOld(campaign: JobCampaign): true {
     for (const recipient of this.#find(`${campaign.path}/recipients`, 'sending', BATCH)) {
       if (this.#now() - sendingSince(recipient) > UNCERTAIN_AFTER) {
-        const outcome: Outcome = { status: 'uncertain', reason: 'run-stopped' };
-        saveOutcome(this.#services.database, campaign, recipient, outcome);
+        saveOutcome(this.#services.database, campaign, recipient, STOPPED);
       }
     }
     return true;
@@ -219,30 +302,31 @@ class QueueRun {
     // Without this, another run may be sending to her right now.
     if (started?.status !== 'started') return false;
     const sending = { path: recipient.path, updateTime: started.updateTime };
-    return this.#handOver(campaign, sending, { email: built.email, attempts, sendingAt });
+    return this.#handOver({ email: built.email, attempts, sendingAt }, (outcome) =>
+      saveOutcome(database, campaign, sending, outcome),
+    );
   }
 
+  /** Returns whether the result is final. `save` must save it for the record that was started. */
   #handOver(
-    campaign: JobCampaign,
-    recipient: HeldRecord,
     { email, attempts, sendingAt }: { email: EmailMessage; attempts: number; sendingAt: Date },
+    save: (outcome: SentOutcome) => void,
   ): boolean {
-    const { database, gmail } = this.#services;
+    const { gmail } = this.#services;
     const isLate = this.#now() - sendingAt.getTime() >= LATEST_HAND_OVER;
     const result = isLate ? 'too-late' : handOver(gmail, email);
     if (result === 'sent') this.#sent += 1;
     if (result === 'limit-reached') this.#isLimitReached = true;
     if (result === 'too-late' || result === 'limit-reached') {
       // Certainly not sent, and not her fault.
-      saveOutcome(database, campaign, recipient, { status: 'waiting', attempts });
+      save({ status: 'waiting', attempts });
       this.#limit.giveBack();
       return false;
     }
     this.#limit.settle();
     this.#troubles = result === 'temporary' || result === 'uncertain' ? this.#troubles + 1 : 0;
     const isAgain = result === 'temporary' && attempts + 1 < MAX_ATTEMPTS;
-    const outcome: Outcome = isAgain ? { status: 'waiting' } : OUTCOMES[result];
-    saveOutcome(database, campaign, recipient, outcome);
+    save(isAgain ? { status: 'waiting' } : OUTCOMES[result]);
     return !isAgain;
   }
 
@@ -263,11 +347,12 @@ class QueueRun {
   }
 
   #isOver(): boolean {
-    const isLate = this.#now() - this.#startedAt >= LAST_START;
     const isFull = this.#isLimitReached || this.#limit.isReached();
     const isStopped = this.#isUnclear || this.#isReplaced;
-    return isLate || isFull || isStopped || this.#troubles >= MAX_TROUBLES;
+    return this.#isLate() || isFull || isStopped || this.#troubles >= MAX_TROUBLES;
   }
+
+  #isLate = (): boolean => this.#now() - this.#startedAt >= LAST_START;
 
   #now(): number {
     return this.#services.clock.now().getTime();
@@ -277,3 +362,7 @@ class QueueRun {
 /** A damaged time must not keep her "sending" for ever. The database knows the time of the change. */
 const sendingSince = ({ data: { sendingAt }, updateTime }: StoredRecord): number =>
   sendingAt instanceof Date ? sendingAt.getTime() : Date.parse(updateTime);
+
+/** A damaged test comes first, and gets its final status. */
+const requestedAt = ({ data }: StoredRecord): number =>
+  data['requestedAt'] instanceof Date ? data['requestedAt'].getTime() : 0;

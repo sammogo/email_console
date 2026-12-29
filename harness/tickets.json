@@ -957,7 +957,7 @@
     ]
   },
   "EC-030": {
-    "status": "in_progress",
+    "status": "qa",
     "failures": 0,
     "ticketHash": "092fdb3eb01e8a7600a5d3ef6ef02838d54434702c9a910161b4f9b89fa8cbd0",
     "history": [
@@ -970,6 +970,11 @@
         "at": "2026-12-29T15:44:32.688Z",
         "status": "in_progress",
         "note": "Work started."
+      },
+      {
+        "at": "2026-12-29T16:29:55.469Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code 407afa9a5fc7."
       }
     ]
   },

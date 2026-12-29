@@ -38,13 +38,13 @@ const NEW_ID = '01'.repeat(16);
 
 const openNew = () => {
   const services = fakeServices();
-  render(<NewTemplatePage services={services} />);
+  render(<NewTemplatePage services={services} account="owner@example.com" />);
   return services;
 };
 const openSpring = async () => {
   const services = fakeServices();
   await createTemplate(services, 'one', spring);
-  render(<EditTemplatePage services={services} id="one" />);
+  render(<EditTemplatePage services={services} account="owner@example.com" id="one" />);
   await screen.findByRole('button', { name: 'Save' });
   return services;
 };
@@ -276,7 +276,7 @@ describe('EC-016 AC-4: inserting a name', () => {
 
 describe('EC-016: opening', () => {
   it('explains that a template does not exist', async () => {
-    render(<EditTemplatePage services={fakeServices()} id="unknown" />);
+    render(<EditTemplatePage services={fakeServices()} account="owner@example.com" id="unknown" />);
     expect(await screen.findByText('This template does not exist.')).toBeTruthy();
     expect(screen.queryByRole('textbox')).toBeNull();
     const link = screen.getByRole('link', { name: 'Back to Templates' });
@@ -287,7 +287,7 @@ describe('EC-016: opening', () => {
     const services = fakeServices();
     await createTemplate(services, 'one', spring);
     services.templates.offline = true;
-    render(<EditTemplatePage services={services} id="one" />);
+    render(<EditTemplatePage services={services} account="owner@example.com" id="one" />);
     expect((await screen.findByRole('alert')).textContent).toContain('internet connection');
     services.templates.offline = false;
     await press('Try again');
