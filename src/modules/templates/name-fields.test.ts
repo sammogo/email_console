@@ -1,5 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { fieldMistakes, fillIn, STANDARD_FALLBACKS } from './name-fields.ts';
+import type { Customer } from '../contacts/customers.ts';
+import {
+  fieldMistakes,
+  fieldValues,
+  fillIn as fillInValues,
+  STANDARD_FALLBACKS,
+  type Fallbacks,
+} from './name-fields.ts';
+
+const fillIn = (
+  text: string,
+  customer: Pick<Customer, 'firstName' | 'lastName' | 'neutralGreeting'>,
+  fallbacks: Fallbacks,
+) => fillInValues(text, fieldValues(customer, fallbacks));
 
 const ana = { firstName: 'Ana', lastName: 'Lopez' };
 const onlyFirst = { firstName: 'Ana', lastName: '' };
@@ -7,6 +20,16 @@ const nameless = { firstName: '', lastName: '' };
 const noFallbacks = { firstName: '', lastName: '', fullName: '' };
 
 describe('fillIn', () => {
+  it('EC-023: treats a name or fallback of only invisible characters as empty', () => {
+    const invisible = { firstName: '\u0001', lastName: '\n\u007f' };
+    const fallbacks = { firstName: '\u0002', lastName: 'friend', fullName: ' there\u0001' };
+    expect(fieldValues(invisible, fallbacks)).toEqual({
+      firstName: '',
+      lastName: 'friend',
+      fullName: 'there',
+    });
+  });
+
   it('AC-1: fills in all three names', () => {
     const text = '{{firstName}}, {{lastName}}, {{fullName}}';
     expect(fillIn(text, ana, STANDARD_FALLBACKS)).toBe('Ana, Lopez, Ana Lopez');

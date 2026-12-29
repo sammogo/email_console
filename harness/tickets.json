@@ -693,14 +693,49 @@
     ]
   },
   "EC-023": {
-    "status": "approved",
-    "failures": 0,
+    "status": "done",
+    "failures": 2,
     "ticketHash": "c9797fe2ccc99f452f6587226bbd33a6bad21c4ba6b8aacd2d21dcd950bc22c2",
     "history": [
       {
         "at": "2026-12-28T17:35:52.018Z",
         "status": "approved",
         "note": "Approved by the project owner."
+      },
+      {
+        "at": "2026-12-29T06:28:07.736Z",
+        "status": "in_progress",
+        "note": "Work started."
+      },
+      {
+        "at": "2026-12-29T06:40:51.431Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code 3c95c1470e60."
+      },
+      {
+        "at": "2026-12-29T06:57:48.775Z",
+        "status": "in_progress",
+        "note": "AC-3: the review can say ready although one email cannot be built. differentRecipients() uses trim() to find empty names, but buildEmail() also removes control characters."
+      },
+      {
+        "at": "2026-12-29T07:05:39.512Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code 2714bf89fdea."
+      },
+      {
+        "at": "2026-12-29T07:15:58.058Z",
+        "status": "in_progress",
+        "note": "Full check: the unit test 'is noticed as soon as she returns to the page' in ReviewPage.test.tsx fails when the computer is busy, because the page is not listening yet when the test sends its event."
+      },
+      {
+        "at": "2026-12-29T07:25:47.790Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code 03127d06c294."
+      },
+      {
+        "at": "2026-12-29T07:52:54.577Z",
+        "status": "done",
+        "note": "QA passed. Gates passed (full) for code 03127d06c294."
       }
     ]
   },

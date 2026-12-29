@@ -37,6 +37,8 @@ interface Props {
   choices: { customerTotal: number; templates: Template[]; groups: Group[] };
   /** Called after saving. Leave the editor then. */
   onSaved: () => void;
+  /** Called instead after "Review" saved the draft with this ID. */
+  onReview: (id: string) => void;
   /** Called with the ID of the draft, after saving it. Open the new template then. */
   onNewTemplate: (id: string) => void;
   /** Where "Cancel" goes. */
@@ -75,6 +77,7 @@ export function CampaignEditor({
   start,
   choices: { customerTotal, templates, groups: loadedGroups },
   onSaved,
+  onReview,
   onNewTemplate,
   cancelAddress,
 }: Props) {
@@ -89,7 +92,6 @@ export function CampaignEditor({
   const selection = useSelection(keysOf(start.audience));
   const [groups, setGroups] = useState(loadedGroups);
   const [finished, setFinished] = useState(false);
-  const [reviewing, setReviewing] = useState(false);
   const [reasonPlace, setReasonPlace] = useState<Place>('save');
   const reasonBox = useRef<HTMLDivElement>(null);
   const isOpen = useIsOpen();
@@ -316,18 +318,16 @@ export function CampaignEditor({
           type="button"
           // Too many customers can be selected while it has the focus, so a problem only blocks it.
           disabled={!isReady && !problem}
-          aria-disabled={!isReady || selection.isReading}
+          aria-disabled={!isReady || busy || selection.isReading}
           onClick={() => {
-            if (isReady && !selection.isReading) setReviewing(true);
+            // It saves first, so that the review shows what is on this screen.
+            if (isReady && !selection.isReading) void run(onReview, 'save');
           }}
         >
           Review
         </button>
       </div>
       {!isReady && <p>To review the campaign, fill in its name, template and recipients.</p>}
-      {isReady && reviewing && (
-        <p role="status">The review is coming soon. You can save this campaign as a draft.</p>
-      )}
       <p>
         <a href={cancelAddress}>Cancel</a>
       </p>

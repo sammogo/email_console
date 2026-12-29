@@ -639,7 +639,7 @@ describe('EC-021: "Select all customers" while it is still reading', () => {
     }
     expect(await savedDrafts(services)).toEqual([]);
     expect(number().textContent).toBe('');
-    expect(screen.queryByText(/^The review is coming soon/)).toBeNull();
+    expect(window.location.hash).toBe('#/campaigns/open');
 
     await finishReading();
     expect(shown()).toBe('4 customers selected');
@@ -647,7 +647,8 @@ describe('EC-021: "Select all customers" while it is still reading', () => {
     await count();
     expect(number().textContent).toContain('3 recipients, 1 skipped');
     await press('Review');
-    expect(screen.getByText(/^The review is coming soon/)).toBeTruthy();
+    await waitFor(() => expect(window.location.hash).toBe(`#/campaigns/${NEW_ID}/review`));
+    expect((await savedDrafts(services))[0]!.audience.customerIds).toHaveLength(4);
   });
 
   it('keeps the focus on "Count recipients" when the answer arrives, and Enter then counts', async () => {
@@ -765,11 +766,70 @@ describe('EC-021 AC-5: "Review"', () => {
     await tick(SEND, 'Loyal');
     expect(button('Review').disabled).toBe(false);
     expect(screen.queryByText(hint)).toBeNull();
-    await press('Review');
-    expect(screen.getByText(/^The review is coming soon/)).toBeTruthy();
     await userEvent.clear(nameField());
     expect(button('Review').disabled).toBe(true);
-    expect(screen.queryByText(/^The review is coming soon/)).toBeNull();
+  });
+});
+
+describe('EC-023: opening the review', () => {
+  it('saves a new campaign first, and Back returns to that draft', async () => {
+    const services = await openNew();
+    await userEvent.type(nameField(), 'May sale');
+    await userEvent.selectOptions(template(), 'Spring news');
+    await choose('Everyone');
+    const addresses: string[] = [];
+    const replace = vi.spyOn(window.history, 'replaceState');
+    replace.mockImplementation((_data, _title, address) => addresses.push(String(address)));
+    await press('Review');
+    await waitFor(() => expect(window.location.hash).toBe(`#/campaigns/${NEW_ID}/review`));
+    expect(await savedDrafts(services)).toMatchObject([{ ...complete, id: NEW_ID }]);
+    expect(addresses).toEqual([`#/campaigns/${NEW_ID}`]);
+  });
+
+  it('saves the changes of a draft first, and then does not ask about them', async () => {
+    const services = await openDraft();
+    await userEvent.type(nameField(), ' 2');
+    await press('Review');
+    await waitFor(() => expect(window.location.hash).toBe('#/campaigns/one/review'));
+    expect(await savedDrafts(services)).toMatchObject([{ id: 'one', name: 'May sale 2' }]);
+    expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(true);
+  });
+
+  it('stays with the message when saving fails, and "Save" then leads to the list', async () => {
+    const services = await openDraft();
+    services.campaigns.offline = true;
+    await press('Review');
+    await waitFor(() => expect(alerts()).toEqual([expect.stringContaining('internet connection')]));
+    expect(window.location.hash).toBe('#/campaigns/open');
+    services.campaigns.offline = false;
+    await press('Save');
+    await waitFor(() => expect(window.location.hash).toBe('#/campaigns'));
+  });
+
+  it('stays when the draft was deleted on another device', async () => {
+    const services = await openDraft();
+    await services.campaigns.removeDraft('one');
+    await press('Review');
+    await waitFor(() => expect(alerts()).toEqual([expect.stringContaining('Nothing was saved')]));
+    expect(window.location.hash).toBe('#/campaigns/open');
+    expect(await savedDrafts(services)).toEqual([]);
+  });
+
+  it('waits while saving without losing the focus, and ignores "Save" meanwhile', async () => {
+    const services = await openDraft();
+    const saving = Promise.withResolvers<boolean>();
+    const replace = vi.spyOn(services.campaigns, 'replaceDraft').mockReturnValue(saving.promise);
+    await press('Review');
+    const review = button('Review');
+    expect([review.disabled, review.getAttribute('aria-disabled')]).toEqual([false, 'true']);
+    expect(document.activeElement).toBe(review);
+    await press('Save');
+    await act(async () => {
+      saving.resolve(true);
+      await saving.promise;
+    });
+    await waitFor(() => expect(window.location.hash).toBe('#/campaigns/one/review'));
+    expect(replace).toHaveBeenCalledOnce();
   });
 });
 
@@ -918,12 +978,12 @@ describe('EC-021: the limits', () => {
     expect(document.activeElement).toBe(review);
     expect([review.disabled, review.getAttribute('aria-disabled')]).toEqual([false, 'true']);
     await press('Review');
-    expect(screen.queryByText(/^The review is coming soon/)).toBeNull();
+    expect(window.location.hash).toBe('#/campaigns/open');
     await press('Clear selection');
     expect(review.disabled).toBe(true);
     await userEvent.click(screen.getByRole('checkbox', { name: 'Select c1500@example.com' }));
     // The blocked press is not remembered.
-    expect(screen.queryByText(/^The review is coming soon/)).toBeNull();
+    expect(window.location.hash).toBe('#/campaigns/open');
   });
 
   it('explains a name that is too long', async () => {

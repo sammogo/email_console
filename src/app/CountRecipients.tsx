@@ -4,11 +4,11 @@ import {
   workOutRecipients,
   type Audience,
   type RecipientServices,
-  type SkipReason,
   type WorkedOut,
 } from '../modules/campaigns/recipients.ts';
-import { customerCount } from './customer-pages.ts';
+import { MissingCustomers } from './MissingCustomers.tsx';
 import { ErrorMessage } from './parts.tsx';
+import { byReason } from './skip-reasons.ts';
 
 interface Props {
   services: RecipientServices;
@@ -18,14 +18,6 @@ interface Props {
   /** Receives the chosen and excluded groups that turned out to be deleted. */
   onMissingGroups: (groupIds: string[]) => void;
 }
-
-const REASONS: Record<SkipReason, string> = {
-  unsubscribed: 'Unsubscribed',
-  bounced: 'Bounced',
-  'excluded-group': 'In a group that you left out',
-  'invalid-address': 'The email address is not valid',
-  'damaged-entry': 'The do-not-send entry is damaged',
-};
 
 interface Count {
   busy?: boolean;
@@ -92,13 +84,7 @@ export function CountRecipients({ services, audience, isWaiting, onMissingGroups
 }
 
 function Numbers({ recipients, skipped, missing }: WorkedOut) {
-  const reasons = Object.entries(REASONS)
-    .map(([reason, label]) => ({
-      label,
-      count: skipped.filter((one) => one.reason === reason).length,
-    }))
-    .filter(({ count }) => count > 0);
-  const gone = missing.customerIds.length;
+  const reasons = byReason(skipped);
   return (
     <>
       <p>
@@ -110,20 +96,14 @@ function Numbers({ recipients, skipped, missing }: WorkedOut) {
       </p>
       {reasons.length > 0 && (
         <ul aria-label="Skipped">
-          {reasons.map(({ label, count }) => (
+          {reasons.map(({ label, customers }) => (
             <li key={label}>
-              {label}: {count.toLocaleString('en-US')}
+              {label}: {customers.length.toLocaleString('en-US')}
             </li>
           ))}
         </ul>
       )}
-      {gone > 0 && (
-        <p>
-          {customerCount(gone)} that you selected {gone === 1 ? 'was' : 'were'} deleted or got
-          another email address, and will not receive this campaign. To include somebody with a new
-          address, select her again.
-        </p>
-      )}
+      <MissingCustomers count={missing.customerIds.length} />
     </>
   );
 }
