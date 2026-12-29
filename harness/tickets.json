@@ -1116,8 +1116,8 @@
     ]
   },
   "EC-037": {
-    "status": "qa",
-    "failures": 1,
+    "status": "in_progress",
+    "failures": 2,
     "ticketHash": "11da5a5a03bdacc11863bf1a55035a9010ae26940b928e92aa6cf4f38aada639",
     "history": [
       {
@@ -1144,6 +1144,11 @@
         "at": "2026-12-29T22:48:08.907Z",
         "status": "qa",
         "note": "Gates passed (quick) for code a42bcf01db55."
+      },
+      {
+        "at": "2026-12-29T22:51:40.950Z",
+        "status": "in_progress",
+        "note": "AC-5: campaigns with the status 'preparing' are read by listCurrent and use up its 7 places, so Home reads up to 13 documents, and a paused campaign can be missing"
       }
     ]
   },
