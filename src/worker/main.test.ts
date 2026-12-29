@@ -16,8 +16,8 @@ describe('runQueue', () => {
   it('EC-026, AC-1: looks for running campaigns in the project, and sends nothing without one', () => {
     const apps = new FakeAppsScript();
     expect(runQueue(apps)).toEqual({ sent: 0 });
-    // The last two report the account (EC-043).
-    expect(apps.requests).toHaveLength(4);
+    // The third looks for test emails (EC-030), and the last two report the account (EC-043).
+    expect(apps.requests).toHaveLength(5);
     // EC-028: first the open requests to unsubscribe.
     expect(JSON.parse(apps.requests[0]!.options.payload)).toEqual({
       structuredQuery: {
@@ -72,6 +72,8 @@ describe('runQueue', () => {
     apps.answer([]);
     apps.answer([{ document: { name: root, updateTime, fields: campaign } }]);
     apps.answer([]);
+    // EC-030: no test email.
+    apps.answer([]);
     const state = `${documents}/worker/state`;
     const choice = `${documents}/settings/sender`;
     // EC-043: the ID that the panel saves for the address of this copy.
@@ -98,8 +100,8 @@ describe('runQueue', () => {
     expect(runQueue(apps, clock)).toEqual({ sent: 1 });
     expect(apps.emails).toMatchObject([{ to: 'ana@example.com', name: 'Shop', subject: 'Hello' }]);
     expect(apps.emails[0]!.body).toContain('https://shop.example.com/unsubscribe#code1');
-    expect(apps.requests).toHaveLength(11);
-    const saved = JSON.parse(apps.requests[7]!.options.payload) as { writes: unknown[] };
+    expect(apps.requests).toHaveLength(12);
+    const saved = JSON.parse(apps.requests[8]!.options.payload) as { writes: unknown[] };
     expect(saved.writes).toMatchObject([
       {
         update: {
@@ -153,7 +155,7 @@ describe('runQueue', () => {
       'This copy of the job could not read the address of its Gmail account, so it sends nothing.',
     );
     expect(apps.requests[0]!.options.payload).toContain('"unsubscribes"');
-    expect(apps.requests).toHaveLength(2);
+    expect(apps.requests).toHaveLength(3);
     expect(apps.isLocked).toBe(false);
   });
 
@@ -183,7 +185,7 @@ describe('runQueue', () => {
       });
       expect(runQueue(apps)).toEqual({ sent: 0 });
       expect(calls).toEqual(busy ? ['try for 0 ms'] : ['try for 0 ms', 'release']);
-      expect(apps.requests).toHaveLength(busy ? 0 : 4);
+      expect(apps.requests).toHaveLength(busy ? 0 : 5);
     },
   );
 

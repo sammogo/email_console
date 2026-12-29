@@ -267,12 +267,17 @@ service cloud.firestore {
         && request.resource.data.groupId is string;
     }
 
-    // The limits are those of the app in src/modules/templates/templates.ts.
     function isTemplate(data) {
       return data.keys().hasOnly(['name', 'subject', 'heading', 'text', 'buttonLabel',
           'buttonUrl', 'fallbacks', 'updatedAt'])
         && data.name is string && data.name.size() > 0 && data.name.size() <= 100
-        && data.subject is string && data.subject.size() > 0 && data.subject.size() <= 150
+        && data.updatedAt is timestamp
+        && hasEmailTexts(data);
+    }
+
+    // The limits are those of the app in src/modules/templates/templates.ts.
+    function hasEmailTexts(data) {
+      return data.subject is string && data.subject.size() > 0 && data.subject.size() <= 150
         && data.heading is string && data.heading.size() <= 150
         && data.text is string && data.text.size() > 0 && data.text.size() <= 10000
         // A button has both or neither.
@@ -280,8 +285,7 @@ service cloud.firestore {
         && data.buttonUrl is string && data.buttonUrl.size() <= 2000
         && (data.buttonUrl == '' || data.buttonUrl.matches('https://.+'))
         && (data.buttonLabel == '') == (data.buttonUrl == '')
-        && isFallbacks(data.fallbacks)
-        && data.updatedAt is timestamp;
+        && isFallbacks(data.fallbacks);
     }
 
     // What replaces a missing name. A text can be empty.
@@ -319,6 +323,48 @@ service cloud.firestore {
         && isPicture(request.resource.data)
         // The template can be saved in the same step.
         && existsAfter(/databases/$(database)/documents/templates/$(id));
+    }
+
+    // An email that the owner sends to herself. No field can hold a customer's link code. The ID is
+    // calculated from the content, and ends with a number for sending the same content again.
+    function isTestEmail(id, data) {
+      return id.matches('[0-9a-f]{64}-[1-9][0-9]*')
+        && data.keys().hasOnly(['to', 'template', 'details', 'customerId', 'firstName', 'lastName',
+          'neutralGreeting', 'pictureCount', 'status', 'attempts', 'needsJob', 'requestedAt'])
+        && data.to == ownAddress()
+        && data.template.keys().hasOnly(['subject', 'heading', 'text', 'buttonLabel', 'buttonUrl',
+          'fallbacks'])
+        && hasEmailTexts(data.template)
+        && isBusiness(data.details)
+        // Empty when the previewed customer is made up.
+        && data.customerId is string && data.customerId.matches('([0-9a-f]{64})?')
+        && data.firstName is string && data.firstName.size() <= 100
+        && data.lastName is string && data.lastName.size() <= 100
+        && (!('neutralGreeting' in data) || data.neutralGreeting == true)
+        && data.pictureCount is int && data.pictureCount >= 0 && data.pictureCount <= 3
+        && data.status == 'waiting'
+        && data.attempts == 0
+        // The cloud job finds the test by this.
+        && data.needsJob == true
+        && data.requestedAt == request.time;
+    }
+
+    // The panel only asks for a test. After that, only the cloud job changes it, and it does not use
+    // these rules.
+    match /testEmails/{id} {
+      allow get: if isApproved();
+      allow create: if isApproved() && isTestEmail(id, request.resource.data);
+    }
+
+    // They are saved in the same step as the test, and never later. Saving 3 of them looks up at most
+    // 10 documents: allowedUsers 4 times, and for each picture the test before and after the step.
+    match /testEmails/{id}/pictures/{number} {
+      allow create: if isApproved()
+        && number in ['1', '2', '3']
+        && isPicture(request.resource.data)
+        && !exists(/databases/$(database)/documents/testEmails/$(id))
+        && getAfter(/databases/$(database)/documents/testEmails/$(id)).data.pictureCount
+          >= int(number);
     }
 
     // Whoever knows a code can unsubscribe its customers, so nobody can list the codes. Reading one

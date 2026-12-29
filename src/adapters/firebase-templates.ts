@@ -88,18 +88,15 @@ export class FirebaseTemplates implements TemplateStore {
   }
 }
 
-/** What has pictures. A campaign has its own copies. */
-type PictureOwner = 'templates' | 'campaigns';
+/** What has pictures. A campaign and a test email have their own copies. */
+type PictureOwner = 'templates' | 'campaigns' | 'testEmails';
 
 const templateAt = (database: Firestore, id: string) => doc(database, 'templates', id);
 const pictureAt = (database: Firestore, owner: PictureOwner, id: string, number: number) =>
   doc(database, owner, id, 'pictures', String(number));
 
-/**
- * Saves pictures in their order as a part of a larger step, and deletes those that are not in the
- * list. Deleting one that is not there is fine.
- */
-export function setPictures(
+/** Saves pictures in their order as a part of a larger step. */
+export function addPictures(
   database: Firestore,
   transaction: Transaction,
   owner: PictureOwner,
@@ -112,6 +109,17 @@ export function setPictures(
       data: Bytes.fromUint8Array(picture.data),
     });
   });
+}
+
+/** Also deletes those that are not in the list. Deleting one that is not there is fine. */
+export function setPictures(
+  database: Firestore,
+  transaction: Transaction,
+  owner: Exclude<PictureOwner, 'testEmails'>,
+  id: string,
+  pictures: TemplatePicture[],
+): void {
+  addPictures(database, transaction, owner, id, pictures);
   for (const number of NUMBERS.slice(pictures.length)) {
     transaction.delete(pictureAt(database, owner, id, number));
   }

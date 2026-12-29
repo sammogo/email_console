@@ -58,12 +58,15 @@ test('EC-026: AC-7 the built job ends without an error and sends nothing when th
 
   expect(loadWorker(buildJob(), servicesOf(apps)).runQueue()).toEqual({ sent: 0 });
 
-  // The local Firestore really answered, and it found no request to unsubscribe and no campaign.
+  // The local Firestore really answered, and it found no request to unsubscribe, no campaign and no
+  // test email.
   const documents = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents`;
   const nothing = { url: `${documents}:runQuery`, code: 200, found: [] };
   expect(answers).toEqual([
     { ...nothing, collection: 'unsubscribes' },
     { ...nothing, collection: 'campaigns' },
+    // EC-030
+    { ...nothing, collection: 'testEmails' },
     // EC-043: then it reports its account, which was not connected before.
     { ...nothing, url: `${documents}:batchGet`, collection: undefined },
     { ...nothing, url: `${documents}:commit`, collection: undefined },
@@ -514,6 +517,97 @@ test('EC-044: AC-6 nothing is sent while a picture is damaged, and the campaign 
   await page.reload();
   await expect(facts.nth(0)).toHaveText('Finished');
   await expect(alert).toHaveCount(0);
+});
+
+test('EC-030: AC-3, AC-4 a test that is asked for in the panel reaches only the owner, and the open preview shows "Sent"', async ({
+  page,
+}) => {
+  const apps = new FakeAppsScript();
+  apps.token = EMULATOR_TOKEN;
+  apps.properties = { ...apps.properties, PROJECT_ID };
+  apps.UrlFetchApp.fetch = fetchFromEmulator;
+  const database = new FirestoreRest(apps, PROJECT_ID);
+  const now = new Date();
+  const template = `templates/${'a'.repeat(32)}`;
+  const anaId = accountId('ana@example.com');
+  // Not a part of her ID, which the test may hold.
+  const linkCode = 'c0de'.repeat(8);
+  const create = (path: string, data: Fields) => ({ path, updateTime: undefined, data });
+  const saved = database.save([
+    create(template, {
+      ...{ name: 'Spring news', subject: 'News for {{firstName}}', heading: '' },
+      ...{ text: 'Hi {{fullName}}', buttonLabel: '', buttonUrl: '', updatedAt: now },
+      fallbacks: { firstName: 'there', lastName: '', fullName: 'there' },
+    }),
+    create('settings/business', {
+      ...{ name: 'Shop', address: '1 Main Street', email: 'shop@example.com', phone: '' },
+    }),
+    create(`senders/${accountId(apps.ownAddress)}`, {
+      ...{ email: apps.ownAddress, lastRunAt: now, emailsLeft: 100 },
+    }),
+    choiceOf(apps),
+    create(`customers/${anaId}`, {
+      ...{ email: 'ana@example.com', firstName: 'Ana', lastName: 'Lopez' },
+      ...{ firstNameLower: 'ana', lastNameLower: 'lopez', linkCode, createdAt: now },
+    }),
+  ]);
+  expect(saved.status).toBe('saved');
+
+  await page.goto(`/#/${template}`);
+  await page.getByLabel('Email address').fill('owner@example.com');
+  await page.getByRole('button', { name: 'Sign in for testing' }).click();
+  const buffer = await draw(page, 'jpeg', 400, 300, 'noise');
+  await page
+    .getByLabel(/^New picture \(/)
+    .setInputFiles({ name: 'photo.jpg', mimeType: 'image/jpeg', buffer });
+  await page.getByRole('textbox', { name: 'What the new picture shows' }).fill('Red roses');
+  await page.getByRole('button', { name: 'Add picture', exact: true }).click();
+  const pictures = page.getByRole('list', { name: 'Pictures', exact: true }).getByRole('img');
+  await expect(pictures).toHaveCount(1, { timeout: 20_000 });
+  await page.getByRole('button', { name: 'Preview', exact: true }).click();
+  await expect(page.getByText('Shown for Ana Lopez ana@example.com')).toBeVisible();
+  await page.getByRole('button', { name: 'Send me a test', exact: true }).click();
+  const status = page.getByRole('region', { name: 'Test email' }).getByRole('status');
+  await expect(status).toContainText('Waiting');
+
+  const find = () =>
+    database.find({ collection: 'testEmails', field: 'to', is: 'owner@example.com', limit: 9 });
+  const [test] = find();
+  const [picture] = database.read([`${test!.path}/pictures/1`]);
+  const original = picture!.data['data'] as Uint8Array;
+  expect(original.length).toBeGreaterThan(10_000);
+  expect(JSON.stringify(test)).not.toContain(linkCode);
+  // The test is still sent after the template was deleted.
+  expect(database.save([], [template, `${template}/pictures/1`]).status).toBe('saved');
+
+  const { runQueue } = loadWorker(buildJob(), servicesOf(apps));
+  expect(runQueue()).toEqual({ sent: 1 });
+  await expect(status).toContainText('Sent');
+  await expect(status).toContainText('The test was sent to owner@example.com.');
+  expect(runQueue()).toEqual({ sent: 0 });
+
+  expect(apps.emails).toHaveLength(1);
+  const [email] = apps.emails;
+  expect(email).toMatchObject({
+    ...{ to: 'owner@example.com', name: 'Shop', subject: '[Test] News for Ana' },
+  });
+  expect(email!.body).toContain('Hi Ana Lopez');
+  expect(email!.htmlBody).toContain('Hi Ana Lopez');
+  const links = /https:\/\/[^\s"]*unsubscribe[^\s"]*/g;
+  const link = 'https://shop.example.com/unsubscribe#test';
+  expect(email!.body.match(links)).toEqual([link]);
+  expect(email!.htmlBody.match(links)).toEqual([link]);
+  expect(JSON.stringify(email)).not.toContain(linkCode);
+  expect(email!.htmlBody.match(/<img src="[^"]*"/g)).toEqual(['<img src="cid:picture1"']);
+  expect(Object.keys(email!.inlineImages!)).toEqual(['picture1']);
+  const bytes = Buffer.from(email!.inlineImages!['picture1']!.getBytes());
+  expect(bytes.equals(Buffer.from(original))).toBe(true);
+
+  // Its pictures are gone, and it counts toward the daily limit.
+  expect(find().map(({ data }) => [data['status'], data['needsJob']])).toEqual([['sent', false]]);
+  const [left, state] = database.read([`${test!.path}/pictures/1`, 'worker/state']);
+  expect(left).toBeUndefined();
+  expect(state!.data['sentAt']).toHaveLength(1);
 });
 
 test('EC-026: AC-7 the built job contains nothing that Apps Script does not have', () => {

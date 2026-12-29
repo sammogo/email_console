@@ -53,6 +53,9 @@ export interface JobDatabase {
    * with "damaged-record" when one of them has a value of an unknown kind.
    */
   read(paths: string[]): (StoredRecord | undefined)[];
-  /** Saves all changes in one step, or none of them. */
-  save(changes: RecordChange[]): SaveResult;
+  /**
+   * Saves all changes in one step, or none of them. The records in `removed` are deleted in the same
+   * step. One that is already gone is fine.
+   */
+  save(changes: RecordChange[], removed?: string[]): SaveResult;
 }

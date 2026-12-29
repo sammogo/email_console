@@ -5,6 +5,8 @@ import { EmailPreview, type PreviewServices } from './EmailPreview.tsx';
 
 interface Props {
   services: PreviewServices;
+  /** The address of the signed-in owner. */
+  account: string;
   template: TemplateContent;
   pictures: TemplatePicture[];
   /** Stop showing the dialog then. */
@@ -12,7 +14,7 @@ interface Props {
 }
 
 /** Shows the preview on top of a screen, which keeps everything that is typed in it. */
-export function PreviewDialog({ services, template, pictures, onClose }: Props) {
+export function PreviewDialog({ services, account, template, pictures, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   useEffect(() => dialog.current?.showModal(), []);
@@ -24,7 +26,7 @@ export function PreviewDialog({ services, template, pictures, onClose }: Props) 
           Close preview
         </button>
       </div>
-      <EmailPreview services={services} template={template} pictures={pictures} />
+      <EmailPreview services={services} account={account} template={template} pictures={pictures} />
     </dialog>
   );
 }

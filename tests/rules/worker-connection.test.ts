@@ -18,9 +18,11 @@ import { FakeAppsScript } from '../../src/adapters/fakes/fake-apps-script.ts';
 import { fakeServices } from '../../src/adapters/fakes/fake-services.ts';
 import { FirebaseCampaigns } from '../../src/adapters/firebase-campaigns.ts';
 import { FirebaseSenders } from '../../src/adapters/firebase-senders.ts';
+import { FirebaseTestEmails } from '../../src/adapters/firebase-test-emails.ts';
 import type { ConfirmedCampaign } from '../../src/modules/campaigns/campaigns.ts';
 import { confirmCampaign, openReview } from '../../src/modules/campaigns/confirm.ts';
 import { EMPTY_DRAFT } from '../../src/modules/campaigns/drafts.ts';
+import { requestTest } from '../../src/modules/sending/test-email.ts';
 import type { TemplatePicture } from '../../src/modules/templates/pictures.ts';
 import { EMPTY_TEMPLATE } from '../../src/modules/templates/templates.ts';
 import { FIRESTORE, PROJECT_ID } from '../support/emulators.ts';
@@ -308,11 +310,12 @@ describe('EC-027: the built job with a campaign that the panel confirmed', () =>
   const statusOf = async (name: string) =>
     (await stored(`campaigns/one/recipients/${name}`))!['status'] as unknown;
 
-  it('makes two searches when the queue is empty, and reports its account', () => {
+  it('makes three searches when the queue is empty, and reports its account', () => {
     const { apps, answers, runQueue } = copy();
     expect(runQueue()).toEqual({ sent: 0 });
     const good = { code: 200, status: undefined };
-    expect(answers).toEqual([good, good, good, good]);
+    // The unsubscribe requests, the campaigns and the test emails, and the report in two steps.
+    expect(answers).toEqual([good, good, good, good, good]);
     expect(apps.emails).toEqual([]);
     expect(apps.isLocked).toBe(false);
   }, 60_000);
@@ -565,9 +568,9 @@ describe('EC-027: the built job with a campaign that the panel confirmed', () =>
     first.answers.length = 0;
     first.advanceMinutes(24 * 60 - 1);
     expect(first.runQueue()).toEqual({ sent: 0 });
-    // The requests, the running campaigns, who is "sending", the limit together with its state and
-    // the chosen account, and the report in two steps.
-    expect(first.answers).toEqual(Array(6).fill({ code: 200, status: undefined }));
+    // The requests, the running campaigns, who is "sending", the test emails, the limit together with
+    // its state and the chosen account, and the report in two steps.
+    expect(first.answers).toEqual(Array(7).fill({ code: 200, status: undefined }));
     expect(await stored('worker/state')).toEqual(state);
     // Including the 6 minutes that the last email of a run counts longer.
     first.advanceMinutes(8);
@@ -666,6 +669,61 @@ describe('EC-027: the built job with a campaign that the panel confirmed', () =>
     });
     // Both accounts share the count of the last 24 hours.
     expect((await stored('worker/state'))!['sentAt']).toHaveLength(2);
+  }, 60_000);
+
+  it('EC-030: sends the test that the panel asked for before the campaign, and ends it', async () => {
+    await confirm(['ana']);
+    await put('allowedUsers/owner@example.com', {});
+    const owner = environment
+      .authenticatedContext('owner', { email: 'owner@example.com', email_verified: true })
+      .firestore() as unknown as Firestore;
+    // With the security rules, as the owner does it.
+    const services = { ...fakeServices(), testEmails: new FirebaseTestEmails(owner) };
+    const { business, clock, senders } = services;
+    await business.save({ name: 'Shop', address: '1 Main Street', email: '', phone: '555-0100' });
+    senders.entries = [{ id: 's', email: SHOP, lastRunAt: clock.now(), emailsLeft: 9 }];
+    senders.chosen = 's';
+    const { name: _name, ...empty } = EMPTY_TEMPLATE;
+    const pictures = [0, 1, 2].map((start) => ({
+      ...rose,
+      data: Uint8Array.from({ length: 100 * 1024 }, (_, index) => index * 7 + start),
+    }));
+    const ask = async () => {
+      const result = await requestTest(services, {
+        account: 'owner@example.com',
+        template: { ...empty, subject: 'News for {{firstName}}', text: 'Hi {{fullName}}' },
+        pictures,
+        customer: { id: 'a'.repeat(64), firstName: 'Bea', lastName: 'Example' },
+      });
+      return result.status === 'requested' ? result.id : result.status;
+    };
+    const id = await ask();
+    expect(await ask()).toBe(id);
+    const { apps, answers, runQueue } = copy();
+    runQueue();
+    expect(apps.emails.map(({ to, subject }) => [to, subject])).toEqual([
+      ['owner@example.com', '[Test] News for Bea'],
+      ['ana@example.com', 'News for ana'],
+    ]);
+    const { body, inlineImages } = apps.emails[0]!;
+    expect(body).toContain('Hi Bea Example');
+    expect(body).toContain('Unsubscribe: https://shop.example.com/unsubscribe#test');
+    Object.values(inlineImages!).forEach((blob, index) => {
+      const bytes = Buffer.from(new Uint8Array(blob.getBytes()));
+      expect(bytes.equals(pictures[index]!.data)).toBe(true);
+    });
+    expect(Object.keys(inlineImages!)).toHaveLength(3);
+    expect(await stored(`testEmails/${id}`)).toMatchObject({
+      ...{ status: 'sent', attempts: 1, needsJob: false, senderId: idOf(SHOP) },
+    });
+    // The real answer to deleting is understood, and nothing is left.
+    expect(answers.every(({ code: answer }) => answer === 200)).toBe(true);
+    for (const number of [1, 2, 3]) {
+      expect(await stored(`testEmails/${id}/pictures/${number}`)).toBeUndefined();
+    }
+    expect((await stored('worker/state'))!['sentAt']).toHaveLength(2);
+    expect(runQueue()).toEqual({ sent: 0 });
+    expect(await ask()).toBe(id.replace(/1$/, '2'));
   }, 60_000);
 
   it('EC-044 AC-4: sends the 3 largest pictures to everybody, with every byte as it was', async () => {

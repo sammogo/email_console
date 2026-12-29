@@ -9,6 +9,7 @@ import type { ImportStore } from '../modules/contacts/import-customers.ts';
 import type { GroupServices } from '../modules/groups/groups.ts';
 import type { DailyLimitServices } from '../modules/sending/daily-limit.ts';
 import type { SenderServices } from '../modules/sending/sending-account.ts';
+import type { TestEmailServices } from '../modules/sending/test-email.ts';
 import type { SuppressionServices } from '../modules/suppression/do-not-send.ts';
 import type { TemplateServices } from '../modules/templates/templates.ts';
 import { browserPictures } from './browser-pictures.ts';
@@ -22,6 +23,7 @@ import { FirebaseGroups } from './firebase-groups.ts';
 import { FirebaseSenders } from './firebase-senders.ts';
 import { FirebaseSuppressions } from './firebase-suppressions.ts';
 import { FirebaseTemplates } from './firebase-templates.ts';
+import { FirebaseTestEmails } from './firebase-test-emails.ts';
 import { systemClock } from './system-clock.ts';
 import { randomBytes, sha256 } from './web-crypto.ts';
 
@@ -34,7 +36,8 @@ export interface Services
     GroupServices,
     SenderServices,
     SuppressionServices,
-    TemplateServices {
+    TemplateServices,
+    TestEmailServices {
   access: Access;
   campaigns: CampaignStore & DraftStore & AttemptStore;
   customers: CustomerStore & ImportStore;
@@ -65,6 +68,7 @@ export async function connect(origin: string): Promise<Services> {
     senders: new FirebaseSenders(connection.firestore),
     suppressions: new FirebaseSuppressions(connection.firestore),
     templates: new FirebaseTemplates(connection.firestore),
+    testEmails: new FirebaseTestEmails(connection.firestore),
     pictures: browserPictures,
     clock: systemClock,
     sha256,
