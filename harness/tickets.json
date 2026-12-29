@@ -900,7 +900,7 @@
     ]
   },
   "EC-029": {
-    "status": "in_progress",
+    "status": "qa",
     "failures": 0,
     "ticketHash": "b11aa04a8b665c15ab4cfe0bae76d0035a5e82f2c7ad462e353d7337cbb00a5c",
     "history": [
@@ -913,6 +913,11 @@
         "at": "2026-12-29T12:13:53.107Z",
         "status": "in_progress",
         "note": "Work started."
+      },
+      {
+        "at": "2026-12-29T12:35:49.565Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code 567d69ba2a3d."
       }
     ]
   },

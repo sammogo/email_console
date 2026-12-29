@@ -1,7 +1,15 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing';
-import { Bytes, doc, getDoc, setDoc, Timestamp, type Firestore } from 'firebase/firestore';
+import {
+  Bytes,
+  deleteDoc,
+  doc,
+  getDoc,
+  setDoc,
+  Timestamp,
+  type Firestore,
+} from 'firebase/firestore';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { loadWorker } from '../../harness/lib/worker-simulator.ts';
 import { FirestoreRest } from '../../src/adapters/apps-script/firestore-rest.ts';
@@ -366,6 +374,62 @@ describe('EC-027: the built job with a campaign that the panel confirmed', () =>
     const all = [...first.apps.emails, ...second.apps.emails].map(({ to }) => to);
     expect(all).toEqual(['ana@example.com', 'bea@example.com', 'cleo@example.com']);
     expect(await shown()).toMatchObject({ status: 'finished', counts: { total: 3, sent: 3 } });
+  }, 60_000);
+
+  it('EC-029: two copies share one limit, and continue after 24 hours', async () => {
+    await confirm(['ana', 'bea', 'cleo']);
+    await put('settings/sending', { dailyLimit: 2 });
+    const [first, second] = [copy(), copy()];
+    const send = first.apps.MailApp.sendEmail;
+    let other: unknown;
+    first.apps.MailApp.sendEmail = (options) => {
+      // One place is left. The second copy takes it while the first one waits for Gmail.
+      other ??= second.runQueue();
+      send(options);
+    };
+    expect([first.runQueue(), other]).toEqual([{ sent: 1 }, { sent: 1 }]);
+    const state = await stored('worker/state');
+    expect(state).toEqual({ sentAt: [expect.any(Timestamp), expect.any(Timestamp)] });
+    expect(await statusOf('cleo')).toBe('waiting');
+
+    first.answers.length = 0;
+    first.advanceMinutes(24 * 60 - 1);
+    expect(first.runQueue()).toEqual({ sent: 0 });
+    // The running campaigns, who is "sending", and the limit together with its state.
+    expect(first.answers).toEqual(Array(3).fill({ code: 200, status: undefined }));
+    expect(await stored('worker/state')).toEqual(state);
+    // Including the 6 minutes that the last email of a run counts longer.
+    first.advanceMinutes(8);
+    expect(first.runQueue()).toEqual({ sent: 1 });
+    const all = [...first.apps.emails, ...second.apps.emails].map(({ to }) => to);
+    expect(all.sort()).toEqual(['ana@example.com', 'bea@example.com', 'cleo@example.com']);
+    expect((await stored('worker/state'))!['sentAt']).toHaveLength(1);
+    expect(await shown()).toMatchObject({ status: 'finished', counts: { total: 3, sent: 3 } });
+  }, 60_000);
+
+  it('EC-029: saves 400 times together with an email', async () => {
+    await confirm(['ana', 'bea']);
+    await put('settings/sending', { dailyLimit: 400 });
+    await put('worker/state', { sentAt: Array(399).fill(Timestamp.now()) });
+    const { apps, runQueue } = copy();
+    expect(runQueue()).toEqual({ sent: 1 });
+    expect(apps.emails.map(({ to }) => to)).toEqual(['ana@example.com']);
+    expect((await stored('worker/state'))!['sentAt']).toHaveLength(400);
+  }, 60_000);
+
+  it('EC-029: stops for 24 hours when the state is lost, and then continues', async () => {
+    await confirm(['ana', 'bea']);
+    await put('settings/sending', { dailyLimit: 1 });
+    const { runQueue, advanceMinutes } = copy();
+    expect(runQueue()).toEqual({ sent: 1 });
+    await inPanel((database) => deleteDoc(doc(database, 'worker/state')));
+    expect(runQueue).toThrow(
+      'The count of the last 24 hours was missing or damaged. Sending continues after 24 hours.',
+    );
+    expect(runQueue()).toEqual({ sent: 0 });
+    advanceMinutes(24 * 60 + 7);
+    expect(runQueue()).toEqual({ sent: 1 });
+    expect(await shown()).toMatchObject({ status: 'finished' });
   }, 60_000);
 
   it('sends nothing of a campaign with pictures', async () => {

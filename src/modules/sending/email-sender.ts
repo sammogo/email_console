@@ -22,6 +22,8 @@ export interface EmailMessage {
 export interface EmailSender {
   /** Returns when the service has accepted the email, and throws otherwise. */
   send(message: EmailMessage): void;
+  /** How many emails this account may still send today. Throws when that is not known. */
+  emailsLeft(): number;
 }
 
 /** The account may not send any more emails today. */

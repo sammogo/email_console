@@ -39,12 +39,16 @@ export class FakeGmail implements EmailSender {
       Partial<Pick<EmailMessage, 'senderName' | 'text'>>,
   ): void {
     const at = this.#clock.now();
-    const today = this.sent.filter((email) => at.getTime() - email.at.getTime() < DAY);
-    if (today.length >= this.#dailyLimit) throw new DailyLimitError('Daily limit reached.');
+    if (this.emailsLeft() < 1) throw new DailyLimitError('Daily limit reached.');
 
     const problem = this.#problems.shift();
     if (problem === 'temporary') throw new TemporarySendError('Try again later.');
     this.sent.push({ senderName: '', text: '', ...message, at });
     if (problem === 'crash') throw new Error('The program stopped after sending.');
+  }
+
+  emailsLeft(): number {
+    const now = this.#clock.now().getTime();
+    return this.#dailyLimit - this.sent.filter(({ at }) => now - at.getTime() < DAY).length;
   }
 }
