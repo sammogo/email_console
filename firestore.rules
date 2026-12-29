@@ -32,6 +32,25 @@ service cloud.firestore {
       allow create, update: if isApproved() && isBusiness(request.resource.data);
     }
 
+    // The connected Gmail accounts. Only the cloud job writes them, and it does not use these rules.
+    match /senders/{id} {
+      allow read: if isApproved();
+    }
+
+    // The account that sends. One field, so there can never be two.
+    match /settings/sender {
+      allow read: if isApproved();
+      allow create, update: if isApproved()
+        && request.resource.data.keys().hasOnly(['senderId'])
+        && request.resource.data.senderId is string
+        && exists(/databases/$(database)/documents/senders/$(request.resource.data.senderId));
+    }
+
+    // The panel reads the counts of running campaigns.
+    match /campaigns/{id} {
+      allow read: if isApproved();
+    }
+
     // At least 128 random bits as hexadecimal text.
     function isLinkCode(code) {
       return code is string && code.matches('[0-9a-f]{32,}');
