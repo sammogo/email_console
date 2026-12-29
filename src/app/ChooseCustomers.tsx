@@ -40,7 +40,10 @@ function SearchAndList({ store, selection, loaded }: SearchAndListProps) {
   return (
     <>
       <SelectCustomers selection={selection} loadAll={() => store.listAll()} />
-      <SearchCustomers store={store} selection={selection}>
+      <SearchCustomers
+        store={store}
+        list={(found) => <CustomerList customers={found} selection={selection} />}
+      >
         <p>{customerCount(total)}</p>
         <CustomerList customers={customers} selection={selection} />
         {customers.length < total && (

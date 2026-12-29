@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Customer } from '../modules/contacts/customers.ts';
 import { useSelection } from './use-selection.ts';
 
@@ -50,9 +50,105 @@ describe('EC-021: a selection, for every start and every customer', () => {
     }
   });
 
-  it('replacing keeps exactly the given ones, and nobody for an empty list', () => {
+  it('clearing takes out everyone', () => {
+    for (const start of STARTS) expect(after(start, ({ clear }) => clear())).toEqual([]);
+  });
+
+  it('selecting all keeps exactly those who were read, and nobody for an empty list', async () => {
     for (const all of STARTS) {
-      expect(after(ALL, ({ replace }) => replace(all))).toEqual(sorted(all));
+      const { result, unmount } = renderHook(() => useSelection(ALL));
+      await act(() => result.current.selectAll(() => Promise.resolve(all)));
+      expect(sorted(result.current.customers.values())).toEqual(sorted(all));
+      unmount();
     }
+  });
+});
+
+describe('EC-021: selecting all customers with a slow connection', () => {
+  const [ana, bea, cleo] = ALL as [Customer, Customer, Customer];
+  /** Ana is selected, and everyone is being read. */
+  const setUp = () => {
+    const { result } = renderHook(() => useSelection([ana]));
+    const onLoaded = vi.fn();
+    const start = () => {
+      const answer = Promise.withResolvers<Customer[]>();
+      let done: Promise<void>;
+      act(() => {
+        done = result.current.selectAll(() => answer.promise, onLoaded);
+      });
+      const finish = (settle: () => void) =>
+        act(async () => {
+          settle();
+          await done;
+        });
+      return {
+        succeed: (all: Customer[]) => finish(() => answer.resolve(all)),
+        fail: (error: Error) => finish(() => answer.reject(error)),
+      };
+    };
+    const state = () => {
+      const { customers, isReading, error } = result.current;
+      return { entries: sorted(customers.values()), isReading, error };
+    };
+    return { result, onLoaded, start, state };
+  };
+  const quiet = { isReading: false, error: undefined };
+
+  it('keeps the selection until the answer, and then hands everyone over once', async () => {
+    const { onLoaded, start, state } = setUp();
+    const read = start();
+    expect(state()).toEqual({ entries: sorted([ana]), isReading: true, error: undefined });
+    await read.succeed([bea, cleo]);
+    expect(state()).toEqual({ entries: sorted([bea, cleo]), ...quiet });
+    expect(onLoaded.mock.calls).toEqual([[[bea, cleo]]]);
+  });
+
+  it.each<[string, (selection: Selection) => void, Customer[]]>([
+    ['adding', ({ add }) => add([bea]), [ana, bea]],
+    ['removing', ({ remove }) => remove([ana]), []],
+    ['clearing', ({ clear }) => clear(), []],
+    ['cancelling', ({ cancelReading }) => cancelReading(), [ana]],
+  ])('%s makes a late answer or failure do nothing', async (_name, change, expected) => {
+    for (const end of ['succeed', 'fail'] as const) {
+      const { result, onLoaded, start, state } = setUp();
+      const read = start();
+      act(() => change(result.current));
+      expect(state()).toEqual({ entries: sorted(expected), ...quiet });
+      if (end === 'succeed') await read.succeed(ALL);
+      else await read.fail(new Error('Late.'));
+      expect(state()).toEqual({ entries: sorted(expected), ...quiet });
+      expect(onLoaded).not.toHaveBeenCalled();
+    }
+  });
+
+  it('a late answer does not end a newer read', async () => {
+    const { result, start, state } = setUp();
+    const older = start();
+    act(() => result.current.clear());
+    const newer = start();
+    await older.succeed(ALL);
+    expect(state()).toEqual({ entries: [], isReading: true, error: undefined });
+    await newer.succeed([bea]);
+    expect(state()).toEqual({ entries: sorted([bea]), ...quiet });
+  });
+
+  it('reads once when it is asked twice', async () => {
+    const { result, start, state } = setUp();
+    const read = start();
+    const again = vi.fn(() => Promise.resolve([cleo]));
+    await act(() => result.current.selectAll(again));
+    expect(again).not.toHaveBeenCalled();
+    await read.succeed([bea]);
+    expect(state()).toEqual({ entries: sorted([bea]), ...quiet });
+  });
+
+  it('keeps the selection after a failure, which the next change forgets', async () => {
+    const { result, onLoaded, start, state } = setUp();
+    const error = new Error('No connection.');
+    await start().fail(error);
+    expect(state()).toEqual({ entries: sorted([ana]), isReading: false, error });
+    expect(onLoaded).not.toHaveBeenCalled();
+    act(() => result.current.add([bea]));
+    expect(state()).toEqual({ entries: sorted([ana, bea]), ...quiet });
   });
 });

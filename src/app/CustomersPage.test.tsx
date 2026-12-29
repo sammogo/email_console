@@ -4,7 +4,11 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fakeError } from '../adapters/fakes/fake-error.ts';
 import { fakeServices } from '../adapters/fakes/fake-services.ts';
-import { addCustomer, type ManyInGroupStatus } from '../modules/contacts/customers.ts';
+import {
+  addCustomer,
+  type Customer,
+  type ManyInGroupStatus,
+} from '../modules/contacts/customers.ts';
 import { CustomersPage } from './CustomersPage.tsx';
 
 afterEach(cleanup);
@@ -293,6 +297,24 @@ describe('EC-012: selecting customers', () => {
     await press('Select all customers');
     expect(alerts()[0]).toContain('internet connection');
     expect(selected()).toBe('1 customer selected');
+  });
+
+  it('EC-021: waits until everyone is selected, before it adds them to a group', async () => {
+    const { customers } = await setUp(3);
+    await tick(1);
+    await choose(LOYAL.name);
+    const everyone = await customers.list(50);
+    const reading = Promise.withResolvers<Customer[]>();
+    vi.spyOn(customers, 'list').mockReturnValueOnce(reading.promise);
+    await press('Select all customers');
+    expect(isDisabled('Add to group')).toBe(true);
+    await press('Add to group');
+    expect(document.activeElement).toBe(button('Add to group'));
+    expect(await customers.countInGroup('loyal')).toBe(0);
+    reading.resolve(everyone);
+    expect(await screen.findByText('3 customers selected')).toBeTruthy();
+    await press('Add to group');
+    expect(await customers.countInGroup('loyal')).toBe(3);
   });
 
   it('works with the keyboard', async () => {

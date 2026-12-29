@@ -362,6 +362,55 @@ describe('EC-021: the number of recipients', () => {
     expect(number().textContent).toBe('2 recipients, 0 skipped');
   });
 
+  it.each(['answer', 'failure'])(
+    'ignores a late %s for an earlier choice, also when that is chosen again',
+    async (end) => {
+      const services = await openDraft(audience({ groupIds: ['loyal', 'summer'] }));
+      const late = Promise.withResolvers<Customer[]>();
+      const read = vi.spyOn(services.customers, 'listInGroups').mockReturnValueOnce(late.promise);
+      // The count finds that this group is gone. Only a count that matters may say so.
+      const lookUp = vi.spyOn(services.groups, 'get').mockResolvedValueOnce(undefined);
+      await count();
+      expect(number().textContent).toBe('Counting…');
+      expect([read.mock.calls.length, lookUp.mock.calls.length]).toEqual([1, 2]);
+      await tick(SEND, 'Loyal');
+      expect(number().textContent).toBe('');
+      expect(button('Count recipients').getAttribute('aria-disabled')).toBe('false');
+      await tick(SEND, 'Loyal');
+      expect(number().textContent).toBe('');
+      await act(async () => {
+        if (end === 'answer') late.resolve([]);
+        else late.reject(fakeError('unavailable'));
+        await new Promise((resolve) => setTimeout(resolve));
+      });
+      expect(number().textContent).toBe('');
+      expect(alerts()).toEqual([]);
+      await count();
+      expect(number().textContent).toBe('3 recipients, 0 skipped');
+    },
+  );
+
+  it('removes an old error when the choice changes', async () => {
+    const services = await openNew();
+    await choose('Everyone');
+    services.suppressions.offline = true;
+    await count();
+    expect(alerts()).toHaveLength(1);
+    await tick(LEAVE_OUT, 'Loyal');
+    expect(alerts()).toEqual([]);
+  });
+
+  it('counts once when it is pressed twice', async () => {
+    const services = await openNew();
+    const late = Promise.withResolvers<Customer[]>();
+    const read = vi.spyOn(services.customers, 'listAll').mockReturnValue(late.promise);
+    await choose('Everyone');
+    await count();
+    expect(button('Count recipients').getAttribute('aria-disabled')).toBe('true');
+    await count();
+    expect(read).toHaveBeenCalledOnce();
+  });
+
   it('explains a failure and can count again', async () => {
     const services = await openNew();
     await choose('Everyone');
@@ -566,6 +615,112 @@ describe('EC-021: "Select all customers" while it is still reading', () => {
     if (!accepted) await press('Clear selection');
     expect(shown()).toBe('No customers selected');
   });
+
+  const WAITING = ['Save', 'Count recipients', 'Review'];
+  const waiting = () =>
+    WAITING.filter((name) => button(name).getAttribute('aria-disabled') === 'true');
+  const box = (id: string) =>
+    screen.getByRole('checkbox', { name: `Select ${id} ${id}@example.com` });
+
+  it('says so, and lets everything that uses the selection wait', async () => {
+    const { services, finishReading } = await setUpSlow();
+    await userEvent.type(nameField(), 'May sale');
+    await userEvent.selectOptions(template(), 'Spring news');
+    const text = screen.getByText(/^1 customer selected\. Selecting all customers…/);
+    expect(text.getAttribute('aria-live')).toBe('polite');
+    expect(waiting()).toEqual(WAITING);
+    for (const name of WAITING) {
+      await press(name);
+      expect(document.activeElement).toBe(button(name));
+    }
+    expect(await savedDrafts(services)).toEqual([]);
+    expect(number().textContent).toBe('');
+    expect(screen.queryByText(/^The review is coming soon/)).toBeNull();
+
+    await finishReading();
+    expect(shown()).toBe('4 customers selected');
+    expect(waiting()).toEqual([]);
+    await count();
+    expect(number().textContent).toContain('3 recipients, 1 skipped');
+    await press('Review');
+    expect(screen.getByText(/^The review is coming soon/)).toBeTruthy();
+  });
+
+  it('keeps the focus on "Count recipients" when the answer arrives, and Enter then counts', async () => {
+    const { finishReading } = await setUpSlow();
+    const waitingButton = button('Count recipients');
+    waitingButton.focus();
+    await userEvent.keyboard('{Enter}');
+    expect(number().textContent).toBe('');
+    await finishReading();
+    expect(shown()).toBe('4 customers selected');
+    expect(document.activeElement).toBe(waitingButton);
+    await userEvent.keyboard('{Enter}');
+    expect(number().textContent).toContain('3 recipients, 1 skipped');
+  });
+
+  it.each([
+    ['ticking', () => userEvent.click(box('bea')), '2 customers selected'],
+    ['unticking', () => userEvent.click(box('ana')), 'No customers selected'],
+    ['"Select all shown"', () => press('Select all shown'), '4 customers selected'],
+  ])('is cancelled by %s, and the late answer changes nothing', async (_name, change, text) => {
+    const { services, finishReading } = await setUpSlow();
+    await services.customers.add({
+      ...(await services.customers.getMany(['ana']))[0]!,
+      id: 'late',
+      linkCode: 'late',
+    });
+    await change();
+    expect(shown()).toBe(text);
+    expect(button('Save').getAttribute('aria-disabled')).toBe('false');
+    await finishReading();
+    expect(shown()).toBe(text);
+  });
+
+  it('does not hold up another option, and is not continued afterwards', async () => {
+    const { services, finishReading } = await setUpSlow();
+    await choose('Everyone');
+    expect(button('Save').getAttribute('aria-disabled')).toBe('false');
+    await count();
+    expect(number().textContent).toContain('3 recipients, 1 skipped');
+    await choose('Selected customers');
+    await finishReading();
+    expect(await screen.findByText('1 customer selected')).toBeTruthy();
+    await choose('Groups');
+    await press('Save');
+    expect((await savedDrafts(services))[0]!.audience).toEqual(NOBODY);
+  });
+
+  it('can save after a failure, with the customers that are still selected', async () => {
+    const services = await openNew();
+    await choose('Selected customers');
+    await screen.findByText('4 customers');
+    await userEvent.click(box('ana'));
+    services.customers.offline = true;
+    await press('Select all customers');
+    expect(alerts()).toEqual([expect.stringContaining('internet connection')]);
+    expect(shown()).toBe('1 customer selected');
+    await press('Save');
+    expect((await savedDrafts(services))[0]!.audience.customerIds).toEqual(['ana']);
+  });
+
+  it('accepts no change of the customers while the draft is being saved', async () => {
+    const services = await openNew();
+    await choose('Selected customers');
+    await screen.findByText('4 customers');
+    await userEvent.click(box('ana'));
+    const saving = Promise.withResolvers<void>();
+    const add = vi.spyOn(services.campaigns, 'addDraft').mockReturnValue(saving.promise);
+    await press('Save');
+    await userEvent.click(box('bea'));
+    for (const name of ['Select all shown', 'Select all customers', 'Clear selection']) {
+      await press(name);
+      expect(shown()).toBe('1 customer selected');
+    }
+    saving.resolve();
+    await waitFor(() => expect(window.location.hash).toBe('#/campaigns'));
+    expect(add.mock.lastCall![0].audience.customerIds).toEqual(['ana']);
+  });
 });
 
 describe('EC-021: an out-of-date list', () => {
@@ -733,6 +888,38 @@ describe('EC-021: the limits', () => {
     const [draft] = await savedDrafts(services);
     expect(draft!.audience.customerIds).toHaveLength(1500);
     expect(draft!.audience.linkCodes).toHaveLength(1500);
+  });
+
+  it('blocks "Review" for too many customers without taking its focus away', async () => {
+    const services = fakeServices();
+    await addCustomers(services, 1501);
+    const people = { customerIds: ['c1'], linkCodes: ['code1'] };
+    await openDraft({ templateId: 'spring-news', ...audience(people) }, services, (given) =>
+      createTemplate(given, 'spring-news', {
+        ...EMPTY_TEMPLATE,
+        name: 'Spring news',
+        subject: 'Hello',
+        text: 'Hi',
+      }),
+    );
+    await screen.findByText('1,501 customers');
+    const everyone = await services.customers.listAll();
+    const reading = Promise.withResolvers<Customer[]>();
+    vi.spyOn(services.customers, 'listAll').mockReturnValueOnce(reading.promise);
+    await press('Select all customers');
+    await press('Review');
+    reading.resolve(everyone);
+    await screen.findByText('1,501 customers selected');
+    const review = button('Review');
+    expect(document.activeElement).toBe(review);
+    expect([review.disabled, review.getAttribute('aria-disabled')]).toEqual([false, 'true']);
+    await press('Review');
+    expect(screen.queryByText(/^The review is coming soon/)).toBeNull();
+    await press('Clear selection');
+    expect(review.disabled).toBe(true);
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Select c1500@example.com' }));
+    // The blocked press is not remembered.
+    expect(screen.queryByText(/^The review is coming soon/)).toBeNull();
   });
 
   it('explains a name that is too long', async () => {

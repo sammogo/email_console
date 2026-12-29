@@ -188,7 +188,11 @@ export function CampaignEditor({
               type="radio"
               name="recipients"
               checked={mode === option.mode}
-              onChange={() => setMode(option.mode)}
+              onChange={() => {
+                // Reading all customers must not hold up "Everyone" or "Groups".
+                selection.cancelReading();
+                setMode(option.mode);
+              }}
             />
             {option.label}
           </label>
@@ -238,11 +242,10 @@ export function CampaignEditor({
         </div>
       )}
 
-      {/* Another choice makes a new one, so an answer for the earlier choice is never shown. */}
       <CountRecipients
-        key={JSON.stringify(content.audience)}
         services={services}
         audience={content.audience}
+        isWaiting={selection.isReading}
         onMissingGroups={(missing) =>
           setGroups((before) => before.filter((group) => !missing.includes(group.id)))
         }
@@ -261,10 +264,25 @@ export function CampaignEditor({
       )}
       {error !== undefined && <ErrorMessage error={error} />}
       <div className="buttons">
-        <button type="button" aria-disabled={busy} onClick={() => void run()}>
+        {/* Both wait while the selection is about to change, and keep the keyboard focus. */}
+        <button
+          type="button"
+          aria-disabled={busy || selection.isReading}
+          onClick={() => {
+            if (!selection.isReading) void run();
+          }}
+        >
           {isGone ? 'Save as a new campaign' : 'Save'}
         </button>
-        <button type="button" disabled={!isReady} onClick={() => setReviewing(true)}>
+        <button
+          type="button"
+          // Too many customers can be selected while it has the focus, so a problem only blocks it.
+          disabled={!isReady && !problem}
+          aria-disabled={!isReady || selection.isReading}
+          onClick={() => {
+            if (isReady && !selection.isReading) setReviewing(true);
+          }}
+        >
           Review
         </button>
       </div>

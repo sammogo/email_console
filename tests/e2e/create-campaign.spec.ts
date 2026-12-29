@@ -1,6 +1,13 @@
 import { createHash } from 'node:crypto';
 import type { Page } from '@playwright/test';
 import { FIRESTORE, PROJECT_ID } from '../support/emulators.ts';
+import {
+  expectOnlyConnectionCheck,
+  hold,
+  pressWithKeyboard,
+  READING,
+  SAVING,
+} from './support/slow.ts';
 import { expect, test } from './support/test.ts';
 
 const LIST = '#/campaigns';
@@ -756,6 +763,194 @@ test('EC-021: with a slow connection, the saved customers are those that the scr
   await expectScreen(page, LIST, 'Campaigns');
   const { length } = (await stored())[0]!.customerIds;
   expect(`${length} ${length === 1 ? 'customer' : 'customers'} selected`).toBe(shown);
+});
+
+const WAITING = ['Save', 'Count recipients', 'Review'];
+const expectWaiting = async (page: Page, isWaiting: boolean) => {
+  for (const name of WAITING) {
+    await expect(button(page, name)).toHaveAttribute('aria-disabled', String(isWaiting));
+  }
+};
+const reading = (page: Page) =>
+  page.getByRole('region', { name: 'Selected customers' }).getByText(/Selecting all customers…/);
+const allIds = [ANA, BEA, CLEO, ZOE, DORA].map(({ email }) => idOf(email)).sort();
+
+for (const end of ['success', 'failure', 'cancelling'] as const) {
+  test(`EC-021: Save, count and review wait while all customers are read, and work after ${end}`, async ({
+    page,
+    outsideRequests,
+  }) => {
+    test.setTimeout(120_000);
+    await seedAll();
+    await openNew(page);
+    await nameField(page).fill('Spring sale');
+    await templateField(page).selectOption(SPRING.name);
+    await option(page, 'Selected customers').check();
+    await person(page, 'Ana').check();
+    await expectWaiting(page, false);
+    const read = await hold(page, READING);
+    await pressWithKeyboard(page, 'Select all customers');
+    await read.started();
+    await expect(reading(page)).toHaveText(
+      '1 customer selected. Selecting all customers… Please wait, or press “Clear selection” to stop.',
+    );
+    await expect(reading(page)).toHaveAttribute('aria-live', 'polite');
+    await expectWaiting(page, true);
+    for (const name of WAITING) await pressWithKeyboard(page, name);
+    await expect(numbers(page)).toHaveText('');
+    await expect(page.getByText(/^The review is coming soon/)).toHaveCount(0);
+    await expectScreen(page, NEW, 'New campaign');
+    expect(await stored()).toEqual([]);
+
+    let expected = allIds;
+    let numberText = '4 recipients, 1 skippedUnsubscribed: 1';
+    if (end === 'success') {
+      await read.finish();
+      await expect(selected(page)).toHaveText('5 customers selected');
+      await expect(button(page, 'Review')).toBeFocused();
+    } else if (end === 'failure') {
+      read.fail();
+      await expect(page.getByRole('alert')).toContainText('internet connection', {
+        timeout: 40_000,
+      });
+      await expect(selected(page)).toHaveText('1 customer selected');
+      await expect(button(page, 'Review')).toBeFocused();
+      await read.repair();
+      expected = [idOf(ANA.email)];
+      numberText = '1 recipient, 0 skipped';
+    } else {
+      await pressWithKeyboard(page, 'Clear selection');
+      await expect(selected(page)).toHaveText('No customers selected');
+      await person(page, 'Bea').check();
+      await read.finish();
+      await expect(selected(page)).toHaveText('1 customer selected');
+      await expect(page.getByRole('checkbox', { checked: true })).toHaveCount(1);
+      expected = [idOf(BEA.email)];
+      numberText = '1 recipient, 0 skipped';
+    }
+    await expect(reading(page)).toHaveCount(0);
+    await expectWaiting(page, false);
+    await expect(async () => {
+      await count(page);
+      await expect(numbers(page)).toHaveText(numberText);
+    }).toPass({ timeout: 60_000 });
+    await pressWithKeyboard(page, 'Review');
+    await expect(page.getByText(/^The review is coming soon/)).toBeVisible();
+    await save(page);
+    await expectScreen(page, LIST, 'Campaigns');
+    expect(await stored()).toMatchObject([
+      { name: 'Spring sale', everyone: false, groupIds: [], customerIds: expected },
+    ]);
+    expectOnlyConnectionCheck(outsideRequests);
+  });
+}
+
+for (const name of WAITING) {
+  test(`EC-021: "${name}" keeps the keyboard focus when all customers are selected`, async ({
+    page,
+  }) => {
+    await seedAll();
+    await openNew(page);
+    await nameField(page).fill('Spring sale');
+    await templateField(page).selectOption(SPRING.name);
+    await option(page, 'Selected customers').check();
+    await person(page, 'Ana').check();
+    const read = await hold(page, READING);
+    await pressWithKeyboard(page, 'Select all customers');
+    await read.started();
+    await pressWithKeyboard(page, name);
+    await read.finish();
+    await expect(selected(page)).toHaveText('5 customers selected');
+    await expect(button(page, name)).toHaveAttribute('aria-disabled', 'false');
+    await expect(button(page, name)).toBeFocused();
+  });
+}
+
+for (const kind of ['Everyone', 'Groups', 'Selected customers'] as const) {
+  test(`EC-021: a slow save of "${kind}" keeps what the screen showed when Save was pressed`, async ({
+    page,
+  }) => {
+    await seedAll();
+    await openNew(page);
+    await nameField(page).fill('Spring sale');
+    await box(page, LEAVE_OUT, SUMMER.name).check();
+    await option(page, 'Groups').check();
+    await box(page, SEND, LOYAL.name).check();
+    await option(page, 'Selected customers').check();
+    await person(page, 'Ana').check();
+    const read = await hold(page, READING);
+    await button(page, 'Select all customers').click();
+    await read.started();
+    // Both of these stop the reading.
+    if (kind === 'Selected customers') await person(page, 'Zoë').check();
+    else await option(page, kind).check();
+    await expect(button(page, 'Save')).toHaveAttribute('aria-disabled', 'false');
+
+    const saving = await hold(page, SAVING);
+    await save(page);
+    await saving.started();
+    // The late answer arrives while the draft is being saved, and she tries to change everything.
+    await read.finish();
+    await expect(nameField(page)).not.toBeEditable();
+    await expect(templateField(page)).toBeDisabled();
+    for (const control of await page.locator('main').getByRole('radio').all()) {
+      await expect(control).toBeDisabled();
+    }
+    for (const control of await page.locator('main').getByRole('checkbox').all()) {
+      await expect(control).toBeDisabled();
+    }
+    await expect(option(page, kind)).toBeChecked();
+    if (kind === 'Selected customers') {
+      for (const name of ['Select all customers', 'Clear selection', 'Select all shown']) {
+        await expect(button(page, name)).toBeDisabled();
+      }
+      await expect(selected(page)).toHaveText('2 customers selected');
+    }
+    expect(await stored()).toEqual([]);
+    await saving.finish();
+    await expectScreen(page, LIST, 'Campaigns');
+    const people = kind === 'Selected customers' ? [idOf(ANA.email), idOf(ZOE.email)].sort() : [];
+    expect(await stored()).toMatchObject([
+      {
+        name: 'Spring sale',
+        everyone: kind === 'Everyone',
+        groupIds: kind === 'Groups' ? [LOYAL.id] : [],
+        customerIds: people,
+        excludedGroupIds: [SUMMER.id],
+      },
+    ]);
+    await page.reload();
+    await rows(page).getByRole('link').click();
+    await expect(option(page, kind)).toBeChecked();
+  });
+}
+
+test('EC-021: after a failed save, a changed selection is saved as the screen shows it', async ({
+  page,
+  outsideRequests,
+}) => {
+  test.setTimeout(180_000);
+  await seedAll();
+  await openNew(page);
+  await option(page, 'Selected customers').check();
+  await person(page, 'Ana').check();
+  const saving = await hold(page, SAVING);
+  await save(page);
+  await saving.started();
+  saving.fail();
+  await expect(page.getByRole('alert')).toContainText('internet connection', { timeout: 90_000 });
+  await expect(selected(page)).toHaveText('1 customer selected');
+  expect(await stored()).toEqual([]);
+  await saving.repair();
+  await button(page, 'Select all customers').click();
+  await expect(selected(page)).toHaveText('5 customers selected');
+  await person(page, 'Ana').uncheck();
+  await save(page);
+  await expectScreen(page, LIST, 'Campaigns');
+  expect(await stored()).toMatchObject([
+    { customerIds: allIds.filter((id) => id !== idOf(ANA.email)) },
+  ]);
+  expectOnlyConnectionCheck(outsideRequests);
 });
 
 test('EC-021: the longest names fit a phone of 320 pixels with text of 200%', async ({ page }) => {

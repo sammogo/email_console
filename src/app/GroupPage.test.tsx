@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeError } from '../adapters/fakes/fake-error.ts';
@@ -98,6 +98,8 @@ describe('the customers of a group', () => {
   });
 });
 
+type Customers = ReturnType<typeof fakeServices>['customers'];
+
 describe('EC-012: removing many customers', () => {
   const status = () => screen.getByRole('status').textContent;
   const tick = async (...indexes: number[]) => {
@@ -174,6 +176,85 @@ describe('EC-012: removing many customers', () => {
     expect(change.mock.lastCall![0]).toMatchObject([{ id: 'new', linkCode: before!.linkCode }]);
     expect(await customers.countInGroup('loyal')).toBe(0);
     expect(screen.getByText('No customers selected')).toBeTruthy();
+  });
+
+  /** Keeps back every reply of this function until the returned one is called. */
+  const holdReply = <K extends 'setManyInGroup' | 'listInGroup'>(customers: Customers, name: K) => {
+    const held = Promise.withResolvers<void>();
+    const real = customers[name].bind(customers) as (...given: unknown[]) => Promise<unknown>;
+    const reply = async (...given: unknown[]) => {
+      const result = await real(...given);
+      await held.promise;
+      return result;
+    };
+    vi.spyOn(customers, name).mockImplementationOnce(reply as never);
+    return () =>
+      act(async () => {
+        held.resolve();
+        // Lets everything that waited for the reply finish.
+        await new Promise((resolve) => setTimeout(resolve));
+      });
+  };
+
+  it('EC-021: waits until everyone is selected, before it removes them', async () => {
+    const { customers } = await open(3);
+    await tick(0);
+    const finishReading = holdReply(customers, 'listInGroup');
+    await press('Select all customers');
+    const remove = screen.getByRole('button', { name: 'Remove from group' });
+    expect(remove.getAttribute('aria-disabled')).toBe('true');
+    await press('Remove from group');
+    expect(document.activeElement).toBe(remove);
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(await customers.countInGroup('loyal')).toBe(3);
+    await finishReading();
+    expect(remove.getAttribute('aria-disabled')).toBe('false');
+    await press('Remove from group');
+    expect(await customers.countInGroup('loyal')).toBe(0);
+  });
+
+  it('EC-021: does not select removed customers again by a late answer', async () => {
+    const { customers } = await open(3);
+    await tick(0);
+    const finishRemoving = holdReply(customers, 'setManyInGroup');
+    await press('Remove from group');
+    const finishReading = holdReply(customers, 'listInGroup');
+    await press('Select all customers');
+    await finishRemoving();
+    expect(screen.getByText('No customers selected')).toBeTruthy();
+    await finishReading();
+    expect(screen.getByText('No customers selected')).toBeTruthy();
+    expect(screen.getByText('2 customers')).toBeTruthy();
+  });
+
+  it.each(['Select all customers', 'Show more'])(
+    'EC-021: subtracts removed customers once when "%s" already left them out',
+    async (name) => {
+      const { customers } = await open(60);
+      await press('Select all customers');
+      // Two who are shown stay.
+      await tick(0, 1);
+      const finishRemoving = holdReply(customers, 'setManyInGroup');
+      await press('Remove from group');
+      await press(name);
+      await finishRemoving();
+      expect(screen.getByText('2 customers')).toBeTruthy();
+      expect(rows()).toHaveLength(2);
+      expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
+    },
+  );
+
+  it('EC-021: does not show removed customers again by a late "Show more"', async () => {
+    const { customers } = await open(120);
+    await press('Select all customers');
+    await tick(0);
+    const finishReading = holdReply(customers, 'listInGroup');
+    await press('Show more');
+    await press('Remove from group');
+    expect(rows()).toHaveLength(1);
+    await finishReading();
+    expect(rows()).toHaveLength(1);
+    expect(screen.getByText('1 customer')).toBeTruthy();
   });
 
   it('uses the new name after a rename', async () => {
