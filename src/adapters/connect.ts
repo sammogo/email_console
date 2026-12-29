@@ -6,6 +6,7 @@ import type { DraftStore } from '../modules/campaigns/drafts.ts';
 import type { AddServices, CustomerStore } from '../modules/contacts/customers.ts';
 import type { ImportStore } from '../modules/contacts/import-customers.ts';
 import type { GroupServices } from '../modules/groups/groups.ts';
+import type { DailyLimitServices } from '../modules/sending/daily-limit.ts';
 import type { SenderServices } from '../modules/sending/sending-account.ts';
 import type { SuppressionServices } from '../modules/suppression/do-not-send.ts';
 import type { TemplateServices } from '../modules/templates/templates.ts';
@@ -15,6 +16,7 @@ import { FirebaseAccess } from './firebase-access.ts';
 import { FirebaseBusiness } from './firebase-business.ts';
 import { FirebaseCampaigns } from './firebase-campaigns.ts';
 import { FirebaseCustomers } from './firebase-customers.ts';
+import { FirebaseDailyLimit } from './firebase-daily-limit.ts';
 import { FirebaseGroups } from './firebase-groups.ts';
 import { FirebaseSenders } from './firebase-senders.ts';
 import { FirebaseSuppressions } from './firebase-suppressions.ts';
@@ -27,6 +29,7 @@ export interface Services
   extends
     AddServices,
     BusinessServices,
+    DailyLimitServices,
     GroupServices,
     SenderServices,
     SuppressionServices,
@@ -34,10 +37,18 @@ export interface Services
   access: Access;
   campaigns: CampaignStore & DraftStore;
   customers: CustomerStore & ImportStore;
+  /**
+   * Where the panel and the unsubscribe page are, such as "https://shop.example.com". The property
+   * SITE_URL of the cloud job must hold the same address.
+   */
+  siteAddress: string;
 }
 
-/** Connects to real Firebase on the hosted site, and only to the emulators during development. */
-export async function connect(): Promise<Services> {
+/**
+ * Connects to real Firebase on the hosted site, and only to the emulators during development.
+ * `origin` is where the panel is open, such as "https://shop.example.com".
+ */
+export async function connect(origin: string): Promise<Services> {
   // After a failed request, Firestore writes the whole request to the console, with customer details.
   setLogLevel('silent');
   const connection = import.meta.env.DEV
@@ -48,6 +59,7 @@ export async function connect(): Promise<Services> {
     business: new FirebaseBusiness(connection.firestore),
     campaigns: new FirebaseCampaigns(connection.firestore),
     customers: new FirebaseCustomers(connection.firestore),
+    dailyLimit: new FirebaseDailyLimit(connection.firestore),
     groups: new FirebaseGroups(connection.firestore),
     senders: new FirebaseSenders(connection.firestore),
     suppressions: new FirebaseSuppressions(connection.firestore),
@@ -56,5 +68,7 @@ export async function connect(): Promise<Services> {
     clock: systemClock,
     sha256,
     randomBytes,
+    // buildEmail() accepts only this name for the local computer.
+    siteAddress: origin.replace(/^http:\/\/localhost(?=:|$)/, 'http://127.0.0.1'),
   };
 }

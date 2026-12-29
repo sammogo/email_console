@@ -7,17 +7,15 @@ import {
   type BusinessServices,
   type SaveDetailsResult,
 } from '../modules/campaigns/business-details.ts';
+import type { DailyLimitServices } from '../modules/sending/daily-limit.ts';
+import { DailyLimit } from './DailyLimit.tsx';
+import { MissingParts } from './MissingParts.tsx';
 import { EmptyState, ErrorMessage } from './parts.tsx';
 import { SendingAccount, type SendingAccountServices } from './SendingAccount.tsx';
 import { useAction } from './use-action.ts';
 import { useTask } from './use-task.ts';
 import { Waiting } from './Waiting.tsx';
 
-const PARTS = {
-  name: 'Business name',
-  address: 'Mailing address',
-  contact: 'Contact email address or phone number',
-};
 const REASONS = {
   'invalid-email': 'Please check the email address. It should look like ana@example.com.',
   'name-too-long': 'The business name can have up to 100 characters.',
@@ -28,7 +26,7 @@ const REASONS = {
 export function SettingsPage({
   services,
 }: {
-  services: BusinessServices & SendingAccountServices;
+  services: BusinessServices & SendingAccountServices & DailyLimitServices;
 }) {
   const { business } = services;
   const { outcome, retry } = useTask(useCallback(() => business.get(), [business]));
@@ -37,6 +35,7 @@ export function SettingsPage({
     <>
       <EditDetails services={services} loaded={outcome.value} />
       <SendingAccount services={services} />
+      <DailyLimit services={services} />
     </>
   );
 }
@@ -129,11 +128,7 @@ function MissingDetails({ saved }: { saved: BusinessDetails }) {
   return (
     <section aria-label="Missing details" className="error">
       <p>No email can be sent yet. Fill in and save what is missing:</p>
-      <ul>
-        {check.missing.map((part) => (
-          <li key={part}>{PARTS[part]}</li>
-        ))}
-      </ul>
+      <MissingParts missing={check.missing} />
     </section>
   );
 }

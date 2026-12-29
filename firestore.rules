@@ -71,6 +71,17 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    // How many emails may be sent per day. The cloud job reads it too. The numbers are those of the
+    // app in src/modules/sending/daily-limit.ts.
+    match /settings/sending {
+      allow read: if isApproved();
+      allow create, update: if isApproved()
+        && request.resource.data.keys().hasOnly(['dailyLimit'])
+        && request.resource.data.dailyLimit is int
+        && request.resource.data.dailyLimit >= 1
+        && request.resource.data.dailyLimit <= 400;
+    }
+
     // The panel changes only drafts. It also reads the counts of running campaigns.
     match /campaigns/{id} {
       allow read: if isApproved();
@@ -206,6 +217,17 @@ service cloud.firestore {
         && request.resource.data.customerIds is list
         && request.resource.data.customerIds.hasAll(resource.data.customerIds)
         && request.resource.data.customerIds.size() <= resource.data.customerIds.size() + 1;
+    }
+
+    // Requests from the public unsubscribe page, which needs no sign-in. Whoever knows a code can
+    // save its request once and see that it exists. Nobody can list, change or delete requests.
+    match /unsubscribes/{code} {
+      allow get: if true;
+      allow create: if isLinkCode(code)
+        && request.resource.data.keys().hasOnly(['at', 'applied'])
+        && request.resource.data.at == request.time
+        && request.resource.data.applied == false
+        && exists(/databases/$(database)/documents/unsubscribeLinks/$(code));
     }
 
     // Which customer moved away from an address, so that an import does not add her again. The ID is

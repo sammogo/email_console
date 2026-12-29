@@ -43,3 +43,13 @@ Points that agents noticed while building, to check before the first real use (E
 | EC-021, EC-023 | `workOutRecipients()` ignores a deleted excluded group and names it in `missing.groupIds`. Then stop and say so, because its former members could receive the campaign. |
 | EC-021 | A customer's ID belongs to her address. Save the link code of a selected customer too, so that nobody else is chosen when addresses change. |
 | EC-028 | When a request to unsubscribe is applied, also follow `movedAddresses`. An old link of a customer who was deleted and added again can miss her newest address. |
+| EC-023, EC-029 | The finish date of EC-022 is an estimate. It counts calendar days on this device. Give it `remainingInRunning()` as the emails that wait first. |
+| EC-029 | Read the limit with `readDailyLimit()`, and send nothing when that read fails. The highest limit, 400, is in both `firestore.rules` and `src/modules/sending/daily-limit.ts`. |
+| EC-026 | The worker must not call `checkTemplate()`, because it uses `URL`, which Apps Script does not have. Check that Apps Script also accepts `\p{…}` in regular expressions. The site address must be the real one, never `http://127.0.0.1`. |
+| All that add a collection | Add every new collection of `firestore.rules` to `CLOSED` in `tests/rules/unsubscribes-visitor.test.ts`. That test fails when one is missing. |
+| All that change `src/adapters/` | Also run `npm run test:rules`, even when `firestore.rules` did not change. Those tests use the real connection code without a browser. |
+| EC-028 | The job must be able to list and change `unsubscribes`. Visitors can only create a request and read one by its code. |
+| EC-038 | On the real site, check that `/unsubscribe` opens, that it loads `/__/firebase/init.json`, and that a link still works when an email app writes `#` as `%23`. |
+| EC-023 | `partsToReplace()` in `src/modules/templates/starter-templates.ts` names the parts such as "[product name]" for the warning. It does not look at picture descriptions. |
+| EC-026, EC-038 | `Services.siteAddress` is the address where the panel is open. The job's `SITE_URL` must be the same address, or the preview and the real email have different unsubscribe links. |
+| EC-023, EC-030 | Reuse `EmailPreview` and `MissingParts` from `src/app/` to show an email and what is missing in it. |
