@@ -41,7 +41,7 @@ export interface DraftStore {
    * returns false. Doing this again with the same template ID does not make a second template.
    */
   addTemplate(id: string, template: Template, pictures: TemplatePicture[]): Promise<boolean>;
-  /** Does nothing when the draft is already gone. */
+  /** Also deletes leftover pictures. Does nothing when the draft is already gone. */
   removeDraft(id: string): Promise<void>;
 }
 

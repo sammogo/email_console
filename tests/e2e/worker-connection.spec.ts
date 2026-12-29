@@ -1,12 +1,14 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync, rmSync } from 'node:fs';
+import type { Page } from '@playwright/test';
 import { loadWorker } from '../../harness/lib/worker-simulator.ts';
 import { FirestoreRest } from '../../src/adapters/apps-script/firestore-rest.ts';
 import { FakeAppsScript } from '../../src/adapters/fakes/fake-apps-script.ts';
 import type { Fields } from '../../src/modules/sending/job-database.ts';
 import { EMULATOR_TOKEN, fetchFromEmulator } from '../rules/apps-script-emulator.ts';
-import { PROJECT_ID } from '../support/emulators.ts';
+import { FIRESTORE, PROJECT_ID } from '../support/emulators.ts';
+import { draw } from './support/photos.ts';
 import { expect, test } from './support/test.ts';
 
 const BUILT = 'dist/worker/Code.js';
@@ -258,11 +260,150 @@ test('EC-028: a customer who unsubscribes after the campaign was confirmed gets 
   await expect(row).toContainText('2 sent');
 });
 
+/** Adds a picture to a template in the panel, and confirms a campaign for Ana and Bea with it. */
+const confirmWithPicture = async (page: Page) => {
+  const apps = new FakeAppsScript();
+  apps.token = EMULATOR_TOKEN;
+  apps.properties = { ...apps.properties, PROJECT_ID };
+  apps.UrlFetchApp.fetch = fetchFromEmulator;
+  const documents = `http://${FIRESTORE.host}:${FIRESTORE.port}/v1/projects/${PROJECT_ID}/databases/(default)/documents`;
+  /** Reads or changes the database itself, past the security rules. */
+  const request = async (path: string, change?: { method: string; body?: string }) => {
+    const headers = { Authorization: `Bearer ${EMULATOR_TOKEN}` };
+    const response = await fetch(`${documents}/${path}`, { ...change, headers });
+    expect(response.status).toBe(200);
+    return (await response.json()) as { fields?: Record<string, { bytesValue?: string }> };
+  };
+  const now = new Date();
+  const templateId = 'a'.repeat(32);
+  const template = `templates/${templateId}`;
+  const campaign = `campaigns/${'f'.repeat(32)}`;
+  const create = (path: string, data: Fields) => ({ path, updateTime: undefined, data });
+  const saved = new FirestoreRest(apps, PROJECT_ID).save([
+    create(template, {
+      ...{ name: 'Spring news', subject: 'Hello', heading: '', text: 'We have news.' },
+      ...{ buttonLabel: '', buttonUrl: '', updatedAt: now },
+      fallbacks: { firstName: 'there', lastName: '', fullName: 'there' },
+    }),
+    create('settings/business', {
+      ...{ name: 'Shop', address: '1 Main Street', email: 'shop@example.com', phone: '' },
+    }),
+    create('senders/one', { email: 'sender@example.com', lastRunAt: now, emailsLeft: 100 }),
+    create('settings/sender', { senderId: 'one' }),
+    ...['ana', 'bea'].map((name) => {
+      const id = createHash('sha256').update(`${name}@example.com`).digest('hex');
+      return create(`customers/${id}`, {
+        ...{ email: `${name}@example.com`, firstName: name, lastName: '' },
+        ...{ firstNameLower: name, lastNameLower: '', linkCode: id.slice(0, 32), createdAt: now },
+      });
+    }),
+    create(campaign, {
+      ...{ name: 'August sale', status: 'draft', templateId },
+      audience: {
+        everyone: true,
+        ...{ groupIds: [], customerIds: [], linkCodes: [], excludedGroupIds: [] },
+      },
+      ...{ createdBy: 'owner@example.com', createdAt: now },
+    }),
+  ]);
+  expect(saved.status).toBe('saved');
+
+  await page.goto(`/#/${template}`);
+  await page.getByLabel('Email address').fill('owner@example.com');
+  await page.getByRole('button', { name: 'Sign in for testing' }).click();
+  // Noise needs many different bytes.
+  const buffer = await draw(page, 'jpeg', 400, 300, 'noise');
+  await page
+    .getByLabel(/^New picture \(/)
+    .setInputFiles({ name: 'photo.jpg', mimeType: 'image/jpeg', buffer });
+  await page.getByRole('textbox', { name: 'What the new picture shows' }).fill('Red roses');
+  await page.getByRole('button', { name: 'Add picture', exact: true }).click();
+  const pictures = page.getByRole('list', { name: 'Pictures', exact: true }).getByRole('img');
+  await expect(pictures).toHaveCount(1, { timeout: 20_000 });
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Templates');
+  const original = (await request(`${template}/pictures/1`)).fields!['data']!.bytesValue!;
+  expect(Buffer.from(original, 'base64').length).toBeGreaterThan(10_000);
+
+  await page.goto(`/#/${campaign}/review`);
+  const confirm = page.getByRole('button', { name: 'Confirm and send', exact: true });
+  await expect(confirm).toHaveAttribute('aria-disabled', 'false');
+  await confirm.click();
+  const facts = page.locator('dl[aria-label="Campaign"] dd');
+  await expect(facts.nth(0)).toHaveText('Sending');
+  await expect(facts.nth(1)).toHaveText('2 waiting of 2');
+
+  const { UrlFetchApp, ScriptApp, LockService, PropertiesService, MailApp, Utilities } = apps;
+  const services = { UrlFetchApp, ScriptApp, LockService, PropertiesService, MailApp, Utilities };
+  const { runQueue } = loadWorker(buildJob(), services);
+  /** Both customers got the picture exactly as the template had it when she confirmed. */
+  const expectPictureInEmails = () => {
+    const sentTo = apps.emails.map(({ to }) => to).sort();
+    expect(sentTo).toEqual(['ana@example.com', 'bea@example.com']);
+    for (const { htmlBody, inlineImages } of apps.emails) {
+      expect(htmlBody.match(/<img src="[^"]*"/g)).toEqual(['<img src="cid:picture1"']);
+      expect(Object.keys(inlineImages!)).toEqual(['picture1']);
+      const picture = inlineImages!['picture1']!;
+      expect(picture.getContentType()).toBe('image/jpeg');
+      expect(Buffer.from(picture.getBytes()).toString('base64')).toBe(original);
+    }
+  };
+  return { apps, runQueue, request, template, campaign, facts, expectPictureInEmails };
+};
+
+test('EC-044: AC-7 the built job sends the picture with the same bytes as in the template', async ({
+  page,
+}) => {
+  const sending = await confirmWithPicture(page);
+  const { runQueue, request, template, facts, expectPictureInEmails } = sending;
+  // The campaign has its own copy, so this no longer matters.
+  await request(`${template}/pictures/1`, { method: 'DELETE' });
+  await request(template, { method: 'DELETE' });
+
+  expect(runQueue()).toEqual({ sent: 2 });
+  expectPictureInEmails();
+  await page.reload();
+  await expect(facts.nth(0)).toHaveText('Finished');
+  await expect(facts.nth(1)).toHaveText('2 sent of 2');
+});
+
+test('EC-044: AC-6 nothing is sent while a picture is damaged, and the campaign page says why', async ({
+  page,
+}) => {
+  const sending = await confirmWithPicture(page);
+  const { apps, runQueue, request, campaign, facts, expectPictureInEmails } = sending;
+  const picture = `${campaign}/pictures/1`;
+  const { fields } = await request(picture);
+  const save = (changed: object) =>
+    request(picture, { method: 'PATCH', body: JSON.stringify({ fields: changed }) });
+  await save({ ...fields, data: { bytesValue: '' } });
+
+  expect(runQueue).toThrow('A picture of a running campaign is missing or damaged.');
+  expect(apps.emails).toEqual([]);
+  await page.reload();
+  const alert = page.getByRole('alert');
+  await expect(alert).toContainText('a picture of this campaign is missing or damaged');
+  await expect(alert).toContainText('the remaining customers keep waiting');
+  await expect(facts.nth(0)).toHaveText('Sending');
+  await expect(facts.nth(1)).toHaveText('2 waiting of 2');
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
+  ).toBeLessThanOrEqual(0);
+
+  // Nobody was forgotten, and the message goes away.
+  await save(fields!);
+  expect(runQueue()).toEqual({ sent: 2 });
+  expectPictureInEmails();
+  await page.reload();
+  await expect(facts.nth(0)).toHaveText('Finished');
+  await expect(alert).toHaveCount(0);
+});
+
 test('EC-026: AC-7 the built job contains nothing that Apps Script does not have', () => {
   const code = buildJob();
   // `UrlFetchApp.fetch()` is allowed, and `fetch()` alone is not.
   const missing =
-    /\b(?:async|await|Promise|setTimeout|setInterval|queueMicrotask|XMLHttpRequest|URL|URLSearchParams|TextEncoder|TextDecoder|crypto|require|process|window|localStorage)\b|(?<![.\w])fetch\b|firebase\/|@firebase/g;
+    /\b(?:Buffer|atob|btoa|async|await|Promise|setTimeout|setInterval|queueMicrotask|XMLHttpRequest|URL|URLSearchParams|TextEncoder|TextDecoder|crypto|require|process|window|localStorage)\b|(?<![.\w])fetch\b|firebase\/|@firebase/g;
   expect(code.match(missing)).toBeNull();
   expect(code).toMatch(/^function runQueue\(\) \{/m);
 });

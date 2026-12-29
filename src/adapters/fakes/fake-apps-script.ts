@@ -1,5 +1,6 @@
 import type {
   AppsScript,
+  AppsScriptBlob,
   FetchOptions,
   FetchResponse,
   MailOptions,
@@ -71,6 +72,20 @@ export class FakeAppsScript implements AppsScript {
     getRemainingDailyQuota: () => {
       this.#failIfAsked();
       return this.emailsLeft;
+    },
+  };
+
+  /** As in Apps Script, bytes are plain lists with numbers from -128 to 127. */
+  readonly Utilities = {
+    base64Decode: (encoded: string): number[] => {
+      const bytes = Buffer.from(encoded, 'base64');
+      if (bytes.toString('base64') !== encoded) throw new Error('Could not decode string.');
+      return [...new Int8Array(bytes)];
+    },
+    newBlob: (data: number[], contentType: string, name: string): AppsScriptBlob => {
+      const isByte = (one: number) => Number.isInteger(one) && one >= -128 && one <= 127;
+      if (!Array.isArray(data) || !data.every(isByte)) throw new Error('Cannot convert to Byte[].');
+      return { getBytes: () => [...data], getContentType: () => contentType, getName: () => name };
     },
   };
 

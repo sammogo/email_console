@@ -74,7 +74,7 @@ export class FirebaseTemplates implements TemplateStore {
   remove(id: string): Promise<void> {
     return saveTogether(this.#database, (transaction) => {
       transaction.delete(this.#template(id));
-      for (const number of NUMBERS) transaction.delete(this.#picture(id, number));
+      setPictures(this.#database, transaction, 'templates', id, []);
       return Promise.resolve();
     });
   }
@@ -84,18 +84,40 @@ export class FirebaseTemplates implements TemplateStore {
   }
 
   #picture(id: string, number: number) {
-    return pictureAt(this.#database, id, number);
+    return pictureAt(this.#database, 'templates', id, number);
   }
 }
 
+/** What has pictures. A campaign has its own copies. */
+type PictureOwner = 'templates' | 'campaigns';
+
 const templateAt = (database: Firestore, id: string) => doc(database, 'templates', id);
-const pictureAt = (database: Firestore, id: string, number: number) =>
-  doc(database, 'templates', id, 'pictures', String(number));
+const pictureAt = (database: Firestore, owner: PictureOwner, id: string, number: number) =>
+  doc(database, owner, id, 'pictures', String(number));
 
 /**
- * Saves a template as a part of a larger step. Also deletes the pictures that are not in the list.
- * Deleting one that is not there is fine.
+ * Saves pictures in their order as a part of a larger step, and deletes those that are not in the
+ * list. Deleting one that is not there is fine.
  */
+export function setPictures(
+  database: Firestore,
+  transaction: Transaction,
+  owner: PictureOwner,
+  id: string,
+  pictures: TemplatePicture[],
+): void {
+  pictures.forEach((picture, index) => {
+    transaction.set(pictureAt(database, owner, id, index + 1), {
+      ...picture,
+      data: Bytes.fromUint8Array(picture.data),
+    });
+  });
+  for (const number of NUMBERS.slice(pictures.length)) {
+    transaction.delete(pictureAt(database, owner, id, number));
+  }
+}
+
+/** Saves a template as a part of a larger step. Also deletes the pictures that are not in the list. */
 export function setTemplate(
   database: Firestore,
   transaction: Transaction,
@@ -103,15 +125,7 @@ export function setTemplate(
   pictures: TemplatePicture[],
 ): void {
   transaction.set(templateAt(database, id), fields);
-  pictures.forEach((picture, index) => {
-    transaction.set(pictureAt(database, id, index + 1), {
-      ...picture,
-      data: Bytes.fromUint8Array(picture.data),
-    });
-  });
-  for (const number of NUMBERS.slice(pictures.length)) {
-    transaction.delete(pictureAt(database, id, number));
-  }
+  setPictures(database, transaction, 'templates', id, pictures);
 }
 
 function toTemplate(entry: DocumentSnapshot): Template {

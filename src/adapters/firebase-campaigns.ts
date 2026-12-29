@@ -23,16 +23,16 @@ import {
 import type { Draft, DraftContent, DraftStore } from '../modules/campaigns/drafts.ts';
 import type { TemplatePicture } from '../modules/templates/pictures.ts';
 import type { Template } from '../modules/templates/templates.ts';
-import { setTemplate } from './firebase-templates.ts';
+import { setPictures, setTemplate } from './firebase-templates.ts';
 import { saveTogether } from './firebase-transaction.ts';
 
 const STATUSES: Campaign['status'][] = ['draft', 'preparing', 'running', 'finished'];
 
 /**
  * `campaigns/{id}` holds a campaign, with its `status` and, once it is confirmed, its `counts` and
- * a copy of everything that is sent. `campaigns/{id}/recipients/{customerId}` is its frozen list.
- * Saving uses transactions, because without a connection they fail, while setDoc() would wait
- * without an end.
+ * a copy of everything that is sent. `campaigns/{id}/recipients/{customerId}` is its frozen list,
+ * and `campaigns/{id}/pictures/{1..3}` holds its own pictures. Saving uses transactions, because
+ * without a connection they fail, while setDoc() would wait without an end.
  *
  * While a campaign is prepared, `attemptId` says which attempt may write and `progressAt` when it
  * last did. Each step changes `progressAt`, so the database can refuse a step of an old attempt.
@@ -89,8 +89,11 @@ export class FirebaseCampaigns implements CampaignStore, DraftStore, AttemptStor
   removeDraft(id: string): Promise<void> {
     return saveTogether(this.#database, async (transaction) => {
       const entry = this.#campaign(id);
+      if (!(await transaction.get(entry)).exists()) return;
       // The rules refuse this for a campaign that is no longer a draft.
-      if ((await transaction.get(entry)).exists()) transaction.delete(entry);
+      transaction.delete(entry);
+      // A stopped attempt can have left some.
+      setPictures(this.#database, transaction, 'campaigns', id, []);
     });
   }
 
@@ -154,8 +157,14 @@ export class FirebaseCampaigns implements CampaignStore, DraftStore, AttemptStor
       for (const { id: customerId, ...fields } of save) {
         transaction.set(doc(recipients, customerId), { ...fields, attemptId });
       }
-      // With the ID, because the rules refuse to change it. That stops an old attempt.
-      transaction.update(entry, { attemptId, progressAt: serverTimestamp() });
+      transaction.update(entry, progressOf(attemptId));
+    });
+  }
+
+  savePictures(id: string, attemptId: string, pictures: TemplatePicture[]): Promise<boolean> {
+    return this.#inAttempt(id, attemptId, (transaction, entry) => {
+      setPictures(this.#database, transaction, 'campaigns', id, pictures);
+      transaction.update(entry, progressOf(attemptId));
     });
   }
 
@@ -212,6 +221,9 @@ const isDraft = (entry: DocumentSnapshot) => statusOf(entry) === 'draft';
 const isCurrent = (entry: DocumentSnapshot, attemptId: string) =>
   statusOf(entry) === 'preparing' && entry.data()?.['attemptId'] === attemptId;
 
+/** With the ID, because the rules refuse to change it. That stops an old attempt. */
+const progressOf = (attemptId: string) => ({ attemptId, progressAt: serverTimestamp() });
+
 /** Only the fields that the owner can change. */
 const contentOf = ({ name, templateId, audience }: DraftContent) => ({
   name,
@@ -250,5 +262,6 @@ function toCampaign(entry: DocumentSnapshot): Campaign {
     subject: toText(template?.subject),
     confirmedBy: toText(saved['confirmedBy']),
     confirmedAt: toDate(saved['confirmedAt']),
+    ...(saved['problem'] === 'damaged-pictures' && { problem: 'damaged-pictures' as const }),
   };
 }

@@ -37,6 +37,9 @@ export class FirestoreRest implements JobDatabase {
   readonly #apps: AppsScript;
   /** The start of the name of every record. */
   readonly #root: string;
+  /** Apps Script gives bytes from -128 to 127, and a Uint8Array makes them 0 to 255. */
+  readonly #readBytes = (base64: string) =>
+    Uint8Array.from(this.#apps.Utilities.base64Decode(base64));
 
   constructor(apps: AppsScript, projectId: string) {
     this.#apps = apps;
@@ -125,7 +128,7 @@ export class FirestoreRest implements JobDatabase {
   #toFound({ fields, ...document }: RestDocument): StoredRecord {
     const record = this.#toRecord(document);
     try {
-      return { ...record, data: fromRestFields(fields) };
+      return { ...record, data: fromRestFields(fields, this.#readBytes) };
     } catch {
       return record;
     }
@@ -137,7 +140,7 @@ export class FirestoreRest implements JobDatabase {
     }
     const path = name.slice(this.#nameOf('').length);
     try {
-      return { path, updateTime, data: fromRestFields(fields) };
+      return { path, updateTime, data: fromRestFields(fields, this.#readBytes) };
     } catch {
       throw new JobError('damaged-record');
     }

@@ -27,11 +27,16 @@ const without = (data: object, name: string) =>
 
 describe('EC-027: readCampaign', () => {
   it('reads what the job needs', () => {
-    const { pictureCount: _count, ...needed } = CAMPAIGN;
     expect(read({ ...CAMPAIGN, name: 'Spring', status: 'running' })).toEqual({
       ...HELD,
-      ...needed,
+      ...CAMPAIGN,
+      problem: null,
     });
+  });
+
+  it('EC-044: reads how many pictures there are, and the problem of an earlier run', () => {
+    const saved = { pictureCount: 3, problem: 'damaged-pictures' };
+    expect(read({ ...CAMPAIGN, ...saved })).toEqual({ ...HELD, ...CAMPAIGN, ...saved });
   });
 
   it.each<[string, Record<string, unknown>]>([
@@ -61,14 +66,11 @@ describe('EC-027: readCampaign', () => {
     ['a count that is a text', { ...CAMPAIGN, counts: { ...CAMPAIGN.counts, sent: '2' } }],
     ['nobody who is waiting', { ...CAMPAIGN, counts: { ...CAMPAIGN.counts, sent: 3 } }],
     ['too many results', { ...CAMPAIGN, counts: { ...CAMPAIGN.counts, sent: 4 } }],
+    ['a number of pictures that is a text', { ...CAMPAIGN, pictureCount: '1' }],
+    ['half a picture', { ...CAMPAIGN, pictureCount: 0.5 }],
+    ['fewer than 0 pictures', { ...CAMPAIGN, pictureCount: -1 }],
   ])('refuses a campaign with %s', (_name, data) => {
     expect(() => read(data)).toThrow(expect.objectContaining({ problem: 'damaged-campaign' }));
-  });
-
-  it('refuses a campaign with pictures, because they cannot be sent yet', () => {
-    expect(() => read({ ...CAMPAIGN, pictureCount: 1 })).toThrow(
-      expect.objectContaining({ problem: 'campaign-with-pictures' }),
-    );
   });
 });
 
