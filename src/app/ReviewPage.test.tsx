@@ -771,14 +771,16 @@ describe('EC-024: confirming', () => {
     expect(screen.queryByRole('textbox')).toBeNull();
   });
 
-  it('EC-027: says that another device confirmed the campaign, and that it was sent', async () => {
+  it('EC-027: says that another device confirmed the campaign, and that it is finished', async () => {
     const services = await setUp();
     await open(services);
     const { review } = await openReview(services, ID);
     await confirmCampaign(services, review!, 'helper@example.com');
     services.campaigns.endSending(ID, { total: 1, sent: 1, failed: 0, uncertain: 0, skipped: 0 });
     await press('Confirm and send');
-    expect(await alert()).toMatch(/^This campaign was already confirmed and sent, perhaps from/);
+    expect(await alert()).toBe(
+      'This campaign was already confirmed, perhaps on another device, and is finished. Show the campaign',
+    );
     expect(showLink().getAttribute('href')).toBe(CAMPAIGN);
   });
 

@@ -31,7 +31,7 @@ const LATEST_HAND_OVER = MINUTE;
 /** A run cannot last this long, so the one that saved "sending" has certainly ended. */
 const UNCERTAIN_AFTER = 10 * MINUTE;
 const MAX_ATTEMPTS = 3;
-/** After this many problems in a row, the cause is probably Gmail and not the recipients. */
+/** After this many problems in a row, the cause is probably not the recipients. */
 const MAX_TROUBLES = 3;
 /** With more at once, a run that ends early has used more free reads for nothing. */
 const BATCH = 20;
@@ -58,6 +58,8 @@ class QueueRun {
   readonly #startedAt: number;
   #sent = 0;
   #troubles = 0;
+  /** How often in a row Firestore refused to save "sending" in the current campaign. */
+  #refusals = 0;
   #isLimitReached = false;
   #problem: JobError | undefined;
 
@@ -92,6 +94,7 @@ class QueueRun {
     /** They may still be waiting, but get no second turn in this run. */
     const held = new Set<string>();
     let isMore = true;
+    this.#refusals = 0;
     while (isMore && !this.#isOver()) {
       const limit = BATCH + held.size;
       const found = this.#find(`${campaign.path}/recipients`, 'waiting', limit);
@@ -99,6 +102,8 @@ class QueueRun {
         if (held.has(recipient.path)) continue;
         if (this.#isOver()) return;
         if (!this.#sendTo(campaign, recipient)) held.add(recipient.path);
+        // Searching on would use up the free reads of the day without sending anything.
+        if (this.#refusals >= MAX_TROUBLES) return;
       }
       isMore = found.length === limit;
     }
@@ -124,6 +129,7 @@ class QueueRun {
     const data = { status: 'sending', attempts: attempts + 1, sendingAt };
     // Most errors end the run here. If "sending" was saved after all, she becomes "uncertain" later.
     const saved = this.#attempt(() => database.save([{ path, updateTime, data }]));
+    this.#refusals = saved ? 0 : this.#refusals + 1;
     // Without this, another run may be sending to her right now.
     if (saved?.status !== 'saved') return false;
     const sending = { path, updateTime: saved.updateTimes[0]! };

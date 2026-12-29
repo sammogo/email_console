@@ -566,6 +566,48 @@ describe('EC-027: damaged data', () => {
     expect(world.sentTo()).toEqual(['bea']);
   });
 
+  /** Firestore refuses to save "sending" for these recipients. Returns whom the run tried. */
+  const refuseStarts = (world: World, isRefused: (path: string) => boolean) => {
+    const starts: string[] = [];
+    const refuse: WatchSteps = (step, moment) => {
+      if (!isStart(step) || moment === 'after') return;
+      starts.push(step.paths[0]!.split('/').at(-1)!);
+      if (isRefused(step.paths[0]!)) throw new JobError('refused-request');
+    };
+    expect(problemOf(() => world.runWith(refuse))).toBe('refused-request');
+    return starts;
+  };
+
+  it('leaves a campaign after 3 refusals in a row, with few reads, and sends the others', () => {
+    const names = numbered(1400);
+    const world = new World().addCampaign('one', names).addCampaign('two', ['bea'], later);
+    const starts = refuseStarts(world, (path) => path.startsWith('campaigns/one/'));
+    expect(starts).toEqual([...names.slice(0, 3), 'bea']);
+    expect(world.sentTo()).toEqual(['bea']);
+    // 2 campaigns, nobody who is "sending" in both, one search for 20 who wait, and Bea.
+    expect(world.store.reads).toBe(2 + 2 + 20 + 1);
+    world.expectConsistent('one');
+    world.expectConsistent('two');
+  });
+
+  it('does not search again when the third refusal is the last one of a search', () => {
+    const names = numbered(30);
+    const world = new World().addCampaign('one', names);
+    const refused = names.slice(17, 20);
+    const starts = refuseStarts(world, (path) => refused.some((name) => path.endsWith(name)));
+    expect(starts).toEqual(names.slice(0, 20));
+    expect(world.store.reads).toBe(1 + 1 + 20);
+  });
+
+  it('counts only refusals in a row, and separately for each campaign', () => {
+    const world = new World().addCampaign('one', ['a', 'b', 'c', 'd', 'e']);
+    world.addCampaign('two', ['f', 'g'], later);
+    const refused = ['a', 'b', 'd', 'e', 'f'];
+    const starts = refuseStarts(world, (path) => refused.includes(path.split('/').at(-1)!));
+    expect(starts).toEqual(['a', 'b', 'c', 'd', 'e', 'f', 'g']);
+    expect(world.sentTo()).toEqual(['c', 'g']);
+  });
+
   it('sends nothing more for a campaign whose results cannot be saved', () => {
     const world = new World().addCampaign('one', ['ana', 'bea', 'cleo']);
     world.addCampaign('two', ['dora'], later);
