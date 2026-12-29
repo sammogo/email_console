@@ -106,8 +106,8 @@ describe('EC-016: saving', () => {
     const services = openNew();
     const { templates } = services;
     const realAdd = templates.add.bind(templates);
-    vi.spyOn(templates, 'add').mockImplementationOnce(async (template) => {
-      await realAdd(template);
+    vi.spyOn(templates, 'add').mockImplementationOnce(async (...content) => {
+      await realAdd(...content);
       throw fakeError('unavailable');
     });
     await type('Template name', 'Spring news');

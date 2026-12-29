@@ -8,6 +8,7 @@ import {
   type SaveDetailsResult,
 } from '../modules/campaigns/business-details.ts';
 import { EmptyState, ErrorMessage } from './parts.tsx';
+import { SendingAccount, type SendingAccountServices } from './SendingAccount.tsx';
 import { useAction } from './use-action.ts';
 import { useTask } from './use-task.ts';
 import { Waiting } from './Waiting.tsx';
@@ -24,11 +25,20 @@ const REASONS = {
   'phone-too-long': 'The phone number can have up to 50 characters.',
 };
 
-export function SettingsPage({ services }: { services: BusinessServices }) {
+export function SettingsPage({
+  services,
+}: {
+  services: BusinessServices & SendingAccountServices;
+}) {
   const { business } = services;
   const { outcome, retry } = useTask(useCallback(() => business.get(), [business]));
   if (outcome.status !== 'done') return <Waiting outcome={outcome} retry={retry} />;
-  return <EditDetails services={services} loaded={outcome.value} />;
+  return (
+    <>
+      <EditDetails services={services} loaded={outcome.value} />
+      <SendingAccount services={services} />
+    </>
+  );
 }
 
 function EditDetails({
