@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { fakeServices } from '../../adapters/fakes/fake-services.ts';
+import type { TemplatePicture } from '../templates/pictures.ts';
+import { EMPTY_TEMPLATE } from '../templates/templates.ts';
 import {
   campaignName,
   changeDraft,
   createDraft,
+  createTemplateForDraft,
   deletedParts,
   draftProblem,
   EMPTY_DRAFT,
@@ -81,6 +84,79 @@ describe('EC-021 AC-1: saving a draft', () => {
     await services.campaigns.removeDraft('one');
     expect(await changeDraft(services, 'one', complete)).toBe('missing');
     expect(await services.campaigns.listDrafts()).toEqual([]);
+  });
+});
+
+describe('EC-047: a new template for a draft', () => {
+  const news = { ...EMPTY_TEMPLATE, name: ' News ', subject: 'Hello', text: 'Hi' };
+  const rose: TemplatePicture = {
+    data: new Uint8Array([1]),
+    type: 'image/jpeg',
+    width: 10,
+    height: 10,
+    alt: ' A  rose ',
+    position: 'above',
+  };
+  const setUp = async () => {
+    const services = fakeServices();
+    await createDraft(services, created, complete);
+    const template = { ...news, name: 'News', id: 'new', updatedAt: services.clock.now() };
+    return { services, template, before: await services.campaigns.getDraft('one') };
+  };
+
+  it('AC-1, AC-3: saves the template with its pictures and changes only the choice', async () => {
+    const { services, template, before } = await setUp();
+    expect(await createTemplateForDraft(services, 'one', 'new', news, [rose])).toEqual({
+      status: 'saved',
+      template,
+      isChosen: true,
+    });
+    expect(await services.templates.getWithPictures('new')).toEqual({
+      template,
+      pictures: [{ ...rose, alt: 'A rose' }],
+    });
+    expect(await services.campaigns.listDrafts()).toEqual([{ ...before, templateId: 'new' }]);
+  });
+
+  it('keeps recipients that were changed on another device meanwhile', async () => {
+    const { services } = await setUp();
+    const changed = { ...complete, name: 'Changed', audience: selected(2) };
+    await changeDraft(services, 'one', changed);
+    await createTemplateForDraft(services, 'one', 'new', news, []);
+    expect(await services.campaigns.getDraft('one')).toMatchObject({
+      ...changed,
+      templateId: 'new',
+    });
+  });
+
+  it('AC-6: keeps only the template when the draft is gone', async () => {
+    const { services, template } = await setUp();
+    await services.campaigns.removeDraft('one');
+    expect(await createTemplateForDraft(services, 'one', 'new', news, [])).toEqual({
+      status: 'saved',
+      template,
+      isChosen: false,
+    });
+    expect(await services.templates.list()).toEqual([template]);
+    expect(await services.campaigns.listDrafts()).toEqual([]);
+  });
+
+  it('makes one template when it is repeated after a lost reply', async () => {
+    const { services, template } = await setUp();
+    await createTemplateForDraft(services, 'one', 'new', news, []);
+    await createTemplateForDraft(services, 'one', 'new', news, []);
+    expect(await services.templates.list()).toEqual([template]);
+  });
+
+  it('saves nothing when the template has a problem', async () => {
+    const { services, before } = await setUp();
+    const wrong = { ...news, text: '{{nickname}}' };
+    expect(await createTemplateForDraft(services, 'one', 'new', wrong, [])).toEqual({
+      status: 'refused',
+      problems: [{ kind: 'unknown', text: '{{nickname}}', place: 'text' }],
+    });
+    expect(await services.templates.list()).toEqual([]);
+    expect(await services.campaigns.listDrafts()).toEqual([before]);
   });
 });
 

@@ -3,6 +3,13 @@ import { act, renderHook } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { useAction } from './use-action.ts';
 
+it('EC-047: passes on which button was pressed', async () => {
+  const save = vi.fn((_button: string) => Promise.resolve());
+  const { result } = renderHook(() => useAction(save));
+  await act(() => result.current.run('New template'));
+  expect(save).toHaveBeenCalledExactlyOnceWith('New template');
+});
+
 it('runs once when the button is pressed twice while saving, and can run again later', async () => {
   const saving = Promise.withResolvers<void>();
   const save = vi.fn(() => saving.promise);

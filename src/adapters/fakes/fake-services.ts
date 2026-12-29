@@ -17,16 +17,17 @@ export function fakeServices(access = new FakeAccess(['owner@example.com'])) {
   let calls = 0;
   const suppressions = new FakeSuppressions();
   const groups = new FakeGroups();
+  const templates = new FakeTemplates();
   return {
     access,
     business: new FakeBusiness(),
-    campaigns: new FakeCampaigns(),
+    campaigns: new FakeCampaigns(templates),
     customers: new FakeCustomers(suppressions, groups),
     dailyLimit: new FakeDailyLimit(),
     groups,
     senders: new FakeSenders(),
     suppressions,
-    templates: new FakeTemplates(),
+    templates,
     pictures: new FakePictures(),
     clock: new FakeClock(),
     sha256: (text: string) => Promise.resolve(createHash('sha256').update(text).digest('hex')),

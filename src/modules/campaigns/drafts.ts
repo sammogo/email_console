@@ -2,6 +2,13 @@
 import type { Clock } from '../../shared/clock.ts';
 import { toHex } from '../../shared/hex.ts';
 import type { RandomBytes } from '../suppression/link-code.ts';
+import type { TemplatePicture } from '../templates/pictures.ts';
+import {
+  createTemplate,
+  type SaveTemplateResult,
+  type Template,
+  type TemplateContent,
+} from '../templates/templates.ts';
 import type { Audience } from './recipients.ts';
 
 export interface DraftContent {
@@ -28,6 +35,12 @@ export interface DraftStore {
   listDrafts(): Promise<Draft[]>;
   /** The last save wins. Returns false, and saves nothing, when the draft is missing. */
   replaceDraft(id: string, content: DraftContent): Promise<boolean>;
+  /**
+   * Adds a new template with its pictures and chooses it in this draft, in one step. Everything
+   * else in the draft stays as it is. When the draft is missing, this adds only the template and
+   * returns false. Doing this again with the same template ID does not make a second template.
+   */
+  addTemplate(id: string, template: Template, pictures: TemplatePicture[]): Promise<boolean>;
   /** Does nothing when the draft is already gone. */
   removeDraft(id: string): Promise<void>;
 }
@@ -98,6 +111,27 @@ export async function changeDraft(
   if (problem) return problem;
   const content = { ...typed, name: cleanName(typed.name) };
   return (await campaigns.replaceDraft(id, content)) ? 'saved' : 'missing';
+}
+
+/** `isChosen` is false when the draft was missing, so only the template was saved. */
+export type SaveDraftTemplateResult =
+  | (Extract<SaveTemplateResult, { status: 'saved' }> & { isChosen: boolean })
+  | Exclude<SaveTemplateResult, { status: 'saved' }>;
+
+/** Like createTemplate(), but also chooses the new template in a draft. */
+export async function createTemplateForDraft(
+  { campaigns, clock }: Pick<DraftServices, 'campaigns' | 'clock'>,
+  draftId: string,
+  templateId: string,
+  typed: TemplateContent,
+  pictures: TemplatePicture[],
+): Promise<SaveDraftTemplateResult> {
+  let isChosen = false;
+  const add = async (template: Template, described: TemplatePicture[]) => {
+    isChosen = await campaigns.addTemplate(draftId, template, described);
+  };
+  const result = await createTemplate({ templates: { add }, clock }, templateId, typed, pictures);
+  return result.status === 'saved' ? { ...result, isChosen } : result;
 }
 
 /** True when somebody is chosen. An excluded group alone chooses nobody. */

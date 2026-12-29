@@ -15,6 +15,9 @@ import {
   type CampaignStore,
 } from '../modules/campaigns/counts.ts';
 import type { Draft, DraftContent, DraftStore } from '../modules/campaigns/drafts.ts';
+import type { TemplatePicture } from '../modules/templates/pictures.ts';
+import type { Template } from '../modules/templates/templates.ts';
+import { setTemplate } from './firebase-templates.ts';
 import { saveTogether } from './firebase-transaction.ts';
 
 /**
@@ -57,6 +60,17 @@ export class FirebaseCampaigns implements CampaignStore, DraftStore {
       if (!isDraft(await transaction.get(entry))) return false;
       transaction.update(entry, contentOf(content));
       return true;
+    });
+  }
+
+  addTemplate(id: string, template: Template, pictures: TemplatePicture[]): Promise<boolean> {
+    return saveTogether(this.#database, async (transaction) => {
+      const entry = this.#campaign(id);
+      const isThere = isDraft(await transaction.get(entry));
+      setTemplate(this.#database, transaction, template, pictures);
+      // Only this field, so that recipients who were changed on another device stay.
+      if (isThere) transaction.update(entry, { templateId: template.id });
+      return isThere;
     });
   }
 

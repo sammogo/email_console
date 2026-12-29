@@ -192,7 +192,7 @@ const checkDescriptions = (pictures: TemplatePicture[]): TemplateProblem[] =>
 type SaveServices = Pick<TemplateServices, 'templates' | 'clock'>;
 
 export const createTemplate = (
-  { templates, clock }: SaveServices,
+  { templates, clock }: { templates: Pick<TemplateStore, 'add'>; clock: Clock },
   id: string,
   typed: TemplateContent,
   pictures: TemplatePicture[] = [],
