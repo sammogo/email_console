@@ -66,7 +66,6 @@ Points that agents noticed while building, to check before the first real use (E
 | EC-026, EC-027 | The job uses only campaigns with `status: 'running'`, oldest `confirmedAt` first. The frozen email is in `template` and `details`. The site address is not saved with it. Recipients start with `status: 'waiting'` and `attempts: 0`. |
 | EC-031 | Extend `src/app/ShownCampaign.tsx`. Approved accounts can read the recipients of a campaign. |
 | EC-027, EC-032 | Add every new campaign status to `STATUSES` in `src/adapters/firebase-campaigns.ts`, to the `Campaign` type and to `STATUS_NAMES`. Otherwise the campaign is not listed and opens as "does not exist". The rules for these changes are still closed. |
-| EC-044 | Copy the pictures at the marked place in `confirmCampaign()`, before `finish()`, and update `progressAt` in every step as `changeRecipients()` does. Save how many pictures there are. |
+| EC-044 | Copy the pictures at the marked place in `confirmCampaign()`, before `finishAttempt()`, and update `progressAt` in every step as `changeRecipients()` does. Save how many pictures there are. |
 | EC-045 | A draft can hold leftover recipients of a stopped attempt until it is confirmed again or deleted. `audience` of a confirmed campaign still holds customer IDs and link codes. |
 | EC-038 | Confirming saves up to 400 recipients in one step, and the rules look up the same 2 documents for each. The emulator accepts it. Confirm one large made-up campaign on the real database, before the cloud job runs there. |
-| After the build | Deleting a draft that was confirmed on another device is refused correctly, but the message says that the account is not allowed to do this. |
