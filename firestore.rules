@@ -192,7 +192,8 @@ service cloud.firestore {
     }
 
     // Saving a template with 3 pictures looks up at most 7 documents: allowedUsers 4 times and the
-    // template 3 times. Firestore allows 20 for one step, and 10 for each document in it.
+    // template 3 times. Choosing it in a campaign in the same step adds one more. Firestore allows
+    // 20 for one step, and 10 for each document in it.
     match /templates/{id}/pictures/{number} {
       allow read, delete: if isApproved();
       allow create, update: if isApproved()

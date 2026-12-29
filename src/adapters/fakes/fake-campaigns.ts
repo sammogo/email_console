@@ -1,6 +1,9 @@
 import type { CampaignCounts, CampaignStore } from '../../modules/campaigns/counts.ts';
 import type { Draft, DraftContent, DraftStore } from '../../modules/campaigns/drafts.ts';
+import type { TemplatePicture } from '../../modules/templates/pictures.ts';
+import type { Template, TemplateStore } from '../../modules/templates/templates.ts';
 import { fakeError } from './fake-error.ts';
+import { FakeTemplates } from './fake-templates.ts';
 
 /** Keeps drafts and the counts of running campaigns in memory, and can imitate a lost connection. */
 export class FakeCampaigns implements CampaignStore, DraftStore {
@@ -9,6 +12,12 @@ export class FakeCampaigns implements CampaignStore, DraftStore {
   reads = 0;
   running: CampaignCounts[] = [];
   readonly #drafts = new Map<string, Draft>();
+  readonly #templates: TemplateStore;
+
+  /** `templates` receives the templates that are added for a draft. */
+  constructor(templates: TemplateStore = new FakeTemplates()) {
+    this.#templates = templates;
+  }
 
   async runningCounts(): Promise<CampaignCounts[]> {
     await this.#connect();
@@ -39,6 +48,15 @@ export class FakeCampaigns implements CampaignStore, DraftStore {
     const draft = this.#drafts.get(id);
     if (!draft) return false;
     this.#drafts.set(id, { ...draft, ...content });
+    return true;
+  }
+
+  async addTemplate(id: string, template: Template, pictures: TemplatePicture[]): Promise<boolean> {
+    await this.#connect();
+    await this.#templates.add(template, pictures);
+    const draft = this.#drafts.get(id);
+    if (!draft) return false;
+    this.#drafts.set(id, { ...draft, templateId: template.id });
     return true;
   }
 

@@ -5,10 +5,13 @@ import {
   type Firestore,
 } from 'firebase/firestore';
 import { beforeEach, expect, it, vi } from 'vitest';
+import type { TemplatePicture } from '../modules/templates/pictures.ts';
+import { EMPTY_TEMPLATE } from '../modules/templates/templates.ts';
 import { FirebaseCampaigns } from './firebase-campaigns.ts';
 
 // Queries and paths become plain text here. tests/rules/campaigns.test.ts uses a real database.
 vi.mock('firebase/firestore', () => ({
+  Bytes: { fromUint8Array: (value: Uint8Array) => ({ saved: value }) },
   collection: (_database: unknown, name: string) => name,
   doc: (_database: unknown, ...path: string[]) => path.join('/'),
   where: (...condition: string[]) => condition.join(' '),
@@ -99,6 +102,33 @@ it('EC-021: changes only the content, and only while it is a draft', async () =>
       result: false,
       done: [read],
     });
+  }
+});
+
+it('EC-047 AC-6: adds a template, and in the same step chooses it only in a draft', async () => {
+  const fields = { ...EMPTY_TEMPLATE, name: 'News', updatedAt: created.createdAt };
+  const rose: TemplatePicture = {
+    data: new Uint8Array([1]),
+    type: 'image/jpeg',
+    width: 10,
+    height: 10,
+    alt: 'A rose',
+    position: 'above',
+  };
+  const add = () => store.addTemplate('one', { id: 'new', ...fields }, [rose]);
+  const template = [
+    ['set', 'templates/new', fields],
+    ['set', 'templates/new/pictures/1', { ...rose, data: { saved: rose.data } }],
+    ['delete', 'templates/new/pictures/2'],
+    ['delete', 'templates/new/pictures/3'],
+  ];
+  expect(await calls('draft', add)).toEqual({
+    result: true,
+    done: [read, ...template, ['update', 'campaigns/one', { templateId: 'new' }]],
+  });
+  expect(runTransaction).toHaveBeenCalledOnce();
+  for (const status of [undefined, 'running']) {
+    expect(await calls(status, add)).toEqual({ result: false, done: [read, ...template] });
   }
 });
 

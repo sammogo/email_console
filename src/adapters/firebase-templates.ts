@@ -33,7 +33,7 @@ export class FirebaseTemplates implements TemplateStore {
 
   add(template: Template, pictures: TemplatePicture[]): Promise<void> {
     return saveTogether(this.#database, (transaction) => {
-      this.#set(transaction, template, pictures);
+      setTemplate(this.#database, transaction, template, pictures);
       return Promise.resolve();
     });
   }
@@ -66,7 +66,7 @@ export class FirebaseTemplates implements TemplateStore {
   replace(template: Template, pictures: TemplatePicture[]): Promise<boolean> {
     return saveTogether(this.#database, async (transaction) => {
       if (!(await transaction.get(this.#template(template.id))).exists()) return false;
-      this.#set(transaction, template, pictures);
+      setTemplate(this.#database, transaction, template, pictures);
       return true;
     });
   }
@@ -79,26 +79,38 @@ export class FirebaseTemplates implements TemplateStore {
     });
   }
 
-  /** Also deletes the pictures that are not in the list. Deleting one that is not there is fine. */
-  #set(transaction: Transaction, { id, ...fields }: Template, pictures: TemplatePicture[]): void {
-    transaction.set(this.#template(id), fields);
-    pictures.forEach((picture, index) => {
-      transaction.set(this.#picture(id, index + 1), {
-        ...picture,
-        data: Bytes.fromUint8Array(picture.data),
-      });
-    });
-    for (const number of NUMBERS.slice(pictures.length)) {
-      transaction.delete(this.#picture(id, number));
-    }
-  }
-
   #template(id: string) {
-    return doc(this.#database, 'templates', id);
+    return templateAt(this.#database, id);
   }
 
   #picture(id: string, number: number) {
-    return doc(this.#database, 'templates', id, 'pictures', String(number));
+    return pictureAt(this.#database, id, number);
+  }
+}
+
+const templateAt = (database: Firestore, id: string) => doc(database, 'templates', id);
+const pictureAt = (database: Firestore, id: string, number: number) =>
+  doc(database, 'templates', id, 'pictures', String(number));
+
+/**
+ * Saves a template as a part of a larger step. Also deletes the pictures that are not in the list.
+ * Deleting one that is not there is fine.
+ */
+export function setTemplate(
+  database: Firestore,
+  transaction: Transaction,
+  { id, ...fields }: Template,
+  pictures: TemplatePicture[],
+): void {
+  transaction.set(templateAt(database, id), fields);
+  pictures.forEach((picture, index) => {
+    transaction.set(pictureAt(database, id, index + 1), {
+      ...picture,
+      data: Bytes.fromUint8Array(picture.data),
+    });
+  });
+  for (const number of NUMBERS.slice(pictures.length)) {
+    transaction.delete(pictureAt(database, id, number));
   }
 }
 

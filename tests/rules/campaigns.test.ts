@@ -19,12 +19,16 @@ import {
 } from 'firebase/firestore';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { FirebaseCampaigns } from '../../src/adapters/firebase-campaigns.ts';
+import { FirebaseTemplates } from '../../src/adapters/firebase-templates.ts';
 import {
   changeDraft,
   createDraft,
+  createTemplateForDraft,
   EMPTY_DRAFT,
   type DraftContent,
 } from '../../src/modules/campaigns/drafts.ts';
+import type { TemplatePicture } from '../../src/modules/templates/pictures.ts';
+import type { TemplateContent } from '../../src/modules/templates/templates.ts';
 import { FIRESTORE, PROJECT_ID } from '../support/emulators.ts';
 
 const OWNER = 'owner@example.com';
@@ -172,6 +176,83 @@ describe('EC-021: the draft store with the real rules', () => {
     await assertFails(updateDoc(campaign(), { name: 'Changed' }));
     await assertFails(setDoc(campaign(), stored));
     expect((await getDoc(campaign())).data()).toEqual(running);
+  });
+});
+
+describe('EC-047: a new template for a draft with the real rules', () => {
+  const news: TemplateContent = {
+    name: 'é'.repeat(100),
+    subject: 'é'.repeat(150),
+    heading: 'é'.repeat(150),
+    text: 'é'.repeat(10_000),
+    buttonLabel: 'é'.repeat(50),
+    buttonUrl: 'https://example.com/'.padEnd(2000, 'a'),
+    fallbacks: { firstName: 'there', lastName: '', fullName: 'there' },
+  };
+  /** The largest that the app allows. */
+  const pictures = [1, 2, 3].map((byte): TemplatePicture => ({
+    data: new Uint8Array(100 * 1024).fill(byte),
+    type: 'image/jpeg',
+    width: 1000,
+    height: 750,
+    alt: 'é'.repeat(200),
+    position: 'below',
+  }));
+  const saved = { template: { ...news, id: 'new', updatedAt: NOW }, pictures };
+  const templates = () => new FirebaseTemplates(signedIn(OWNER));
+  const create = (services = connect()) =>
+    createTemplateForDraft(services, 'one', 'new', news, pictures);
+
+  it('AC-1, AC-3: saves the largest template and chooses it in the largest draft, also twice', async () => {
+    const many = Array.from({ length: 1500 }, (_, index) => `${index}`.padStart(64, 'a'));
+    const large = {
+      ...spring,
+      audience: { ...spring.audience, customerIds: many, linkCodes: many },
+    };
+    await connect().campaigns.addDraft(large);
+    for (const services of [connect(), connect(HELPER)]) {
+      expect(await create(services)).toMatchObject({ status: 'saved', isChosen: true });
+      expect(await templates().getWithPictures('new')).toEqual(saved);
+      expect(await connect().campaigns.listDrafts()).toEqual([{ ...large, templateId: 'new' }]);
+    }
+    expect(await templates().list()).toHaveLength(1);
+  });
+
+  it('AC-6: keeps only the template when the draft was deleted', async () => {
+    expect(await create()).toMatchObject({ status: 'saved', isChosen: false });
+    expect(await templates().getWithPictures('new')).toEqual(saved);
+    expect((await getDoc(campaign())).exists()).toBe(false);
+  });
+
+  it('AC-6: keeps only the template when the draft was confirmed', async () => {
+    const running = { ...stored, status: 'running' };
+    await withoutRules((database) => setDoc(doc(database, 'campaigns', 'one'), running));
+    expect(await create()).toMatchObject({ status: 'saved', isChosen: false });
+    expect(await templates().getWithPictures('new')).toEqual(saved);
+    expect((await getDoc(campaign())).data()).toEqual(running);
+  });
+
+  it('keeps recipients that another device saves at the same moment', async () => {
+    await connect().campaigns.addDraft(spring);
+    const audience = { ...EMPTY_DRAFT.audience, everyone: true };
+    const [result] = await Promise.all([
+      create(),
+      updateDoc(campaign('one', HELPER), { audience }),
+    ]);
+    expect(result).toMatchObject({ status: 'saved', isChosen: true });
+    expect(await connect().campaigns.getDraft('one')).toEqual({
+      ...spring,
+      audience,
+      templateId: 'new',
+    });
+  });
+
+  it('saves neither when a picture is refused', async () => {
+    await connect().campaigns.addDraft(spring);
+    const tooLarge = { ...pictures[0]!, data: new Uint8Array(100 * 1024 + 1) };
+    await assertFails(connect().campaigns.addTemplate('one', saved.template, [tooLarge]));
+    expect(await templates().list()).toEqual([]);
+    expect(await connect().campaigns.listDrafts()).toEqual([spring]);
   });
 });
 
