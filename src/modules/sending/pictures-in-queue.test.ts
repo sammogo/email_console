@@ -54,6 +54,8 @@ const setUp = () => {
       const person = { email: `${name}@example.com`, firstName: name, lastName: '' };
       const waiting = { status: 'waiting', attempts: 0, linkCode: `code${name}` };
       store.put(`campaigns/${id}/recipients/${name}`, { ...person, ...waiting });
+      // The job checks that she is still a customer.
+      store.put(`customers/${name}`, { linkCode: `code${name}` });
     }
   };
   /** One run. Also returns how often it looked for pictures. */
@@ -166,6 +168,37 @@ describe('EC-044 AC-5: reads no picture', () => {
     world.add('two', ['bea'], [ROSE]);
     expect(world.run().searches).toBe(0);
     expect(world.sent()).toEqual([['ana', undefined]]);
+  });
+});
+
+describe('EC-044, EC-028: when nobody may get the email', () => {
+  const NAMES = Array.from({ length: 45 }, (_, index) => `c${100 + index}`);
+
+  it('reads the pictures once in a run in which everybody is skipped', () => {
+    const world = setUp();
+    world.add('one', NAMES, [ROSE, TULIP]);
+    // They were deleted, and others have their addresses now.
+    for (const name of NAMES) world.store.put(`customers/${name}`, { linkCode: 'another' });
+    expect(world.run()).toEqual({ searches: 1, problem: undefined });
+    expect(world.sent()).toEqual([]);
+    expect(world.statuses()).toEqual(NAMES.map(() => 'skipped'));
+    expect(world.campaign()['status']).toBe('finished');
+  });
+
+  it('reads the pictures of only one campaign when there are too many open requests', () => {
+    const world = setUp();
+    world.add('one', NAMES, [ROSE]);
+    world.add('two', ['ana'], [TULIP]);
+    // Nobody can know whom these requests concern, so they stay open.
+    for (let index = 0; index < 100; index++) {
+      const at = world.clock.now();
+      world.store.put(`unsubscribes/code${index}`, { at, applied: false });
+      world.store.put(`unsubscribeLinks/code${index}`, { customerIds: 'damaged' });
+    }
+    expect(world.run()).toEqual({ searches: 1, problem: 'damaged-record' });
+    expect(world.sent()).toEqual([]);
+    expect(world.statuses()).toEqual(NAMES.map(() => 'waiting'));
+    expect(world.statuses('two')).toEqual(['waiting']);
   });
 });
 

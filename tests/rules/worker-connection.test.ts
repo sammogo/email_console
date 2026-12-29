@@ -449,7 +449,7 @@ describe('EC-027: the built job with a campaign that the panel confirmed', () =>
 
   it('EC-028, AC-4: a damaged entry never means "not blocked", and others get their email', async () => {
     await confirm(['ana', 'bea']);
-    await put('suppressions/ana', { bouncedAt: Bytes.fromUint8Array(new Uint8Array([1])) });
+    await put('suppressions/ana', { bouncedAt: new GeoPoint(1, 2) });
     const { apps, runQueue } = copy();
     expect(runQueue).toThrow('A record of a customer is damaged.');
     expect(apps.emails.map(({ to }) => to)).toEqual(['bea@example.com']);

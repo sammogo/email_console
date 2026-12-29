@@ -1740,25 +1740,33 @@ describe('EC-027: many problems at once', () => {
     }
   };
 
-  it('AC-3, AC-4, AC-7: nobody gets a second email or is forgotten, and the counts are right', () => {
-    const seen = new Set<string>();
-    for (let start = 0; start < 400; start++) {
-      const random = randomFrom(start);
-      const world = setUp(random);
-      for (let runs = 0; runs < 4; runs++) {
-        runBadly(world, random);
-        world.clock.advanceMinutes(random() * 12);
+  /** What happened in all 400 histories. They are 4 tests, because one takes long on a busy computer. */
+  const seenInAll = new Set<string>();
+
+  it.each([0, 100, 200, 300])(
+    'AC-3, AC-4, AC-7: nobody gets a second email or is forgotten, and the counts are right (from %i)',
+    (first) => {
+      for (let start = first; start < first + 100; start++) {
+        const random = randomFrom(start);
+        const world = setUp(random);
+        for (let runs = 0; runs < 4; runs++) {
+          runBadly(world, random);
+          world.clock.advanceMinutes(random() * 12);
+        }
+        // Then everything works again.
+        for (let runs = 0; runs < 3; runs++) {
+          world.clock.advanceMinutes(11);
+          world.run();
+        }
+        expectAllPromises(world, start, seenInAll);
       }
-      // Then everything works again.
-      for (let runs = 0; runs < 3; runs++) {
-        world.clock.advanceMinutes(11);
-        world.run();
-      }
-      expectAllPromises(world, start, seen);
-    }
+    },
+  );
+
+  it('everything that can happen really happened in the 4 tests above', () => {
     // Whoever may have an email is never "failed" or "skipped", and "sent" is always true. All of
     // these really happen, so the problems above are not too rare to prove something.
-    expect([...seen].sort()).toEqual([
+    expect([...seenInAll].sort()).toEqual([
       'blocked after the check',
       'failed, not accepted',
       'link',
