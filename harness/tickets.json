@@ -888,7 +888,7 @@
     ]
   },
   "EC-028": {
-    "status": "qa",
+    "status": "done",
     "failures": 2,
     "ticketHash": "8a193a1e01e30129fcbffeed6c818aa375bc9f4509a58602cc847b4101da6ba3",
     "history": [
@@ -921,6 +921,11 @@
         "at": "2026-12-29T13:22:46.240Z",
         "status": "qa",
         "note": "Gates passed (quick) for code 974fdd7dd786."
+      },
+      {
+        "at": "2026-12-29T14:07:47.268Z",
+        "status": "done",
+        "note": "QA passed. Gates passed (full) for code 974fdd7dd786."
       }
     ]
   },
