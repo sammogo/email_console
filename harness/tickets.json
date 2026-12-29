@@ -1101,7 +1101,7 @@
     ]
   },
   "EC-037": {
-    "status": "approved",
+    "status": "in_progress",
     "failures": 0,
     "ticketHash": "11da5a5a03bdacc11863bf1a55035a9010ae26940b928e92aa6cf4f38aada639",
     "history": [
@@ -1109,6 +1109,11 @@
         "at": "2026-12-28T17:35:52.018Z",
         "status": "approved",
         "note": "Approved by the project owner."
+      },
+      {
+        "at": "2026-12-29T19:32:49.087Z",
+        "status": "in_progress",
+        "note": "Work started."
       }
     ]
   },
