@@ -1,14 +1,13 @@
-import type { Customer } from '../modules/contacts/customers.ts';
 import { ErrorMessage } from './parts.tsx';
 import { useAction } from './use-action.ts';
 
-interface Props {
-  loadPage: () => Promise<Customer[]>;
-  onMore: (customers: Customer[]) => void;
+interface Props<T> {
+  loadPage: () => Promise<T[]>;
+  onMore: (customers: T[]) => void;
 }
 
 /** The button below a list of customers that has another page. */
-export function ShowMore({ loadPage, onMore }: Props) {
+export function ShowMore<T>({ loadPage, onMore }: Props<T>) {
   const { run, busy, error } = useAction(async () => onMore(await loadPage()));
   return (
     <>

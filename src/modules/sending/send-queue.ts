@@ -18,6 +18,7 @@
  * check is that the address belongs to somebody who may use the panel.
  */
 import type { Clock } from '../../shared/clock.ts';
+import { remaining } from '../campaigns/counts.ts';
 import type { TemplatePicture } from '../templates/pictures.ts';
 import { applyRequests } from './apply-requests.ts';
 import { buildEmail } from './build-email.ts';
@@ -39,9 +40,10 @@ import {
   STOPPED,
 } from './job-test-email.ts';
 import { OpenRequests } from './open-requests.ts';
-import { reportAccount, type OwnAccount } from './own-account.ts';
+import { OwnReport, type OwnAccount } from './own-account.ts';
 import { saveOutcome, type Outcome } from './save-outcome.ts';
 import { SendLimit } from './send-limit.ts';
+import type { LimitReached } from './sending-account.ts';
 import type { TestFailure } from './test-status.ts';
 
 export interface QueueServices {
@@ -101,6 +103,9 @@ class QueueRun {
   readonly #startedAt: number;
   readonly #limit: SendLimit;
   readonly #requests: OpenRequests;
+  readonly #ownReport: OwnReport;
+  /** All that are running, in the order of sending. Their counts change with every result. */
+  #campaigns: JobCampaign[] = [];
   #sent = 0;
   #troubles = 0;
   /** How often Firestore refused a request since "sending" was last saved in this campaign. */
@@ -117,6 +122,7 @@ class QueueRun {
     this.#startedAt = this.#now();
     this.#limit = new SendLimit(services);
     this.#requests = new OpenRequests(services);
+    this.#ownReport = new OwnReport(services);
   }
 
   run(): { sent: number } {
@@ -135,12 +141,15 @@ class QueueRun {
     const campaigns = this.#find('campaigns', 'running', MAX_CAMPAIGNS)
       .flatMap((record) => this.#attempt(() => readCampaign(record)) ?? [])
       .sort((a, b) => a.confirmedAt.getTime() - b.confirmedAt.getTime());
+    this.#campaigns = campaigns;
     // This comes first for all campaigns, because sending can end the run at any time. When it fails
     // for a campaign, the results of new emails could not be saved either, so none are sent.
     const healthy = campaigns.filter((campaign) => this.#attempt(() => this.#closeOld(campaign)));
     const tests = this.#attempt(() => findTests(this.#services.database)) ?? [];
     const waiting = this.#closeOldTests(tests);
     if (healthy.length > 0 || waiting.length > 0) this.#limit.open();
+    // Before the first email of any kind, because that one removes an old limit from the report.
+    if (!this.#limit.isReached()) this.#ownReport.look();
     for (const test of waiting) this.#attempt(() => this.#handleTest(test));
     for (const campaign of healthy) this.#attempt(() => this.#sendWaiting(campaign));
     if (tests.length > 0) this.#endTests();
@@ -181,6 +190,7 @@ class QueueRun {
     const email = { ...built.email, subject: `[Test] ${built.email.subject}` };
     // Read before checking and saving, as for a recipient.
     const sendingAt = clock.now();
+    this.#ownReport.lookIfUnread();
     const check = checkBeforeTest(this.#services, email.to);
     if (check === 'not-approved') return fail(check);
     if (check === 'not-chosen') {
@@ -192,7 +202,7 @@ class QueueRun {
       // An earlier run may have saved that it waits for the daily limit. That is over now.
       isDelayed: false,
     };
-    const started = this.#limit.start(record, data, [approvalOf(email.to)]);
+    const started = this.#limit.start(record, data, [approvalOf(email.to)], this.#ownReport);
     if (started.status !== 'started') return;
     const sending = { ...record, updateTime: started.updateTime };
     this.#handOver({ email, attempts, sendingAt }, (outcome) =>
@@ -221,13 +231,25 @@ class QueueRun {
    * It never throws, because that would hide the problem that ended the run.
    */
   #report(): void {
-    const { account } = this.#services;
     try {
-      if (!account) throw new JobError('no-own-address');
-      reportAccount(this.#services, account);
+      this.#ownReport.save(this.#limitReached());
     } catch (error) {
       this.#problem ??= error as Error;
     }
+  }
+
+  /** For the owner, who can then see when her campaigns continue. */
+  #limitReached(): LimitReached | undefined {
+    const until = this.#limit.reachedUntil(this.#isLimitReached);
+    const queue = this.#campaigns
+      // Those with a problem use up nothing of the limit.
+      .filter(({ counts, problem }) => remaining(counts) > 0 && problem === null)
+      .map(({ path, counts }) => ({
+        campaignId: path.slice(path.lastIndexOf('/') + 1),
+        emails: remaining(counts),
+      }));
+    const { dailyLimit } = this.#limit;
+    return until && queue.length > 0 ? { until, dailyLimit, queue } : undefined;
   }
 
   /** Makes everybody "uncertain" whose run stopped before it saved the result. */
@@ -283,7 +305,8 @@ class QueueRun {
     // LATEST_HAND_OVER then also limits how old the check can be when Gmail gets the email, even
     // when saving takes several tries.
     const sendingAt = clock.now();
-    // This comes first. A request that is applied meanwhile is then found by the check.
+    this.#ownReport.lookIfUnread();
+    // This comes before the check. A request that is applied meanwhile is then found by the check.
     const isLooked = this.#attempt(() => this.#requests.look());
     if (isLooked === false) this.#isUnclear = true;
     // It is unclear whether she may get it, so she keeps waiting.
@@ -304,7 +327,7 @@ class QueueRun {
     const senderId = account!.id;
     const data = { status: 'sending', attempts: attempts + 1, sendingAt, senderId };
     // Most errors end the run here. If "sending" was saved after all, she becomes "uncertain" later.
-    const started = this.#attempt(() => this.#limit.start(recipient, data));
+    const started = this.#attempt(() => this.#limit.start(recipient, data, [], this.#ownReport));
     if (started) this.#refusals = 0;
     // Without this, another run may be sending to her right now.
     if (started?.status !== 'started') return false;

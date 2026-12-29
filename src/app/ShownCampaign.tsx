@@ -1,4 +1,5 @@
 /** Shows a campaign that is no longer a draft. She can look at it, but not change it. */
+import { useCallback } from 'react';
 import {
   isConfirmed,
   type Campaign,
@@ -8,6 +9,17 @@ import {
 } from '../modules/campaigns/campaigns.ts';
 import { remaining } from '../modules/campaigns/counts.ts';
 import { campaignName } from '../modules/campaigns/drafts.ts';
+import {
+  endingOf,
+  hasDamagedCounts,
+  type ProgressServices,
+} from '../modules/campaigns/progress.ts';
+import type { Watcher } from '../shared/watcher.ts';
+import { CampaignProgress } from './CampaignProgress.tsx';
+import { ENDINGS } from './outcome-texts.ts';
+import { SendingPause } from './SendingPause.tsx';
+import { useWatch } from './use-watch.ts';
+import { Waiting } from './Waiting.tsx';
 
 const LIST = '#/campaigns';
 
@@ -23,13 +35,14 @@ const PROBLEMS: Record<CampaignProblem, string> = {
     'Sending has stopped, because a picture of this campaign is missing or damaged. Nobody gets the email without its pictures, so the remaining customers keep waiting. Ask the person who set up this tool for help.',
 };
 
-/** Such as "3 waiting",or "2 sent" when nobody is waiting any more. */
+/** Such as "3 waiting", or "2 sent" when nobody is waiting any more. */
 export const progressText = ({ status, counts }: ConfirmedCampaign): string =>
   status === 'finished'
     ? `${counts.sent.toLocaleString('en-US')} sent`
     : `${remaining(counts).toLocaleString('en-US')} waiting`;
 
 interface Props {
+  services: ProgressServices;
   /** Missing when there is no such campaign. */
   campaign: LockedCampaign | undefined;
   /** Reads the campaign again. */
@@ -47,12 +60,16 @@ function MissingDraft() {
   );
 }
 
-export function ShownCampaign({ campaign, onCheck }: Props) {
+export function ShownCampaign({ services, campaign, onCheck }: Props) {
   if (!campaign) return <MissingDraft />;
   return (
     <>
       <h2>{campaignName(campaign)}</h2>
-      {isConfirmed(campaign) ? <Confirmed campaign={campaign} /> : <Preparing onCheck={onCheck} />}
+      {isConfirmed(campaign) ? (
+        <FollowedCampaign services={services} loaded={campaign} onCheck={onCheck} />
+      ) : (
+        <Preparing onCheck={onCheck} />
+      )}
       <p>
         <a href={LIST}>Back to Campaigns</a>
       </p>
@@ -60,10 +77,72 @@ export function ShownCampaign({ campaign, onCheck }: Props) {
   );
 }
 
-function Confirmed({ campaign }: { campaign: ConfirmedCampaign }) {
-  const { counts, subject, confirmedAt, confirmedBy, problem, status } = campaign;
+interface FollowedProps {
+  services: ProgressServices;
+  /** As the page just read it. */
+  loaded: ConfirmedCampaign;
+  onCheck: () => void;
+}
+
+/** Shows each change of the campaign while the page is open. */
+function FollowedCampaign({ services, loaded, onCheck }: FollowedProps) {
+  const { campaigns } = services;
+  const { id } = loaded;
+  const { outcome } = useWatch(
+    useCallback(
+      (watcher: Watcher<Campaign | undefined>) => campaigns.watchCampaign(id, watcher),
+      [campaigns, id],
+    ),
+  );
+  // Reads the page again, because `loaded` would be out of date.
+  if (outcome.status === 'failed') return <Waiting outcome={outcome} retry={onCheck} />;
+  const campaign = outcome.status === 'done' ? outcome.value : loaded;
+  if (!campaign || !isConfirmed(campaign)) {
+    return (
+      <>
+        <p role="alert" className="error">
+          The status of this campaign has changed. Press “Check again” to see it as it is now.
+        </p>
+        <button type="button" onClick={onCheck}>
+          Check again
+        </button>
+      </>
+    );
+  }
   return (
     <>
+      {outcome.status === 'done' && !outcome.isLive && (
+        <p role="status" className="warning">
+          The Email Console cannot be reached right now, so this page may be out of date. It
+          continues by itself when the connection is back. If your internet connection works,
+          today’s free limit may be used up.
+        </p>
+      )}
+      <Confirmed services={services} campaign={campaign} />
+    </>
+  );
+}
+
+interface ConfirmedProps {
+  services: ProgressServices;
+  campaign: ConfirmedCampaign;
+}
+
+function Confirmed({ services, campaign }: ConfirmedProps) {
+  const { counts, subject, confirmedAt, confirmedBy, problem, status } = campaign;
+  const isDamaged = hasDamagedCounts(campaign);
+  return (
+    <>
+      {isDamaged && (
+        <p role="alert" className="error">
+          The saved numbers of this campaign are damaged, so what you see here can be wrong. Ask the
+          person who set up this tool for help.
+        </p>
+      )}
+      {status === 'finished' && !isDamaged && <p>{ENDINGS[endingOf(counts)]}</p>}
+      {status === 'running' && !isDamaged && (
+        <SendingPause services={services} campaign={campaign} />
+      )}
       {problem && status === 'running' && (
         <p role="alert" className="error">
           {PROBLEMS[problem]}
@@ -84,6 +163,7 @@ function Confirmed({ campaign }: { campaign: ConfirmedCampaign }) {
           {confirmedBy}
         </dd>
       </dl>
+      <CampaignProgress store={services.campaigns} campaign={campaign} />
       <p>The email and its recipients stay as you confirmed them. They cannot be changed.</p>
     </>
   );

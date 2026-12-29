@@ -1,6 +1,7 @@
 import {
   getDocFromServer,
   getDocsFromServer,
+  onSnapshot,
   runTransaction,
   Timestamp,
   type Firestore,
@@ -15,6 +16,7 @@ vi.mock('firebase/firestore', async (original) => ({
   doc: (_database: unknown, name: string, id: string) => `${name}/${id}`,
   getDocFromServer: vi.fn(),
   getDocsFromServer: vi.fn(),
+  onSnapshot: vi.fn(),
   runTransaction: vi.fn(),
 }));
 
@@ -48,6 +50,48 @@ it.each([
   vi.mocked(getDocFromServer).mockResolvedValue({ data: () => data } as never);
   expect(await store.chosenId()).toBe(expected);
   expect(getDocFromServer).toHaveBeenCalledExactlyOnceWith('settings/sender');
+});
+
+/** Gives this to the last watcher, as a live answer. */
+const give = (data: unknown) => {
+  const [entry, , next] = vi.mocked(onSnapshot).mock.lastCall as unknown as [
+    string,
+    object,
+    (snapshot: unknown) => void,
+  ];
+  next({ metadata: { fromCache: false }, exists: () => data !== undefined, data: () => data });
+  return entry;
+};
+
+it('EC-031 AC-5: follows the choice', () => {
+  const onValue = vi.fn();
+  store.watchChosenId({ onValue, onError: vi.fn() });
+  expect(give({ senderId: 'one' })).toBe('settings/sender');
+  give({ senderId: 1 });
+  give(undefined);
+  expect(onValue.mock.calls).toEqual([
+    ['one', true],
+    [undefined, true],
+    [undefined, true],
+  ]);
+});
+
+it('EC-031 AC-5, AC-6: follows one account, with the limit that it reached', () => {
+  const onValue = vi.fn();
+  store.watchSender('one', { onValue, onError: vi.fn() });
+  const data = { email: 'ana@example.com', emailsLeft: 0 };
+  const time = Timestamp.fromDate(lastRunAt);
+  const queue = [{ campaignId: 'may', emails: 3 }];
+  expect(give({ ...data, lastRunAt: time, limitReached: { until: time, queue } })).toBe(
+    'senders/one',
+  );
+  give({ ...data, lastRunAt: time, limitReached: null });
+  give(undefined);
+  expect(onValue.mock.calls).toEqual([
+    [{ id: 'one', ...data, lastRunAt, limitReached: { until: lastRunAt, queue } }, true],
+    [{ id: 'one', ...data, lastRunAt }, true],
+    [undefined, true],
+  ]);
 });
 
 it('EC-042: chooses without reading, so the last device wins', async () => {

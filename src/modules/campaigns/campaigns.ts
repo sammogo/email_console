@@ -1,4 +1,6 @@
 /** Campaigns with their status, also after they are confirmed. */
+import type { StopWatching, Watcher } from '../../shared/watcher.ts';
+import type { OutcomeReasons } from '../sending/outcome-reason.ts';
 import type { CampaignCounts } from './counts.ts';
 
 interface AnyCampaign {
@@ -39,8 +41,33 @@ export const isConfirmed = (campaign: Campaign): campaign is ConfirmedCampaign =
 /** She can look at it, but not change it. */
 export type LockedCampaign = Exclude<Campaign, { status: 'draft' }>;
 
+/** Everybody with one of these results has a reason, unless it was saved before EC-028. */
+export type ResultStatus = keyof OutcomeReasons;
+
+/** A recipient who did not get her email, or perhaps did not. As she was when it was confirmed. */
+export interface RecipientResult {
+  /** The ID of the customer. */
+  id: string;
+  /** Empty when the entry is damaged, as the names. */
+  email: string;
+  firstName: string;
+  lastName: string;
+  /** The saved code, which can be unknown. */
+  reason: string | undefined;
+}
+
+/** How many recipients are read at once. */
+export const RESULTS_PER_READ = 50;
+
 export interface StatusStore {
   getCampaign(id: string): Promise<Campaign | undefined>;
+  /** Gives the same as getCampaign(), and each change. */
+  watchCampaign(id: string, watcher: Watcher<Campaign | undefined>): StopWatching;
+  /**
+   * Reads the next 50 recipients with this result, after the one with the ID `after`. They are
+   * sorted by ID, because Firestore would need an index of its own for any other order.
+   */
+  listResults(id: string, status: ResultStatus, after?: string): Promise<RecipientResult[]>;
   /** Reads all campaigns, in any order. */
   listCampaigns(): Promise<Campaign[]>;
   /**

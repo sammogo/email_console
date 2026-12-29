@@ -4,10 +4,30 @@ import {
   getDocFromServer,
   getDocsFromServer,
   Timestamp,
+  type DocumentData,
+  type DocumentSnapshot,
   type Firestore,
 } from 'firebase/firestore';
 import { readSender, type Sender, type SenderStore } from '../modules/sending/sending-account.ts';
+import type { StopWatching, Watcher } from '../shared/watcher.ts';
 import { saveTogether } from './firebase-transaction.ts';
+import { watchEntry } from './firebase-watch.ts';
+
+const toDate = (value: unknown) => (value instanceof Timestamp ? value.toDate() : undefined);
+
+function toSender(id: string, data: DocumentData): Sender {
+  const limit = data['limitReached'] as { until?: unknown } | null | undefined;
+  return readSender(id, {
+    ...data,
+    lastRunAt: toDate(data['lastRunAt']),
+    limitReached: { ...limit, until: toDate(limit?.until) },
+  });
+}
+
+function toChosenId(entry: DocumentSnapshot): string | undefined {
+  const id: unknown = entry.data()?.['senderId'];
+  return typeof id === 'string' ? id : undefined;
+}
 
 /**
  * `senders/{id}` holds a connected account, and only the cloud job writes it. `settings/sender`
@@ -22,19 +42,22 @@ export class FirebaseSenders implements SenderStore {
 
   async list(): Promise<Sender[]> {
     const { docs } = await getDocsFromServer(collection(this.#database, 'senders'));
-    return docs.map((entry) => {
-      const data = entry.data();
-      const lastRunAt: unknown = data['lastRunAt'];
-      return readSender(entry.id, {
-        ...data,
-        lastRunAt: lastRunAt instanceof Timestamp ? lastRunAt.toDate() : undefined,
-      });
-    });
+    return docs.map((entry) => toSender(entry.id, entry.data()));
   }
 
   async chosenId(): Promise<string | undefined> {
-    const id: unknown = (await getDocFromServer(this.#choice())).data()?.['senderId'];
-    return typeof id === 'string' ? id : undefined;
+    return toChosenId(await getDocFromServer(this.#choice()));
+  }
+
+  watchChosenId(watcher: Watcher<string | undefined>): StopWatching {
+    return watchEntry(this.#choice(), watcher, toChosenId);
+  }
+
+  watchSender(id: string, watcher: Watcher<Sender | undefined>): StopWatching {
+    return watchEntry(doc(this.#database, 'senders', id), watcher, (entry) => {
+      const data = entry.data();
+      return data && toSender(id, data);
+    });
   }
 
   choose(senderId: string): Promise<void> {

@@ -125,6 +125,16 @@ td {
   padding-bottom: 0.5rem;
 }
 
+.progress > li {
+  padding: 0.5rem 0;
+}
+
+summary {
+  min-height: 44px;
+  padding: 0.5rem 0;
+  cursor: pointer;
+}
+
 .selectable {
   display: flex;
   align-items: center;

@@ -1,6 +1,7 @@
 import { useCallback } from 'react';
-import { openDraft, type StatusStore } from '../modules/campaigns/campaigns.ts';
+import { isConfirmed, openDraft } from '../modules/campaigns/campaigns.ts';
 import { EMPTY_DRAFT } from '../modules/campaigns/drafts.ts';
+import type { ProgressServices } from '../modules/campaigns/progress.ts';
 import { sortByName } from '../modules/groups/groups.ts';
 import { campaignAddress, newTemplateAddress } from './campaign-template-address.ts';
 import { CampaignEditor, type EditorServices } from './CampaignEditor.tsx';
@@ -58,14 +59,20 @@ export function NewCampaignPage({ services, account }: Props) {
 }
 
 interface EditProps extends Props {
-  services: EditorServices & { campaigns: StatusStore };
+  services: EditorServices & ProgressServices;
   id: string;
 }
 
 /** Reads a campaign, and what can be chosen in it while it is a draft. */
 async function openCampaign(services: EditProps['services'], id: string) {
   const { campaigns, customers } = services;
-  // Counting comes first, because only it reliably reports that the free limit is used up.
+  const confirmed = await campaigns.getCampaign(id).catch(async (error: unknown) => {
+    // Only counting reliably reports that the free limit is used up. Then this fails with that.
+    await customers.count();
+    throw error;
+  });
+  // The most frequent case costs only this one read, because its page reads more by itself.
+  if (confirmed && isConfirmed(confirmed)) return { campaign: confirmed };
   const customerTotal = await customers.count();
   const { opened, campaign } = await openDraft(campaigns, id, () => campaigns.getDraft(id));
   if (!opened) return { campaign };
@@ -94,7 +101,7 @@ export function EditCampaignPage({ services, account, id }: EditProps) {
           cancelAddress={LIST}
         />
       ) : (
-        <ShownCampaign campaign={outcome.value.campaign} onCheck={retry} />
+        <ShownCampaign services={services} campaign={outcome.value.campaign} onCheck={retry} />
       )}
     </>
   );

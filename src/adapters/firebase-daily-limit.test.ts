@@ -1,4 +1,4 @@
-import { getDocFromServer, runTransaction, type Firestore } from 'firebase/firestore';
+import { getDocFromServer, onSnapshot, runTransaction, type Firestore } from 'firebase/firestore';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { fakeError } from './fakes/fake-error.ts';
 import { FirebaseDailyLimit } from './firebase-daily-limit.ts';
@@ -7,6 +7,7 @@ import { FirebaseDailyLimit } from './firebase-daily-limit.ts';
 vi.mock('firebase/firestore', () => ({
   doc: (_database: unknown, name: string, id: string) => `${name}/${id}`,
   getDocFromServer: vi.fn(),
+  onSnapshot: vi.fn(),
   runTransaction: vi.fn(),
 }));
 
@@ -24,6 +25,24 @@ it.each([
   vi.mocked(getDocFromServer).mockResolvedValue({ data: () => data } as never);
   expect(await store.get()).toBe(expected);
   expect(getDocFromServer).toHaveBeenCalledExactlyOnceWith('settings/sending');
+});
+
+it('EC-031 AC-6: follows the limit, which is 100 without an entry', () => {
+  const onValue = vi.fn();
+  store.watch({ onValue, onError: vi.fn() });
+  const [entry, , next] = vi.mocked(onSnapshot).mock.lastCall as unknown as [
+    string,
+    object,
+    (snapshot: unknown) => void,
+  ];
+  expect(entry).toBe('settings/sending');
+  for (const data of [undefined, { dailyLimit: 150 }]) {
+    next({ metadata: { fromCache: false }, exists: () => data !== undefined, data: () => data });
+  }
+  expect(onValue.mock.calls).toEqual([
+    [100, true],
+    [150, true],
+  ]);
 });
 
 it('EC-022 AC-1: reports a failed read instead of answering 100', async () => {
