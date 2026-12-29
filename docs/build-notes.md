@@ -101,3 +101,6 @@ Points that agents noticed while building, to check before the first real use (E
 | EC-036 | The job reads 7 documents for each email, and 5 when there is nothing to do. |
 | EC-038 | Update the job in every connected account at the same time. An old version does not look at the status right before Gmail, and does not know `started`. |
 | After the build | After a report about the daily limit, the page of another campaign can still count a campaign that was paused since then as "sent first". The next run corrects it. Found only by reading. |
+| After the build | The mutation tests of a ticket reuse earlier results of unchanged code. A change in a shared or helper file is not noticed there, so the complete `npm run verify:full` without a ticket must pass before the first real use. |
+| After the build | In the main folder, Lint also reads the copies in `.claude/worktrees/` and can run out of memory. Remove the copies before the complete run, or let the owner approve `.claude` in the ignore list of `eslint.config.js`. |
+| After the build | GitHub stops a check after 45 minutes, but the complete mutation tests take longer on this computer. The limit in `.github/workflows/ci.yml` may need to be higher. |

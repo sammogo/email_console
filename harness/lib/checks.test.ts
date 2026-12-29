@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { browserTestsOf, report, runChecks, summarize, type CheckResult } from './checks.ts';
+import {
+  browserTestsOf,
+  mutationRunsOf,
+  report,
+  runChecks,
+  summarize,
+  type CheckResult,
+} from './checks.ts';
 
 const result = (name: string, ok: boolean): CheckResult => ({
   name,
@@ -64,6 +71,41 @@ describe('browserTestsOf', () => {
 
   it.each(['EC-009', 'EC-00', '.*', ''])('refuses "%s"', (id) => {
     expect(() => browserTestsOf(id, tickets)).toThrow(`There is no ticket "${id}".`);
+  });
+});
+
+describe('mutationRunsOf', () => {
+  const sending = ['src/modules/sending/a.ts', 'src/modules/suppression/b.ts', 'src/worker/c.ts'];
+  const files = [...sending, 'src/modules/campaigns/d.ts'];
+
+  it('reuses earlier results when the sending code did not change', () => {
+    const changed = ['src/modules/campaigns/d.ts', 'src/app/sending/x.tsx', 'docs/package.json'];
+    expect(mutationRunsOf(files, changed)).toEqual([{ files, force: false }]);
+    expect(mutationRunsOf(files, [])).toEqual([{ files, force: false }]);
+  });
+
+  it.each([...sending, 'src/modules/sending/a.test.ts'])(
+    'tests all sending code again after a change of %s',
+    (path) => {
+      expect(mutationRunsOf(files, ['docs/x.md', path])).toEqual([
+        { files: sending, force: true },
+        { files, force: false },
+      ]);
+    },
+  );
+
+  it.each([
+    'package.json',
+    'package-lock.json',
+    'vitest.config.ts',
+    'stryker.config.mjs',
+    'harness/gates.json',
+  ])('tests everything again after a change of %s', (path) => {
+    expect(mutationRunsOf(files, [path])).toEqual([{ files, force: true }]);
+  });
+
+  it('tests everything again when nobody knows what changed', () => {
+    expect(mutationRunsOf(files, undefined)).toEqual([{ files, force: true }]);
   });
 });
 
