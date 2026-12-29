@@ -32,6 +32,9 @@ Points that agents noticed while building, to check before the first real use (E
 | EC-021 | Call `useUnsavedChanges()` from `src/app/leaving.ts`, so that the panel asks before typed work is lost. |
 | All with a slow action | Check `useIsOpen()` before changing the address after saving. Otherwise a late reply pulls the owner away from another screen. |
 | After the build | Suggest to the project owner that `src/modules/templates/` joins `criticalCode` in `harness/gates.json`, because it decides what customers read. Mutation tests do not cover it now. |
+| EC-041 | A picture's description can contain `{{firstName}}`. Nothing fills it in or refuses it yet. |
+| EC-047 and others | `changeTemplate()`, `templates.add()` and `templates.replace()` need the pictures. Pictures that are not in the list are deleted. |
+| EC-038 | Turning photos upright and making JPEGs is tested only in Chromium. Try a phone photo in Safari and Firefox. A JPEG that is cut off halfway is accepted and shown with a white part. |
 | EC-018, EC-023, EC-031, EC-037 | `loadSendingAccounts()` in `src/modules/sending/sending-account.ts` says whether the chosen account can send, with a reason and next step. |
 | EC-024 | A confirmed campaign needs `status: 'running'` and `counts` with `total`, `sent`, `failed`, `uncertain` and `skipped`. Settings already reads them. EC-021 extends the rules block of `campaigns`. |
 | EC-032 | The confirmation for another sending account names only the emails of running campaigns. Those of a paused campaign would also come from the new address. |
