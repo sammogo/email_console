@@ -43,3 +43,6 @@ Points that agents noticed while building, to check before the first real use (E
 | EC-021, EC-023 | `workOutRecipients()` ignores a deleted excluded group and names it in `missing.groupIds`. Then stop and say so, because its former members could receive the campaign. |
 | EC-021 | A customer's ID belongs to her address. Save the link code of a selected customer too, so that nobody else is chosen when addresses change. |
 | EC-028 | When a request to unsubscribe is applied, also follow `movedAddresses`. An old link of a customer who was deleted and added again can miss her newest address. |
+| EC-023, EC-029 | The finish date of EC-022 is an estimate. It counts calendar days on this device. Give it `remainingInRunning()` as the emails that wait first. |
+| EC-029 | Read the limit with `readDailyLimit()`, and send nothing when that read fails. The highest limit, 400, is in both `firestore.rules` and `src/modules/sending/daily-limit.ts`. |
+| EC-026 | The worker must not call `checkTemplate()`, because it uses `URL`, which Apps Script does not have. Check that Apps Script also accepts `\p{…}` in regular expressions. The site address must be the real one, never `http://127.0.0.1`. |
