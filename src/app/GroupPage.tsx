@@ -16,6 +16,7 @@ import { EmptyState } from './parts.tsx';
 import { SelectCustomers } from './SelectCustomers.tsx';
 import { ShowMore } from './ShowMore.tsx';
 import { useAction } from './use-action.ts';
+import { useIsOpen } from './use-is-open.ts';
 import { useSelection } from './use-selection.ts';
 import { useTask } from './use-task.ts';
 import { Waiting } from './Waiting.tsx';
@@ -65,6 +66,7 @@ function OneGroup({ services, loaded, members, reload }: OneGroupProps) {
   const [deleting, setDeleting] = useState(false);
   /** True from the start of a delete until it has succeeded. */
   const unfinished = useRef(false);
+  const isOpen = useIsOpen();
   const action = useAction(async () => {
     setResult(undefined);
     const renamed = await renameGroup(services, id, typed);
@@ -108,7 +110,7 @@ function OneGroup({ services, loaded, members, reload }: OneGroupProps) {
             await deleteGroup(services, id);
             unfinished.current = false;
             // The Back button must not return to a group that is gone.
-            window.location.replace(LIST);
+            if (isOpen.current) window.location.replace(LIST);
           }}
           onClose={() => {
             setDeleting(false);

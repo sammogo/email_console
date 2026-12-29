@@ -9,14 +9,13 @@ import { ChangedElsewhere } from './ChangedElsewhere.tsx';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
 import { CustomerForm, NotSaved } from './CustomerForm.tsx';
 import { useAction } from './use-action.ts';
+import { useIsOpen } from './use-is-open.ts';
 import { useTask } from './use-task.ts';
 import { Waiting } from './Waiting.tsx';
 
 type EditServices = Pick<AddServices, 'customers' | 'sha256'>;
 
 const LIST = '#/customers';
-/** Leaves this page for good, so that the Back button does not return to an old form. */
-const goTo = (address: string) => window.location.replace(address);
 
 export function EditCustomerPage({ services, id }: { services: EditServices; id: string }) {
   const { customers } = services;
@@ -41,6 +40,11 @@ function EditCustomer({ services, customer }: { services: EditServices; customer
   const [deleting, setDeleting] = useState(false);
   /** Where she is now, when another device changed her address before she could be deleted. */
   const [moved, setMoved] = useState<Customer>();
+  const isOpen = useIsOpen();
+  /** Leaves this page for good, so that the Back button does not return to an old form. */
+  const goTo = (address: string) => {
+    if (isOpen.current) window.location.replace(address);
+  };
   const forgetResults = () => {
     setResult(undefined);
     setMoved(undefined);

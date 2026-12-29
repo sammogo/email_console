@@ -85,6 +85,37 @@ service cloud.firestore {
         && request.resource.data.groupId is string;
     }
 
+    // The limits are those of the app in src/modules/templates/templates.ts.
+    function isTemplate(data) {
+      return data.keys().hasOnly(['name', 'subject', 'heading', 'text', 'buttonLabel',
+          'buttonUrl', 'fallbacks', 'updatedAt'])
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 100
+        && data.subject is string && data.subject.size() > 0 && data.subject.size() <= 150
+        && data.heading is string && data.heading.size() <= 150
+        && data.text is string && data.text.size() > 0 && data.text.size() <= 10000
+        // A button has both or neither.
+        && data.buttonLabel is string && data.buttonLabel.size() <= 50
+        && data.buttonUrl is string && data.buttonUrl.size() <= 2000
+        && (data.buttonUrl == '' || data.buttonUrl.matches('https://.+'))
+        && (data.buttonLabel == '') == (data.buttonUrl == '')
+        && isFallbacks(data.fallbacks)
+        && data.updatedAt is timestamp;
+    }
+
+    // What replaces a missing name. A text can be empty.
+    function isFallbacks(data) {
+      return data is map
+        && data.keys().hasOnly(['firstName', 'lastName', 'fullName'])
+        && data.firstName is string && data.firstName.size() <= 100
+        && data.lastName is string && data.lastName.size() <= 100
+        && data.fullName is string && data.fullName.size() <= 100;
+    }
+
+    match /templates/{id} {
+      allow read, delete: if isApproved();
+      allow create, update: if isApproved() && isTemplate(request.resource.data);
+    }
+
     // Whoever knows a code can unsubscribe its customers, so nobody can list the codes. Reading one
     // entry shows which addresses must be blocked together.
     match /unsubscribeLinks/{code} {

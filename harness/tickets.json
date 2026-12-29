@@ -414,14 +414,39 @@
     ]
   },
   "EC-016": {
-    "status": "approved",
-    "failures": 0,
+    "status": "done",
+    "failures": 1,
     "ticketHash": "a95b50c44cca034662bf1781aa03b516bdb9e8359f9be4dae12a1f57826223de",
     "history": [
       {
         "at": "2026-12-28T17:35:52.018Z",
         "status": "approved",
         "note": "Approved by the project owner."
+      },
+      {
+        "at": "2026-12-28T23:49:26.501Z",
+        "status": "in_progress",
+        "note": "Work started."
+      },
+      {
+        "at": "2026-12-29T00:01:44.465Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code 4864ae9b7cc7."
+      },
+      {
+        "at": "2026-12-29T00:11:24.020Z",
+        "status": "in_progress",
+        "note": "A copy that finishes late changes the screen after she has left the list (TemplatesPage.tsx:63). It asks to discard a draft she is not leaving, or moves her away. Name fields inside the fallbacks are not refused."
+      },
+      {
+        "at": "2026-12-29T00:13:51.926Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code e2d57a2ef43e."
+      },
+      {
+        "at": "2026-12-29T00:32:35.173Z",
+        "status": "done",
+        "note": "QA passed. Gates passed (full) for code e238b47702f6."
       }
     ]
   },

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { fakeError } from '../adapters/fakes/fake-error.ts';
 import { fakeServices } from '../adapters/fakes/fake-services.ts';
 import { addCustomer } from '../modules/contacts/customers.ts';
+import { createTemplate, EMPTY_TEMPLATE } from '../modules/templates/templates.ts';
 import { Panel } from './Panel.tsx';
 
 const OWNER = 'owner@example.com';
@@ -43,7 +44,6 @@ it('lists every screen in the menu', () => {
 it.each([
   ['', 'Home'],
   ['#/', 'Home'],
-  ['#/templates', 'Templates'],
   ['#/campaigns', 'Campaigns'],
 ])('opens the address "%s" as %s and marks it in the menu', (hash, name) => {
   open(hash);
@@ -123,6 +123,43 @@ it('EC-015: opens the settings', async () => {
   expect(await screen.findByLabelText('Business name')).toBeTruthy();
   expect(screen.queryByText('Coming soon')).toBeNull();
 });
+
+it('EC-016: opens the templates, a new one, and each at its own address', async () => {
+  const services = fakeServices();
+  const [spring, summer] = ['a', 'b'].map((digit) => digit.repeat(32));
+  const content = { ...EMPTY_TEMPLATE, subject: 'Hello', text: 'Hi' };
+  await createTemplate(services, spring!, { ...content, name: 'Spring news' });
+  await createTemplate(services, summer!, { ...content, name: 'Summer news' });
+  open('#/templates', services);
+  expect(heading()).toBe('Templates');
+  expect(current()).toEqual(['Templates']);
+  expect(await screen.findByText('Spring news')).toBeTruthy();
+  expect(screen.queryByText('Coming soon')).toBeNull();
+
+  goTo('#/templates/new');
+  expect(heading()).toBe('New template');
+  expect(current()).toEqual(['Templates']);
+  expect(screen.getByLabelText<HTMLInputElement>('Template name').value).toBe('');
+
+  goTo(`#/templates/${spring}`);
+  expect(heading()).toBe('Edit template');
+  expect(current()).toEqual(['Templates']);
+  expect(await screen.findByDisplayValue('Spring news')).toBeTruthy();
+
+  goTo(`#/templates/${summer}`);
+  expect(screen.queryByDisplayValue('Spring news')).toBeNull();
+  expect(await screen.findByDisplayValue('Summer news')).toBeTruthy();
+});
+
+it.each(['#/templates/', '#/templates/news', `#/templates/${'a'.repeat(33)}`])(
+  'EC-016: does not look up a template at "%s"',
+  (hash) => {
+    const services = fakeServices();
+    open(hash, services);
+    expect(heading()).toBe('Page not found');
+    expect(services.templates.reads).toBe(0);
+  },
+);
 
 it.each(['#/groups/', '#/groups/loyal', `#/groups/${'a'.repeat(33)}`])(
   'EC-011: does not look up a group at "%s"',

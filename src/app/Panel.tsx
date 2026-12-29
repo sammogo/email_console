@@ -1,47 +1,54 @@
-import { useSyncExternalStore } from 'react';
 import type { Services } from '../adapters/connect.ts';
+import { AskBeforeLeaving } from './AskBeforeLeaving.tsx';
 import { CustomerPage } from './CustomerPage.tsx';
 import { CustomersPage } from './CustomersPage.tsx';
 import { EditCustomerPage } from './EditCustomerPage.tsx';
 import { GroupPage } from './GroupPage.tsx';
 import { GroupsPage } from './GroupsPage.tsx';
 import { ImportPage } from './ImportPage.tsx';
+import { HOME, useAddress } from './leaving.ts';
 import { EmptyState, PageHeading } from './parts.tsx';
 import { SettingsPage } from './SettingsPage.tsx';
 import { SignOutButton } from './SignOutButton.tsx';
+import { EditTemplatePage, NewTemplatePage } from './TemplatePage.tsx';
+import { TemplatesPage } from './TemplatesPage.tsx';
 
-const HOME = '#/';
 const CUSTOMERS = '#/customers';
 const IMPORT = '#/customers/import';
 const GROUPS = '#/groups';
+const TEMPLATES = '#/templates';
+const NEW_TEMPLATE = '#/templates/new';
 const SETTINGS = '#/settings';
 const ONE_CUSTOMER = /^#\/customers\/([0-9a-f]{64})(\/edit)?$/;
 const ONE_GROUP = /^#\/groups\/([0-9a-f]{32})$/;
+const ONE_TEMPLATE = /^#\/templates\/([0-9a-f]{32})$/;
 const SCREENS = [
   { address: HOME, name: 'Home' },
   { address: CUSTOMERS, name: 'Customers' },
   { address: GROUPS, name: 'Groups' },
-  { address: '#/templates', name: 'Templates' },
+  { address: TEMPLATES, name: 'Templates' },
   { address: '#/campaigns', name: 'Campaigns' },
   { address: SETTINGS, name: 'Settings' },
 ];
 
-const watchAddress = (changed: () => void) => {
-  window.addEventListener('hashchange', changed);
-  return () => window.removeEventListener('hashchange', changed);
-};
-const readAddress = () => window.location.hash || HOME;
+/** The menu item that a screen belongs to. */
+function menuItemOf(address: string): string {
+  if (address === IMPORT || ONE_CUSTOMER.test(address)) return CUSTOMERS;
+  if (ONE_GROUP.test(address)) return GROUPS;
+  if (address === NEW_TEMPLATE || ONE_TEMPLATE.test(address)) return TEMPLATES;
+  return address;
+}
 
 /**
  * The menu and the open screen. The part of the web address after "#" names the screen, so that
  * reloading and the Back button work without any settings on the server.
  */
 export function Panel({ address: account, services }: { address: string; services: Services }) {
-  const address = useSyncExternalStore(watchAddress, readAddress);
+  const address = useAddress();
   const [, customerId, edit] = ONE_CUSTOMER.exec(address) ?? [];
   const groupId = ONE_GROUP.exec(address)?.[1];
-  const isCustomers = customerId || address === IMPORT;
-  const menuAddress = isCustomers ? CUSTOMERS : groupId ? GROUPS : address;
+  const templateId = ONE_TEMPLATE.exec(address)?.[1];
+  const menuAddress = menuItemOf(address);
   return (
     <>
       <header>
@@ -70,10 +77,16 @@ export function Panel({ address: account, services }: { address: string; service
             <PageHeading name="Group" />
             <GroupPage key={groupId} services={services} id={groupId} />
           </>
+        ) : templateId ? (
+          <>
+            <PageHeading name="Edit template" />
+            <EditTemplatePage key={templateId} services={services} id={templateId} />
+          </>
         ) : (
           <MenuScreen address={address} services={services} />
         )}
       </main>
+      <AskBeforeLeaving />
     </>
   );
 }
@@ -84,6 +97,14 @@ function MenuScreen({ address, services }: { address: string; services: Services
       <>
         <PageHeading name="Check a customer file" />
         <ImportPage services={services} />
+      </>
+    );
+  }
+  if (address === NEW_TEMPLATE) {
+    return (
+      <>
+        <PageHeading name="New template" />
+        <NewTemplatePage services={services} />
       </>
     );
   }
@@ -104,6 +125,8 @@ function MenuScreen({ address, services }: { address: string; services: Services
         <CustomersPage services={services} />
       ) : address === GROUPS ? (
         <GroupsPage services={services} />
+      ) : address === TEMPLATES ? (
+        <TemplatesPage services={services} />
       ) : address === SETTINGS ? (
         <SettingsPage services={services} />
       ) : (
