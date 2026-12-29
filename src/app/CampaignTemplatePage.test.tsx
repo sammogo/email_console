@@ -311,7 +311,7 @@ describe('EC-047: saving the template', () => {
 describe('EC-047: opening the address', () => {
   it.each([CHOICE, EMPTY])('says that the draft does not exist (%s)', async (hash) => {
     open(hash, fakeServices());
-    expect(await screen.findByText('This campaign draft does not exist.')).toBeTruthy();
+    expect(await screen.findByText('This campaign does not exist.')).toBeTruthy();
     expect(screen.queryByRole('textbox')).toBeNull();
   });
 
@@ -322,7 +322,7 @@ describe('EC-047: opening the address', () => {
       await services.campaigns.startAttempt(DRAFT, 'a', () => true);
       open(hash, services);
       expect(await screen.findByText(/^Being prepared/)).toBeTruthy();
-      expect(screen.queryByText('This campaign draft does not exist.')).toBeNull();
+      expect(screen.queryByText('This campaign does not exist.')).toBeNull();
       expect(screen.queryByRole('textbox')).toBeNull();
       // The preparation stopped, so the page works again.
       services.clock.advanceMinutes(5);
@@ -346,7 +346,7 @@ describe('EC-047: opening the address', () => {
     open(hash, services);
     expect(await screen.findByText('2 waiting of 2')).toBeTruthy();
     expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('May sale');
-    expect(screen.queryByText('This campaign draft does not exist.')).toBeNull();
+    expect(screen.queryByText('This campaign does not exist.')).toBeNull();
     expect(screen.queryByRole('textbox')).toBeNull();
     expect(screen.queryByRole('link', { name: 'Back to the campaign' })).toBeNull();
   });

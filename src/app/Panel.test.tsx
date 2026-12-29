@@ -80,6 +80,13 @@ it('EC-021: opens the campaigns, a new one, and each at its own address', async 
   expect(await screen.findByDisplayValue('June')).toBeTruthy();
 });
 
+it('EC-033: opens the history of campaigns at its own address', async () => {
+  open('#/campaigns/history');
+  expect(heading()).toBe('Campaign history');
+  expect(current()).toEqual(['Campaigns']);
+  expect(await screen.findByText(/^No campaigns have been sent yet/)).toBeTruthy();
+});
+
 it.each([
   '#/campaigns/',
   '#/campaigns/may',

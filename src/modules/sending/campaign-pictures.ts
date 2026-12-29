@@ -43,7 +43,9 @@ export function readPictures(
 }
 
 /** Accepts only what buildEmail() accepts, because that would blame the recipient. */
-function toPicture(record: StoredRecord | undefined): TemplatePicture | undefined {
+export function toPicture(
+  record: Pick<StoredRecord, 'data'> | undefined,
+): TemplatePicture | undefined {
   const picture = (record?.data ?? {}) as Partial<TemplatePicture>;
   const { data, width, alt, position } = picture;
   const isWhole =

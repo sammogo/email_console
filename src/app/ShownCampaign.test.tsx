@@ -151,6 +151,17 @@ describe('EC-031 AC-1, AC-2: the numbers', () => {
     expect(alerts()).toEqual([]);
   });
 
+  it('EC-033: explains what "failed" and "uncertain" mean when not all emails were sent', async () => {
+    const services = await setUp(newCounts(10));
+    services.campaigns.endSending(ID, { ...newCounts(10), sent: 8, failed: 1, uncertain: 1 });
+    await open(services);
+    expect(
+      screen.getByText(
+        'Finished, but not every email was certainly sent. A failed email was not sent, and an uncertain one may have arrived. Open the numbers below to see which customers and why.',
+      ),
+    ).toBeTruthy();
+  });
+
   it('does not say that nothing was sent when the saved numbers are damaged', async () => {
     const services = await setUp(newCounts(10));
     services.campaigns.endSending(ID, newCounts(0));
