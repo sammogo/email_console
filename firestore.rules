@@ -32,6 +32,36 @@ service cloud.firestore {
       allow create, update: if isApproved() && isBusiness(request.resource.data);
     }
 
+    // The connected Gmail accounts. Only the cloud job writes them, and it does not use these rules.
+    match /senders/{id} {
+      allow read: if isApproved();
+    }
+
+    // The account that sends. One field, so there can never be two.
+    match /settings/sender {
+      allow read: if isApproved();
+      allow create, update: if isApproved()
+        && request.resource.data.keys().hasOnly(['senderId'])
+        && request.resource.data.senderId is string
+        && exists(/databases/$(database)/documents/senders/$(request.resource.data.senderId));
+    }
+
+    // How many emails may be sent per day. The cloud job reads it too. The numbers are those of the
+    // app in src/modules/sending/daily-limit.ts.
+    match /settings/sending {
+      allow read: if isApproved();
+      allow create, update: if isApproved()
+        && request.resource.data.keys().hasOnly(['dailyLimit'])
+        && request.resource.data.dailyLimit is int
+        && request.resource.data.dailyLimit >= 1
+        && request.resource.data.dailyLimit <= 400;
+    }
+
+    // The panel reads the counts of running campaigns.
+    match /campaigns/{id} {
+      allow read: if isApproved();
+    }
+
     // At least 128 random bits as hexadecimal text.
     function isLinkCode(code) {
       return code is string && code.matches('[0-9a-f]{32,}');
@@ -114,6 +144,28 @@ service cloud.firestore {
     match /templates/{id} {
       allow read, delete: if isApproved();
       allow create, update: if isApproved() && isTemplate(request.resource.data);
+    }
+
+    // The limits are those of the app in src/modules/templates/pictures.ts.
+    function isPicture(data) {
+      return data.keys().hasOnly(['data', 'type', 'width', 'height', 'alt', 'position'])
+        && data.data is bytes && data.data.size() > 0 && data.data.size() <= 102400
+        && data.type == 'image/jpeg'
+        && data.width is int && data.width > 0 && data.width <= 1000
+        && data.height is int && data.height > 0
+        && data.alt is string && data.alt.size() > 0 && data.alt.size() <= 200
+        && data.position in ['above', 'below'];
+    }
+
+    // Saving a template with 3 pictures looks up at most 7 documents: allowedUsers 4 times and the
+    // template 3 times. Firestore allows 20 for one step, and 10 for each document in it.
+    match /templates/{id}/pictures/{number} {
+      allow read, delete: if isApproved();
+      allow create, update: if isApproved()
+        && number in ['1', '2', '3']
+        && isPicture(request.resource.data)
+        // The template can be saved in the same step.
+        && existsAfter(/databases/$(database)/documents/templates/$(id));
     }
 
     // Whoever knows a code can unsubscribe its customers, so nobody can list the codes. Reading one

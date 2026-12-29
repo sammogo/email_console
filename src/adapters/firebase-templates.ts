@@ -1,4 +1,5 @@
 import {
+  Bytes,
   collection,
   doc,
   getDocFromServer,
@@ -6,13 +7,22 @@ import {
   type DocumentSnapshot,
   type Firestore,
   type Timestamp,
+  type Transaction,
 } from 'firebase/firestore';
-import type { Template, TemplateStore } from '../modules/templates/templates.ts';
+import { MAX_PICTURES, type TemplatePicture } from '../modules/templates/pictures.ts';
+import type {
+  Template,
+  TemplateStore,
+  TemplateWithPictures,
+} from '../modules/templates/templates.ts';
 import { saveTogether } from './firebase-transaction.ts';
 
+const NUMBERS = Array.from({ length: MAX_PICTURES }, (_, index) => index + 1);
+
 /**
- * `templates/{id}` holds one template. Saving uses transactions, because without a connection they
- * fail, while setDoc() would wait without an end.
+ * `templates/{id}` holds one template, and `templates/{id}/pictures/{1..3}` its pictures, so that
+ * the list does not read them. Saving uses transactions, because without a connection they fail,
+ * while setDoc() would wait without an end.
  */
 export class FirebaseTemplates implements TemplateStore {
   readonly #database: Firestore;
@@ -21,9 +31,9 @@ export class FirebaseTemplates implements TemplateStore {
     this.#database = database;
   }
 
-  add({ id, ...fields }: Template): Promise<void> {
+  add(template: Template, pictures: TemplatePicture[]): Promise<void> {
     return saveTogether(this.#database, (transaction) => {
-      transaction.set(this.#template(id), fields);
+      this.#set(transaction, template, pictures);
       return Promise.resolve();
     });
   }
@@ -33,15 +43,30 @@ export class FirebaseTemplates implements TemplateStore {
     return entry.exists() ? toTemplate(entry) : undefined;
   }
 
+  /** A transaction, so that it never mixes the text of one save with the pictures of another. */
+  getWithPictures(id: string): Promise<TemplateWithPictures | undefined> {
+    return saveTogether(this.#database, async (transaction) => {
+      const entry = await transaction.get(this.#template(id));
+      if (!entry.exists()) return undefined;
+      const pictures = await Promise.all(
+        NUMBERS.map((number) => transaction.get(this.#picture(id, number))),
+      );
+      return {
+        template: toTemplate(entry),
+        pictures: pictures.filter((picture) => picture.exists()).map(toPicture),
+      };
+    });
+  }
+
   async list(): Promise<Template[]> {
     const { docs } = await getDocsFromServer(collection(this.#database, 'templates'));
     return docs.map(toTemplate);
   }
 
-  replace({ id, ...fields }: Template): Promise<boolean> {
+  replace(template: Template, pictures: TemplatePicture[]): Promise<boolean> {
     return saveTogether(this.#database, async (transaction) => {
-      if (!(await transaction.get(this.#template(id))).exists()) return false;
-      transaction.set(this.#template(id), fields);
+      if (!(await transaction.get(this.#template(template.id))).exists()) return false;
+      this.#set(transaction, template, pictures);
       return true;
     });
   }
@@ -49,12 +74,31 @@ export class FirebaseTemplates implements TemplateStore {
   remove(id: string): Promise<void> {
     return saveTogether(this.#database, (transaction) => {
       transaction.delete(this.#template(id));
+      for (const number of NUMBERS) transaction.delete(this.#picture(id, number));
       return Promise.resolve();
     });
   }
 
+  /** Also deletes the pictures that are not in the list. Deleting one that is not there is fine. */
+  #set(transaction: Transaction, { id, ...fields }: Template, pictures: TemplatePicture[]): void {
+    transaction.set(this.#template(id), fields);
+    pictures.forEach((picture, index) => {
+      transaction.set(this.#picture(id, index + 1), {
+        ...picture,
+        data: Bytes.fromUint8Array(picture.data),
+      });
+    });
+    for (const number of NUMBERS.slice(pictures.length)) {
+      transaction.delete(this.#picture(id, number));
+    }
+  }
+
   #template(id: string) {
     return doc(this.#database, 'templates', id);
+  }
+
+  #picture(id: string, number: number) {
+    return doc(this.#database, 'templates', id, 'pictures', String(number));
   }
 }
 
@@ -63,4 +107,9 @@ function toTemplate(entry: DocumentSnapshot): Template {
     updatedAt: Timestamp;
   };
   return { ...content, id: entry.id, updatedAt: updatedAt.toDate() };
+}
+
+function toPicture(entry: DocumentSnapshot): TemplatePicture {
+  const { data, ...fields } = entry.data() as Omit<TemplatePicture, 'data'> & { data: Bytes };
+  return { ...fields, data: data.toUint8Array() };
 }

@@ -133,6 +133,19 @@ it('keeps what was typed when saving fails', async () => {
   expect(missing()).toHaveLength(3);
 });
 
+it('EC-042: also shows the sending account', async () => {
+  await open();
+  const section = screen.getByRole('region', { name: 'Sending account' });
+  expect(await within(section).findByText(/^No Gmail account is connected/)).toBeTruthy();
+});
+
+it('EC-022: also shows the daily limit', async () => {
+  await open();
+  const section = screen.getByRole('region', { name: 'Daily limit' });
+  const limit = await within(section).findByLabelText<HTMLInputElement>('Emails per day');
+  expect(limit.value).toBe('100');
+});
+
 it('can try again when the details could not be read', async () => {
   const services = fakeServices();
   services.business.offline = true;

@@ -21,13 +21,16 @@ export function NewTemplatePage({ services }: { services: TemplateServices }) {
 
 export function EditTemplatePage({ services, id }: { services: TemplateServices; id: string }) {
   const { templates } = services;
-  const { outcome, retry } = useTask(useCallback(() => templates.get(id), [templates, id]));
+  const { outcome, retry } = useTask(
+    useCallback(() => templates.getWithPictures(id), [templates, id]),
+  );
   if (outcome.status !== 'done') return <Waiting outcome={outcome} retry={retry} />;
   return outcome.value ? (
     <TemplateEditor
       services={services}
       id={id}
-      start={outcome.value}
+      start={outcome.value.template}
+      startPictures={outcome.value.pictures}
       onSaved={backToList}
       cancelAddress={LIST}
     />

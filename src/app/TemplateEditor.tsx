@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
+import type { TemplatePicture } from '../modules/templates/pictures.ts';
 import {
   changeTemplate,
   createTemplate,
@@ -11,9 +12,11 @@ import {
 } from '../modules/templates/templates.ts';
 import { useUnsavedChanges } from './leaving.ts';
 import { ErrorMessage } from './parts.tsx';
+import { TemplatePictures } from './TemplatePictures.tsx';
 import { TemplateProblems } from './TemplateProblems.tsx';
 import { useAction } from './use-action.ts';
 import { useIsOpen } from './use-is-open.ts';
+import { usePictures } from './use-pictures.ts';
 
 interface Props {
   services: TemplateServices;
@@ -21,6 +24,8 @@ interface Props {
   id?: string;
   /** What the fields hold at first. */
   start: TemplateContent;
+  /** The pictures at first. Without it, there are none. */
+  startPictures?: TemplatePicture[];
   /** Called after saving. Leave the editor then. */
   onSaved: (template: Template) => void;
   /** Where "Cancel" goes. */
@@ -34,11 +39,19 @@ const NAMES = [
 ] as const;
 
 /** Writes a new template or changes a saved one. It works at any address. */
-export function TemplateEditor({ services, id, start, onSaved, cancelAddress }: Props) {
+export function TemplateEditor({
+  services,
+  id,
+  start,
+  startPictures = [],
+  onSaved,
+  cancelAddress,
+}: Props) {
   const makeNew = () => ({ id: newTemplateId(services.randomBytes), isNew: true });
   // A new template keeps its ID, so that saving again after a lost reply does not make a second one.
   const [target, setTarget] = useState(() => (id ? { id, isNew: false } : makeNew()));
   const [typed, setTyped] = useState(start);
+  const pictures = usePictures(services.pictures, startPictures);
   const [problems, setProblems] = useState<TemplateProblem[]>([]);
   const [finished, setFinished] = useState(false);
   const textBox = useRef<HTMLTextAreaElement>(null);
@@ -46,12 +59,12 @@ export function TemplateEditor({ services, id, start, onSaved, cancelAddress }: 
   /** Another device deleted the template, so its text is only here. */
   const deleted = id !== undefined && target.isNew;
   const isChanged = JSON.stringify(typed) !== JSON.stringify(start);
-  useUnsavedChanges(!finished && (deleted || isChanged));
+  useUnsavedChanges(!finished && (deleted || isChanged || pictures.isChanged));
 
   const { run, busy, error } = useAction(async () => {
     setProblems([]);
     const save = target.isNew ? createTemplate : changeTemplate;
-    const result = await save(services, target.id, typed);
+    const result = await save(services, target.id, typed, pictures.list);
     if (result.status === 'refused') setProblems(result.problems);
     else if (result.status === 'missing') setTarget(makeNew());
     else {
@@ -93,7 +106,7 @@ export function TemplateEditor({ services, id, start, onSaved, cancelAddress }: 
       autoComplete="off"
       onSubmit={(event) => {
         event.preventDefault();
-        void run();
+        if (pictures.isReadyToSave()) void run();
       }}
     >
       <label className="field">
@@ -157,6 +170,12 @@ export function TemplateEditor({ services, id, start, onSaved, cancelAddress }: 
           <input type="url" {...field('buttonUrl')} />
         </label>
       </fieldset>
+      <TemplatePictures
+        pictures={pictures}
+        saving={busy}
+        // They may not be true for the changed pictures.
+        onChange={() => setProblems([])}
+      />
       {deleted && (
         <p role="alert" className="error">
           Nothing was saved, because this template was deleted on another device. What you typed is
@@ -166,7 +185,7 @@ export function TemplateEditor({ services, id, start, onSaved, cancelAddress }: 
       {problems.length > 0 && <TemplateProblems problems={problems} />}
       {error !== undefined && <ErrorMessage error={error} />}
       <div className="buttons">
-        <button type="submit" aria-disabled={busy}>
+        <button type="submit" aria-disabled={busy || pictures.preparing}>
           {deleted ? 'Save as a new template' : 'Save'}
         </button>
       </div>

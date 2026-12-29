@@ -2,9 +2,13 @@ import { createHash } from 'node:crypto';
 import type { Services } from '../connect.ts';
 import { FakeAccess } from './fake-access.ts';
 import { FakeBusiness } from './fake-business.ts';
+import { FakeCampaigns } from './fake-campaigns.ts';
 import { FakeClock } from './fake-clock.ts';
 import { FakeCustomers } from './fake-customers.ts';
+import { FakeDailyLimit } from './fake-daily-limit.ts';
 import { FakeGroups } from './fake-groups.ts';
+import { FakePictures } from './fake-pictures.ts';
+import { FakeSenders } from './fake-senders.ts';
 import { FakeSuppressions } from './fake-suppressions.ts';
 import { FakeTemplates } from './fake-templates.ts';
 
@@ -16,10 +20,14 @@ export function fakeServices(access = new FakeAccess(['owner@example.com'])) {
   return {
     access,
     business: new FakeBusiness(),
+    campaigns: new FakeCampaigns(),
     customers: new FakeCustomers(suppressions, groups),
+    dailyLimit: new FakeDailyLimit(),
     groups,
+    senders: new FakeSenders(),
     suppressions,
     templates: new FakeTemplates(),
+    pictures: new FakePictures(),
     clock: new FakeClock(),
     sha256: (text: string) => Promise.resolve(createHash('sha256').update(text).digest('hex')),
     randomBytes: (count: number) => {

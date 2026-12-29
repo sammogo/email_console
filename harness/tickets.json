@@ -507,14 +507,39 @@
     ]
   },
   "EC-020": {
-    "status": "approved",
-    "failures": 0,
+    "status": "done",
+    "failures": 1,
     "ticketHash": "dcd39b92c92bee4bc2ae19004dbfdff273e64f0370e2d09676c16521b7faf747",
     "history": [
       {
         "at": "2026-12-28T17:35:52.018Z",
         "status": "approved",
         "note": "Approved by the project owner."
+      },
+      {
+        "at": "2026-12-29T02:24:28.984Z",
+        "status": "in_progress",
+        "note": "Work started."
+      },
+      {
+        "at": "2026-12-29T02:32:52.404Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code ed2e1c4e8a8e."
+      },
+      {
+        "at": "2026-12-29T02:53:31.570Z",
+        "status": "in_progress",
+        "note": "onePerPerson() can keep an older record, so a customer in an excluded group becomes a recipient when addresses change between two group reads (recipients.ts:94). getMany() also returns a repeated ID twice."
+      },
+      {
+        "at": "2026-12-29T03:09:53.976Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code d938d9851928."
+      },
+      {
+        "at": "2026-12-29T03:35:15.689Z",
+        "status": "done",
+        "note": "QA passed. Gates passed (full) for code 90a74a458152."
       }
     ]
   },
@@ -531,7 +556,7 @@
     ]
   },
   "EC-022": {
-    "status": "approved",
+    "status": "done",
     "failures": 0,
     "ticketHash": "bb1b44c181500fbf6881c13c6404f279e71c373f362b4469d31f5a0e9eb6609f",
     "history": [
@@ -539,6 +564,21 @@
         "at": "2026-12-28T17:35:52.018Z",
         "status": "approved",
         "note": "Approved by the project owner."
+      },
+      {
+        "at": "2026-12-29T03:07:53.605Z",
+        "status": "in_progress",
+        "note": "Work started."
+      },
+      {
+        "at": "2026-12-29T03:21:29.317Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code e16ed4744582."
+      },
+      {
+        "at": "2026-12-29T03:51:22.961Z",
+        "status": "done",
+        "note": "QA passed. Gates passed (full) for code b4ddcbcf1e35."
       }
     ]
   },
@@ -743,7 +783,7 @@
     ]
   },
   "EC-040": {
-    "status": "approved",
+    "status": "done",
     "failures": 0,
     "ticketHash": "61f40363649809475bd2c0daa39d7b686bf7fa63f113aa088597016019c7da58",
     "history": [
@@ -751,6 +791,21 @@
         "at": "2026-12-28T17:35:52.018Z",
         "status": "approved",
         "note": "Approved by the project owner."
+      },
+      {
+        "at": "2026-12-29T02:23:19.839Z",
+        "status": "in_progress",
+        "note": "Work started."
+      },
+      {
+        "at": "2026-12-29T02:40:39.988Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code 3efb3269c4f3."
+      },
+      {
+        "at": "2026-12-29T03:18:00.912Z",
+        "status": "done",
+        "note": "QA passed. Gates passed (full) for code ad8c28fbe827."
       }
     ]
   },
@@ -767,7 +822,7 @@
     ]
   },
   "EC-042": {
-    "status": "approved",
+    "status": "done",
     "failures": 0,
     "ticketHash": "c2215a900566dff4b60c3f173075d1fdec95b4f3204c82fa80b3e839883ea986",
     "history": [
@@ -775,6 +830,21 @@
         "at": "2026-12-28T17:35:52.018Z",
         "status": "approved",
         "note": "Approved by the project owner."
+      },
+      {
+        "at": "2026-12-29T02:25:12.400Z",
+        "status": "in_progress",
+        "note": "Work started."
+      },
+      {
+        "at": "2026-12-29T02:35:17.415Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code ab78709cbf3d."
+      },
+      {
+        "at": "2026-12-29T03:00:22.860Z",
+        "status": "done",
+        "note": "QA passed. Gates passed (full) for code a4daecc80a32."
       }
     ]
   },
