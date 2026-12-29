@@ -131,9 +131,25 @@ describe('find', () => {
     expect(database.find(waiting)).toEqual([]);
   });
 
+  it('EC-044: reads every possible byte', () => {
+    const { apps, database } = setUp();
+    const data = Uint8Array.from({ length: 256 }, (_, index) => index);
+    const fields = { data: { bytesValue: Buffer.from(data).toString('base64') } };
+    apps.answer([{ document: { ...ana, fields } }]);
+    expect(database.find(waiting)).toEqual([{ ...ANA, data: { data } }]);
+    apps.answer([{ found: { ...ana, fields } }]);
+    expect(database.read([ANA.path])).toEqual([{ ...ANA, data: { data } }]);
+  });
+
+  it('EC-044: gives a record with damaged bytes without data', () => {
+    const { apps, database } = setUp();
+    apps.answer([{ document: { ...ana, fields: { data: { bytesValue: 'A?' } } } }]);
+    expect(database.find(waiting)).toEqual([{ ...ANA, data: {} }]);
+  });
+
   it('EC-027: gives a record with an unknown kind of value without data, and all others', () => {
     const { apps, database } = setUp();
-    const strange = { ...ana.fields, picture: { bytesValue: 'AQID' } };
+    const strange = { ...ana.fields, place: { geoPointValue: { latitude: 1, longitude: 2 } } };
     apps.answer([
       { document: { ...ana, name: `${ROOT}/campaigns/one/recipients/a`, fields: strange } },
       { document: ana },

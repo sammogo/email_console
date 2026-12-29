@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { EmailMessage } from '../../modules/sending/email-sender.ts';
 import { handOver } from '../../modules/sending/hand-over.ts';
 import { FakeAppsScript } from '../fakes/fake-apps-script.ts';
@@ -43,13 +43,50 @@ describe('MailAppSender', () => {
     expect(apps.emails).toEqual([]);
   });
 
-  it('EC-026: refuses an email with pictures instead of losing them', () => {
+  const picture = (name: string, ...bytes: number[]) => ({
+    name,
+    type: 'image/jpeg' as const,
+    data: new Uint8Array(bytes),
+  });
+
+  it('EC-044 AC-4: puts every picture inside the email under its name', () => {
     const { apps, gmail } = setUp();
-    const picture = { name: 'picture1', type: 'image/jpeg' as const, data: new Uint8Array([1]) };
-    expect(handOver(gmail, { ...email, pictures: [picture] })).toBe('failed');
-    expect(() => gmail.send({ ...email, pictures: [picture] })).toThrow(
-      'Pictures cannot be sent yet.',
+    const pictures = [picture('picture1', 0, 127, 128, 255), picture('picture2', 7)];
+    expect(handOver(gmail, { ...email, pictures })).toBe('sent');
+    const images = Object.entries(apps.emails[0]!.inlineImages!);
+    expect(
+      images.map(([name, blob]) => [
+        name,
+        blob.getName(),
+        blob.getContentType(),
+        new Uint8Array(blob.getBytes()),
+      ]),
+    ).toEqual(pictures.map(({ name, type, data }) => [name, name, type, data]));
+  });
+
+  it('EC-044 AC-4: converts each picture once for all emails', () => {
+    const { apps, gmail } = setUp();
+    const convert = vi.spyOn(apps.Utilities, 'newBlob');
+    const pictures = [picture('picture1', 1), picture('picture2', 2)];
+    for (let emails = 0; emails < 3; emails++) gmail.send({ ...email, pictures });
+    expect(convert).toHaveBeenCalledTimes(2);
+    // Another campaign has other pictures with the same names.
+    gmail.send({ ...email, pictures: [picture('picture1', 3)] });
+    expect(convert).toHaveBeenCalledTimes(3);
+    const bytes = apps.emails.map(({ inlineImages }) =>
+      Object.values(inlineImages!).flatMap((blob) => blob.getBytes()),
     );
+    expect(bytes).toEqual([[1, 2], [1, 2], [1, 2], [3]]);
+  });
+
+  it('EC-044: sends nothing when a picture cannot be converted, and tries again later', () => {
+    const { apps, gmail } = setUp();
+    vi.spyOn(apps.Utilities, 'newBlob').mockImplementation(() => {
+      throw new Error('Something with ana@example.com');
+    });
+    const withPicture = { ...email, pictures: [picture('picture1', 1)] };
+    expect(handOver(gmail, withPicture)).toBe('temporary');
+    expect(() => gmail.send(withPicture)).toThrow('A picture could not be put into the email.');
     expect(apps.emails).toEqual([]);
   });
 

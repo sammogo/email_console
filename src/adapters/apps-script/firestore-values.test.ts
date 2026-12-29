@@ -1,12 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import type { FieldValue } from '../../modules/sending/job-database.ts';
 import {
-  fromRest,
-  fromRestFields,
+  fromRest as readValue,
+  fromRestFields as readFields,
   toRest,
   toRestFields,
+  type RestFields,
   type RestValue,
 } from './firestore-values.ts';
+
+const readBytes = (base64: string) => new Uint8Array(Buffer.from(base64, 'base64'));
+const fromRest = (rest: RestValue) => readValue(rest, readBytes);
+const fromRestFields = (fields?: RestFields) => readFields(fields, readBytes);
 
 describe('values of Firestore', () => {
   it.each<[string, FieldValue, RestValue]>([
@@ -82,7 +87,15 @@ describe('values of Firestore', () => {
     expect(() => toRest(value)).toThrow('This number cannot be saved.');
   });
 
+  it('EC-044: reads bytes, also inside lists and fields', () => {
+    const rest = { bytesValue: 'AQL/' };
+    const bytes = new Uint8Array([1, 2, 255]);
+    expect(fromRest(rest)).toEqual(bytes);
+    expect(fromRest({ arrayValue: { values: [rest] } })).toEqual([bytes]);
+    expect(fromRest({ mapValue: { fields: { data: rest } } })).toEqual({ data: bytes });
+  });
+
   it('EC-026: refuses an unknown kind of value', () => {
-    expect(() => fromRest({ bytesValue: 'AAAA' })).toThrow('Unknown kind of value.');
+    expect(() => fromRest({ newValue: 'AAAA' })).toThrow('Unknown kind of value.');
   });
 });

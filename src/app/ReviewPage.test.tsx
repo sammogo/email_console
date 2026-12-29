@@ -756,6 +756,26 @@ describe('EC-024: confirming', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
+  it('EC-044 AC-6: names the problem while a campaign cannot be sent, and not afterwards', async () => {
+    const services = await setUp();
+    const { review } = await openReview(services, ID);
+    await confirmCampaign(services, review!, 'owner@example.com');
+    services.campaigns.stopSending(ID, 'damaged-pictures');
+    show(services);
+    expect(await alert()).toBe(
+      'Sending has stopped, because a picture of this campaign is missing or damaged. Nobody gets the email without its pictures, so the remaining customers keep waiting. Ask the person who set up this tool for help.',
+    );
+    expect(texts(screen.getAllByRole('definition')).slice(0, 2)).toEqual([
+      'Sending',
+      '1 waiting of 1',
+    ]);
+    cleanup();
+    services.campaigns.endSending(ID, { total: 1, sent: 1, failed: 0, uncertain: 0, skipped: 0 });
+    show(services);
+    expect(await screen.findByText('Finished')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('EC-027: shows a finished campaign without anything to change', async () => {
     const services = await setUp();
     const { review } = await openReview(services, ID);

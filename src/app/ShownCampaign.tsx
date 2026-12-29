@@ -2,6 +2,7 @@
 import {
   isConfirmed,
   type Campaign,
+  type CampaignProblem,
   type ConfirmedCampaign,
   type LockedCampaign,
 } from '../modules/campaigns/campaigns.ts';
@@ -17,7 +18,12 @@ export const STATUS_NAMES: Record<Campaign['status'], string> = {
   finished: 'Finished',
 };
 
-/** Such as "3 waiting", or "2 sent" when nobody is waiting any more. */
+const PROBLEMS: Record<CampaignProblem, string> = {
+  'damaged-pictures':
+    'Sending has stopped, because a picture of this campaign is missing or damaged. Nobody gets the email without its pictures, so the remaining customers keep waiting. Ask the person who set up this tool for help.',
+};
+
+/** Such as "3 waiting",or "2 sent" when nobody is waiting any more. */
 export const progressText = ({ status, counts }: ConfirmedCampaign): string =>
   status === 'finished'
     ? `${counts.sent.toLocaleString('en-US')} sent`
@@ -55,9 +61,14 @@ export function ShownCampaign({ campaign, onCheck }: Props) {
 }
 
 function Confirmed({ campaign }: { campaign: ConfirmedCampaign }) {
-  const { counts, subject, confirmedAt, confirmedBy } = campaign;
+  const { counts, subject, confirmedAt, confirmedBy, problem, status } = campaign;
   return (
     <>
+      {problem && status === 'running' && (
+        <p role="alert" className="error">
+          {PROBLEMS[problem]}
+        </p>
+      )}
       <dl aria-label="Campaign">
         <dt>Status</dt>
         <dd>{STATUS_NAMES[campaign.status]}</dd>

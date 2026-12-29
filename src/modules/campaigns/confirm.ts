@@ -3,15 +3,16 @@
  * that the owner did not approve.
  *
  * Saving takes several steps, and can stop after each of them. So every attempt has its own ID, and
- * the campaign is "preparing" until all recipients are saved. The last step makes it "running", and
- * the cloud job looks only at those. The database refuses each step of an attempt that is no longer
- * the current one.
+ * the campaign is "preparing" until all recipients and pictures are saved. The last step makes it
+ * "running", and the cloud job looks only at those. The database refuses each step of an attempt
+ * that is no longer the current one.
  */
 import { toHex } from '../../shared/hex.ts';
 import { inSteps } from '../../shared/in-steps.ts';
 import { isSame } from '../../shared/is-same.ts';
 import type { Customer } from '../contacts/customers.ts';
 import type { RandomBytes } from '../suppression/link-code.ts';
+import type { TemplatePicture } from '../templates/pictures.ts';
 import type { Template, TemplateWithPictures } from '../templates/templates.ts';
 import type { BusinessDetails } from './business-details.ts';
 import {
@@ -65,6 +66,11 @@ export interface AttemptStore extends StatusStore {
     attemptId: string,
     change: { save: Recipient[]; remove: string[] },
   ): Promise<boolean>;
+  /**
+   * Makes the pictures of the campaign equal to this list, in one step. Those that a stopped attempt
+   * left there are replaced or deleted.
+   */
+  savePictures(id: string, attemptId: string, pictures: TemplatePicture[]): Promise<boolean>;
   /** The last step. From then on, the cloud job sends the campaign. */
   finishAttempt(id: string, attemptId: string, content: FrozenContent): Promise<boolean>;
   /** Removes entries of stopped attempts from a draft. Does nothing when it is not a draft. */
@@ -144,8 +150,11 @@ export async function confirmCampaign(
       isSame(contentOf(draft), contentOf(review.draft)),
     );
     if (started === 'changed') return { status: 'changed', changes: ['campaign'] };
-    if (started === 'started' && (await saveList(campaigns, id, attemptId, recipients))) {
-      // EC-044 copies the pictures here, as a part of this attempt and before the last step.
+    if (
+      started === 'started' &&
+      (await saveList(campaigns, id, attemptId, recipients)) &&
+      (await campaigns.savePictures(id, attemptId, template.pictures))
+    ) {
       isLastStep = true;
       const isSaved = await campaigns.finishAttempt(id, attemptId, {
         template: withoutId(template),
@@ -211,8 +220,8 @@ async function saveList(
 }
 
 /**
- * Deletes a draft, with the names and addresses that a stopped attempt left in it. Returns the
- * campaign, and deletes nothing, when it is no longer a draft.
+ * Deletes a draft, with the names, addresses and pictures that a stopped attempt left in it. Returns
+ * the campaign, and deletes nothing, when it is no longer a draft.
  */
 export async function deleteDraft(
   campaigns: Pick<DraftStore, 'removeDraft'> &

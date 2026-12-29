@@ -12,8 +12,10 @@
  * the handing over, which is always less than a minute, she can still get this one email.
  */
 import type { Clock } from '../../shared/clock.ts';
+import type { TemplatePicture } from '../templates/pictures.ts';
 import { applyRequests } from './apply-requests.ts';
 import { buildEmail } from './build-email.ts';
+import { picturesOf } from './campaign-pictures.ts';
 import { checkBeforeEmail } from './check-before-email.ts';
 import type { EmailMessage, EmailSender } from './email-sender.ts';
 import { handOver, type SendResult } from './hand-over.ts';
@@ -52,7 +54,7 @@ const LOCAL_PROBLEMS: JobProblem[] = [
   'damaged-record',
   'result-not-saved',
   'damaged-campaign',
-  'campaign-with-pictures',
+  'damaged-pictures',
 ];
 
 /** What is saved after an answer of Gmail that ends her turn for good. */
@@ -121,15 +123,19 @@ class QueueRun {
   #sendWaiting(campaign: JobCampaign): void {
     /** They may still be waiting, but get no second turn in this run. */
     const held = new Set<string>();
+    let pictures: TemplatePicture[] | undefined;
     let isMore = true;
     this.#refusals = 0;
     while (isMore && !this.#isOver()) {
       const limit = BATCH + held.size;
       const found = this.#find(`${campaign.path}/recipients`, 'waiting', limit);
+      if (found.length === 0) return;
+      // Once for all recipients, and before the first one, because it can take a while.
+      pictures ??= picturesOf(this.#services.database, campaign);
       for (const recipient of found) {
         if (held.has(recipient.path)) continue;
         if (this.#isOver()) return;
-        if (!this.#sendTo(campaign, recipient)) held.add(recipient.path);
+        if (!this.#sendTo(campaign, recipient, pictures)) held.add(recipient.path);
         // Searching on would use up the free reads of the day without sending anything.
         if (this.#refusals >= MAX_TROUBLES) return;
       }
@@ -138,14 +144,16 @@ class QueueRun {
   }
 
   /** Returns whether her result is final. */
-  #sendTo(campaign: JobCampaign, recipient: StoredRecord): boolean {
+  #sendTo(
+    campaign: JobCampaign,
+    recipient: StoredRecord,
+    pictures: readonly TemplatePicture[],
+  ): boolean {
     const { database, clock, siteAddress } = this.#services;
     const { template, details } = campaign;
     const person = readRecipient(recipient);
     const built =
-      person &&
-      // readCampaign() refuses a campaign with pictures.
-      buildEmail({ template, details, siteAddress, customer: person.customer, pictures: [] });
+      person && buildEmail({ template, details, siteAddress, customer: person.customer, pictures });
     if (built?.status !== 'built') {
       saveOutcome(database, campaign, recipient, { status: 'failed', reason: 'cannot-be-built' });
       return true;

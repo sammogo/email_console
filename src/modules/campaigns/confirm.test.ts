@@ -246,9 +246,9 @@ describe('EC-024 AC-3: a stop halfway', () => {
     expect(await loadCampaign(campaigns, 'one')).toMatchObject({ status: 'draft' });
   });
 
-  // The steps are the start, the leftovers, three groups, and the last step.
-  const preparing = Array<string>(4).fill('stopped preparing');
-  const unknown = Array<string>(6).fill('uncertain');
+  // The steps are the start, the leftovers, three groups, the pictures, and the last step.
+  const preparing = Array<string>(5).fill('stopped preparing');
+  const unknown = Array<string>(7).fill('uncertain');
   it.each([
     ['saved nothing', true, ['stopped draft', ...preparing, 'stopped last-step']],
     ['lost its answer', true, ['stopped preparing', ...preparing, 'confirmed']],
@@ -258,7 +258,7 @@ describe('EC-024 AC-3: a stop halfway', () => {
     'is never half confirmed after a step that %s, and can be confirmed again (status can be read: %s)',
     async (how, canRead, expected) => {
       const results: string[] = [];
-      for (let saves = 0; saves < 6; saves++) {
+      for (let saves = 0; saves < 7; saves++) {
         const services = await many(900);
         const review = await reviewOf(services);
         services.campaigns.losesAnswer = how === 'lost its answer';
@@ -279,6 +279,119 @@ describe('EC-024 AC-3: a stop halfway', () => {
       expect(results).toEqual(expected);
     },
   );
+});
+
+describe('EC-044: the pictures of a campaign', () => {
+  const tulip: TemplatePicture = {
+    ...rose,
+    data: new Uint8Array([9, 8]),
+    alt: 'A tulip',
+    position: 'below',
+  };
+  const lily: TemplatePicture = { ...rose, data: new Uint8Array([7]), alt: 'A lily' };
+  const saved = ({ campaigns }: Fakes) => campaigns.pictures('one');
+  const countOf = ({ campaigns }: Fakes) => campaigns.frozen('one')?.pictureCount;
+  /** The start, the leftovers and the only group of recipients come before the pictures. */
+  const BEFORE_PICTURES = 3;
+
+  it('AC-1: stay the same when those of the template change or it is deleted', async () => {
+    const services = await three();
+    await saveTemplate(services, {}, [rose, tulip]);
+    const review = await reviewOf(services);
+    expect(await confirm(services, review)).toEqual({ status: 'confirmed' });
+    const before = structuredClone([rose, tulip]);
+    expect([saved(services), countOf(services)]).toEqual([before, 2]);
+    await saveTemplate(services, {}, [lily]);
+    expect(saved(services)).toEqual(before);
+    await services.templates.remove('spring');
+    // Not even through the object that was saved.
+    review.template!.pictures.pop();
+    expect(saved(services)).toEqual(before);
+  });
+
+  it.each([
+    ['saved nothing', []],
+    ['lost its answer', [rose, tulip, lily]],
+  ])(
+    'AC-2: nothing is sent after a step that %s, and the next review replaces them',
+    async (how, left) => {
+      for (const next of [[lily, rose], [tulip], []]) {
+        const services = await three();
+        await saveTemplate(services, {}, [rose, tulip, lily]);
+        services.campaigns.losesAnswer = how === 'lost its answer';
+        const result = await stopAfter(services, await reviewOf(services), BEFORE_PICTURES);
+        expect(result).toMatchObject({ status: 'stopped', at: 'preparing' });
+        expect(saved(services)).toEqual(left);
+        expect(await services.campaigns.runningCounts()).toEqual([]);
+
+        services.clock.advanceMinutes(5);
+        await saveTemplate(services, {}, next);
+        const again = await reviewOf(services);
+        expect(await confirm(services, again)).toEqual({ status: 'confirmed' });
+        expect([saved(services), countOf(services)]).toEqual([next, next.length]);
+      }
+    },
+  );
+
+  it('AC-2: an old attempt that wakes up cannot change those of the new one', async () => {
+    const services = await three();
+    const { campaigns, clock } = services;
+    const old = await reviewOf(services);
+    const save = campaigns.savePictures.bind(campaigns);
+    vi.spyOn(campaigns, 'savePictures').mockImplementationOnce(async (...values) => {
+      clock.advanceMinutes(5);
+      await loadCampaign(campaigns, 'one');
+      await saveTemplate(services, {}, [tulip]);
+      expect(await confirm(services, await reviewOf(services))).toEqual({ status: 'confirmed' });
+      return save(...values);
+    });
+    expect(await confirm(services, old)).toMatchObject({
+      status: 'elsewhere',
+      campaign: { status: 'running', attemptId: '02'.repeat(16) },
+    });
+    expect([saved(services), countOf(services)]).toEqual([[tulip], 1]);
+  });
+
+  it.each(['startAttempt', 'changeRecipients', 'savePictures', 'finishAttempt'] as const)(
+    'AC-1: are those of the review when the template changes elsewhere right before %s',
+    async (step) => {
+      const services = await three();
+      const { campaigns } = services;
+      await saveTemplate(services, {}, [rose, tulip]);
+      const review = await reviewOf(services);
+      const original = campaigns[step].bind(campaigns) as (...values: unknown[]) => unknown;
+      vi.spyOn(campaigns, step).mockImplementationOnce((async (...values: unknown[]) => {
+        await saveTemplate(services, {}, [lily]);
+        return original(...values);
+      }) as never);
+      expect(await confirm(services, review)).toEqual({ status: 'confirmed' });
+      expect((await services.templates.getWithPictures('spring'))?.pictures).toEqual([lily]);
+      expect([saved(services), countOf(services)]).toEqual([[rose, tulip], 2]);
+    },
+  );
+
+  it('count as progress of the attempt', async () => {
+    const services = await three();
+    const { campaigns, clock } = services;
+    const save = campaigns.savePictures.bind(campaigns);
+    vi.spyOn(campaigns, 'savePictures').mockImplementationOnce((...values) => {
+      clock.advanceMinutes(4);
+      return save(...values);
+    });
+    await stopAfter(services, await reviewOf(services), BEFORE_PICTURES + 1);
+    clock.advanceMinutes(4);
+    expect(await loadCampaign(campaigns, 'one')).toMatchObject({ status: 'preparing' });
+  });
+
+  it('are deleted with a draft', async () => {
+    const services = await three();
+    await stopAfter(services, await reviewOf(services), BEFORE_PICTURES + 1);
+    services.clock.advanceMinutes(5);
+    await loadCampaign(services.campaigns, 'one');
+    expect(saved(services)).toEqual([rose]);
+    await deleteDraft(services.campaigns, 'one');
+    expect(saved(services)).toEqual([]);
+  });
 });
 
 describe('EC-024 AC-4: leftovers of a stopped attempt', () => {
