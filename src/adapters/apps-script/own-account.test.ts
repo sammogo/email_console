@@ -35,6 +35,13 @@ describe('EC-043 AC-2: an address that cannot be read', () => {
     expect(readWith(address)).toBeUndefined();
   });
 
+  it.each(['élan@example.com', 'shop@exämple.com', 'sho p@example.com', '<b>shop</b>@example.com'])(
+    'is unknown for "%s", which the panel would not accept as an address either',
+    (address) => {
+      expect(readWith(address)).toBeUndefined();
+    },
+  );
+
   it('is unknown when Google fails, instead of ending the job', () => {
     const fail = () => {
       throw new Error('You do not have permission to call Session.getEffectiveUser.');
