@@ -1027,7 +1027,7 @@
     ]
   },
   "EC-047": {
-    "status": "qa",
+    "status": "done",
     "failures": 1,
     "ticketHash": "adc0e6eef4bcf24bf54fe37f0c883845eff6bdad23ee7744b9f68fc78ccf55a6",
     "history": [
@@ -1055,6 +1055,11 @@
         "at": "2026-12-29T07:21:24.569Z",
         "status": "qa",
         "note": "Gates passed (quick) for code 3cc0ea5f1316."
+      },
+      {
+        "at": "2026-12-29T07:44:38.431Z",
+        "status": "done",
+        "note": "QA passed. Gates passed (full) for code 3cc0ea5f1316."
       }
     ]
   }
