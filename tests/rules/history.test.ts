@@ -135,6 +135,7 @@ it.each([
   [19, [19]],
   [20, [20]],
   [21, [20, 1]],
+  [40, [20, 20]],
 ])('AC-5, AC-6: reads no page for nothing with %i campaigns', async (count, expected) => {
   await put(count, (number) => new Timestamp(START + number, 0));
   await readAll();

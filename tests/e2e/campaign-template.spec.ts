@@ -592,7 +592,7 @@ test('EC-047: a wrong address shows no editor', async ({ page }) => {
   const other = `#/campaigns/${'f'.repeat(32)}/new-template`;
   for (const address of [other, `${other}/empty`, `${other}/promotion`]) {
     await page.goto(`/${address}`);
-    await expect(page.getByText('This campaign draft does not exist.')).toBeVisible();
+    await expect(page.getByText('This campaign does not exist.')).toBeVisible();
     await expect(page.getByRole('textbox')).toHaveCount(0);
   }
   for (const address of [`${CHOICE}/wrong`, '#/campaigns/wrong/new-template']) {
