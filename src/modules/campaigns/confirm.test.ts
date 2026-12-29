@@ -685,6 +685,25 @@ describe('EC-024: opening', () => {
     expect(await openReview(services, 'one')).toEqual({ campaign: undefined });
   });
 
+  it('does not call a campaign deleted that another device confirms while its review is opened', async () => {
+    const services = await three();
+    const old = await reviewOf(services);
+    await stopAfter(services, old, 1);
+    services.clock.advanceMinutes(5);
+    const { campaigns } = services;
+    const release = campaigns.releaseStopped.bind(campaigns);
+    vi.spyOn(campaigns, 'releaseStopped').mockImplementationOnce(async (id) => {
+      const result = await release(id);
+      // This device sleeps here.
+      expect(await confirm(services, await reviewOf(services))).toEqual({ status: 'confirmed' });
+      return result;
+    });
+    expect(await confirm(services, old)).toMatchObject({
+      status: 'elsewhere',
+      campaign: { status: 'running' },
+    });
+  });
+
   it('shows all campaigns when a stopped one cannot be made a draft', async () => {
     const services = await three();
     await stopAfter(services, await reviewOf(services), 1);

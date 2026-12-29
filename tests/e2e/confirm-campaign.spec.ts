@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Page } from '@playwright/test';
 import { FIRESTORE, PROJECT_ID } from '../support/emulators.ts';
-import { pressWithKeyboard } from './support/slow.ts';
+import { expectOnlyConnectionCheck, pressWithKeyboard } from './support/slow.ts';
 import { expect, test } from './support/test.ts';
 
 const ROOT = `projects/${PROJECT_ID}/databases/(default)/documents`;
@@ -153,8 +153,22 @@ test('EC-024: AC-1, AC-2: confirming shows "Sending" and "3 waiting", and later 
   await expect(row(page)).toContainText('Draft');
   await row(page).getByRole('link').click();
   await button(page, 'Review').click();
+  await expectReady(page);
+  // Everything that screen readers are told from now on, also when it is there only for a moment.
+  const messages = await page.getByRole('status').evaluateHandle((status) => {
+    const all: string[] = [];
+    new MutationObserver(() => all.push(status.textContent)).observe(status, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+    return all;
+  });
   await confirmButton(page).click();
   await expectSending(page);
+  const told = (await messages.jsonValue()).join(' ');
+  expect(told).toContain('Saving the email and its recipients');
+  expect(told).not.toContain('Nothing has been sent');
   await expect(facts(page).nth(2)).toHaveText('News');
   await expect(facts(page).nth(3)).toContainText('by owner@example.com');
   await expectNoSidewaysScroll(page);
@@ -255,7 +269,18 @@ test('EC-024: AC-6: a confirmed campaign cannot be edited or deleted, also from 
 
   await button(list, 'Delete May sale').click();
   await list.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click();
-  await expect(list.getByRole('dialog').getByRole('alert')).toBeVisible();
+  const kept = list.getByRole('alert');
+  await expect(kept).toHaveText(
+    'May sale was not deleted, because it is no longer a draft. Its status is now “Sending”.',
+  );
+  await expect(list.getByRole('dialog')).toHaveCount(0);
+  // The dialog closed by itself, and the button that opened it is gone.
+  await expect(kept).toBeFocused();
+  // The list is already up to date, without reading the page again.
+  await expect(row(list)).toHaveCount(1);
+  await expect(row(list)).toContainText('Sending');
+  await expect(row(list)).toContainText('3 waiting');
+  await expect(list.getByRole('button', { name: /^Delete/ })).toHaveCount(0);
   await button(editor, 'Save').click();
   await expect(editor.getByRole('alert')).toContainText('deleted or confirmed on another device');
   expect(await stored()).toEqual(before);
@@ -286,4 +311,37 @@ test('EC-024: a lost answer to the last step still shows that the campaign is co
   await expectSending(page);
   expect(lost).toBe(1);
   expect(emailsOf((await stored()).recipients)).toEqual([ANA, BEA, ZOE]);
+});
+
+test('EC-024: when the connection is lost and the status cannot be read, it does not say that nothing is sent', async ({
+  page,
+  outsideRequests,
+}) => {
+  test.setTimeout(180_000);
+  await seedReady();
+  await signIn(page, REVIEW);
+  await expectReady(page);
+  let isLost = false;
+  const requests = /documents:|Listen\/channel/;
+  await page.route(requests, async (route) => {
+    if (isLost) return route.abort('internetdisconnected');
+    if (!route.request().postData()?.includes('"running"')) return route.continue();
+    // The last step is saved, but nothing gets through after that.
+    isLost = true;
+    await route.fetch();
+    return route.abort('internetdisconnected');
+  });
+  await confirmButton(page).click();
+  const alert = page.getByRole('alert');
+  await expect(alert).toContainText('could not be read, so it may already be confirmed', {
+    timeout: 120_000,
+  });
+  await expect(page.locator('main')).not.toContainText(/nothing (is|was|has been) sent/i);
+  expect((await stored()).campaign).toMatchObject({ status: text('running') });
+
+  await page.unroute(requests);
+  await alert.getByRole('link', { name: 'Show the campaign' }).click();
+  await page.reload();
+  await expectSending(page);
+  expectOnlyConnectionCheck(outsideRequests);
 });
