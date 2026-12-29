@@ -1,10 +1,6 @@
 import { useCallback } from 'react';
-import {
-  EMPTY_TEMPLATE,
-  type TemplateContent,
-  type TemplateServices,
-} from '../modules/templates/templates.ts';
-import { TemplateEditor } from './TemplateEditor.tsx';
+import { EMPTY_TEMPLATE, type TemplateContent } from '../modules/templates/templates.ts';
+import { TemplateEditor, type EditorServices } from './TemplateEditor.tsx';
 import { useTask } from './use-task.ts';
 import { Waiting } from './Waiting.tsx';
 
@@ -13,7 +9,7 @@ const LIST = '#/templates';
 const backToList = () => window.location.replace(LIST);
 
 interface NewProps {
-  services: TemplateServices;
+  services: EditorServices;
   /** An example to start from. Without it, the fields are empty. */
   start?: TemplateContent;
 }
@@ -24,7 +20,7 @@ export function NewTemplatePage({ services, start = EMPTY_TEMPLATE }: NewProps) 
   );
 }
 
-export function EditTemplatePage({ services, id }: { services: TemplateServices; id: string }) {
+export function EditTemplatePage({ services, id }: { services: EditorServices; id: string }) {
   const { templates } = services;
   const { outcome, retry } = useTask(
     useCallback(() => templates.getWithPictures(id), [templates, id]),

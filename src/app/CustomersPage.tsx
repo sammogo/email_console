@@ -66,7 +66,11 @@ function AddAndList({ services, loaded, groups }: AddAndListProps) {
             <AddToGroup store={store} groups={groups} selection={selection} />
           </SelectCustomers>
           {/* Adding a customer changes the key. That ends a search, so that the list shows her. */}
-          <SearchCustomers key={customers[0]?.id} store={store} selection={selection}>
+          <SearchCustomers
+            key={customers[0]?.id}
+            store={store}
+            list={(found) => <CustomerList customers={found} selection={selection} />}
+          >
             <p>{customerCount(total)}</p>
             <p>
               <a href={IMPORT}>Check a file with customers</a>

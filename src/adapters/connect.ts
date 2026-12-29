@@ -36,10 +36,18 @@ export interface Services
   access: Access;
   campaigns: CampaignStore;
   customers: CustomerStore & ImportStore;
+  /**
+   * Where the panel and the unsubscribe page are, such as "https://shop.example.com". The property
+   * SITE_URL of the cloud job must hold the same address.
+   */
+  siteAddress: string;
 }
 
-/** Connects to real Firebase on the hosted site, and only to the emulators during development. */
-export async function connect(): Promise<Services> {
+/**
+ * Connects to real Firebase on the hosted site, and only to the emulators during development.
+ * `origin` is where the panel is open, such as "https://shop.example.com".
+ */
+export async function connect(origin: string): Promise<Services> {
   // After a failed request, Firestore writes the whole request to the console, with customer details.
   setLogLevel('silent');
   const connection = import.meta.env.DEV
@@ -59,5 +67,7 @@ export async function connect(): Promise<Services> {
     clock: systemClock,
     sha256,
     randomBytes,
+    // buildEmail() accepts only this name for the local computer.
+    siteAddress: origin.replace(/^http:\/\/localhost(?=:|$)/, 'http://127.0.0.1'),
   };
 }

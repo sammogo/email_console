@@ -483,14 +483,39 @@
     ]
   },
   "EC-018": {
-    "status": "approved",
-    "failures": 0,
+    "status": "done",
+    "failures": 1,
     "ticketHash": "32e4e5c838922492797445dd2d529941b5e34128a9aff25a1d2c3f8d52bebc11",
     "history": [
       {
         "at": "2026-12-28T17:35:52.018Z",
         "status": "approved",
         "note": "Approved by the project owner."
+      },
+      {
+        "at": "2026-12-29T03:18:58.583Z",
+        "status": "in_progress",
+        "note": "Work started."
+      },
+      {
+        "at": "2026-12-29T03:26:50.400Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code 1ed842097415."
+      },
+      {
+        "at": "2026-12-29T04:11:27.248Z",
+        "status": "in_progress",
+        "note": "Full check: tests/rules/local-sign-in.test.ts fails with 'window is not defined', because connect() in src/adapters/connect.ts reads window.location itself."
+      },
+      {
+        "at": "2026-12-29T04:21:09.612Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code 54f9eba75979."
+      },
+      {
+        "at": "2026-12-29T04:55:39.802Z",
+        "status": "done",
+        "note": "QA passed. Gates passed (full) for code 6b90eb5f1581."
       }
     ]
   },
