@@ -51,3 +51,5 @@ Points that agents noticed while building, to check before the first real use (E
 | EC-028 | The job must be able to list and change `unsubscribes`. Visitors can only create a request and read one by its code. |
 | EC-038 | On the real site, check that `/unsubscribe` opens, that it loads `/__/firebase/init.json`, and that a link still works when an email app writes `#` as `%23`. |
 | EC-023 | `partsToReplace()` in `src/modules/templates/starter-templates.ts` names the parts such as "[product name]" for the warning. It does not look at picture descriptions. |
+| EC-026, EC-038 | `Services.siteAddress` is the address where the panel is open. The job's `SITE_URL` must be the same address, or the preview and the real email have different unsubscribe links. |
+| EC-023, EC-030 | Reuse `EmailPreview` and `MissingParts` from `src/app/` to show an email and what is missing in it. |
