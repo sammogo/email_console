@@ -9,6 +9,7 @@ import { readMailError } from './hand-over.ts';
 import { JobError, type JobProblem } from './job-problem.ts';
 import type { OwnAccount } from './own-account.ts';
 import { sendQueue } from './send-queue.ts';
+import { readTestStatus } from './test-status.ts';
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
@@ -362,6 +363,26 @@ describe('EC-030 AC-6: a test and a running campaign', () => {
     world.run();
     expect(world.sentTo()).toEqual(['owner', 'owner']);
     expect(world.test()).toMatchObject(sentWithReport);
+  });
+
+  it.each([
+    ['Gmail has a temporary problem', 'waiting'],
+    ['the run stops while sending', 'sending'],
+  ])('no longer blames the daily limit when it is over and %s', (_name, status) => {
+    const world = new World(1).addTest('first', {}, []);
+    world.run();
+    world.addTest();
+    world.run();
+    expect(readTestStatus(world.test())).toEqual({ status: 'waiting', isDelayed: true });
+    world.clock.advanceMinutes(24 * 60 + 7);
+    world.answers.push(new TemporarySendError());
+    let isDead = false;
+    world.run((step) => {
+      isDead ||= step === 'gmail' && status === 'sending';
+      if (isDead) throw DEAD;
+    });
+    expect(world.test()).toMatchObject({ status, attempts: 1 });
+    expect(readTestStatus(world.test())).toEqual({ status: 'waiting', isDelayed: false });
   });
 
   it('a copy that is not chosen says nothing about the limit', () => {
