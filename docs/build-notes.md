@@ -55,3 +55,7 @@ Points that agents noticed while building, to check before the first real use (E
 | EC-027, EC-030, EC-044 | Always pass `pictures` to `buildEmail()`. Without them the email is sent without pictures and nobody notices. The first of these tickets should make that argument required. |
 | EC-044 | `getWithPictures()` skips a picture that is missing in the database. Compare the number of pictures with what the owner confirmed, and send nothing when one is missing. The name of each picture is its key in `inlineImages` of `MailApp`. |
 | EC-038 | Check an email with pictures in the real Gmail and Outlook, on a phone and a computer. |
+| EC-023, EC-024, EC-034, EC-045 | A draft also stores `audience.linkCodes`, in the order of `customerIds`. An ID belongs to an address, so both together name a customer. |
+| EC-023 | "Review" in `CampaignEditor.tsx` only shows a placeholder. `reviewing` there is never reset, so replace it. |
+| EC-024 | The rules let the panel change only drafts, and the campaign list shows only drafts. Add the status changes and the other statuses. |
+| All that select customers | Change a selection only through `useSelection()`. While `isReading` is true, everything that uses the selection must wait. |
