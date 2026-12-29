@@ -178,6 +178,7 @@ test('EC-018 AC-1: choosing Ana shows her name, and exactly the email of buildEm
 
   const real = buildEmail({
     template: { ...TEMPLATE, fallbacks: FALLBACKS },
+    pictures: [],
     customer: {
       email: 'ana@example.com',
       firstName: 'Ana',

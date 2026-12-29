@@ -1,16 +1,18 @@
 import { useEffect, useId, useRef } from 'react';
+import type { TemplatePicture } from '../modules/templates/pictures.ts';
 import type { TemplateContent } from '../modules/templates/templates.ts';
 import { EmailPreview, type PreviewServices } from './EmailPreview.tsx';
 
 interface Props {
   services: PreviewServices;
   template: TemplateContent;
+  pictures: TemplatePicture[];
   /** Stop showing the dialog then. */
   onClose: () => void;
 }
 
 /** Shows the preview on top of a screen, which keeps everything that is typed in it. */
-export function PreviewDialog({ services, template, onClose }: Props) {
+export function PreviewDialog({ services, template, pictures, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   useEffect(() => dialog.current?.showModal(), []);
@@ -22,7 +24,7 @@ export function PreviewDialog({ services, template, onClose }: Props) {
           Close preview
         </button>
       </div>
-      <EmailPreview services={services} template={template} />
+      <EmailPreview services={services} template={template} pictures={pictures} />
     </dialog>
   );
 }

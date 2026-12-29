@@ -80,7 +80,25 @@ describe('EC-040 AC-4: what a new picture needs', () => {
   });
 
   it('makes one line of a description', () => {
-    expect(cleanDescription(' A red\r\nrose\u2028in \v a vase ')).toBe('A red rose in a vase');
+    expect(cleanDescription(' A red\r\nrose\u2028in \v a \u0001vase\u0085 ')).toBe(
+      'A red rose in a vase',
+    );
+    expect(descriptionProblem('\u0001')).toBe('no-description');
+  });
+
+  it.each([
+    '{{firstName}}',
+    'For {{ LASTNAME }}',
+    '{{nickname}}',
+    '{{firstName',
+    '{{',
+    '{{first\nName}}',
+  ])('EC-041: refuses the field in the description %j', async (alt) => {
+    expect(await prepare(new FakePictures(), JPEG, alt)).toEqual(refused('field-in-description'));
+  });
+
+  it('EC-041: allows other brackets in a description', () => {
+    expect(descriptionProblem('A {red} rose [new] }}')).toBeUndefined();
   });
 
   it('allows a third picture and refuses a fourth', async () => {

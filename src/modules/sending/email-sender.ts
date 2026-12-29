@@ -1,3 +1,11 @@
+import type { TemplatePicture } from '../templates/pictures.ts';
+
+/** A picture inside the email. */
+export interface EmailPicture extends Pick<TemplatePicture, 'data' | 'type'> {
+  /** Unique in the email. The HTML shows the picture named "picture1" with `cid:picture1`. */
+  name: string;
+}
+
 /** What the sending logic needs from an email service. */
 export interface EmailMessage {
   to: string;
@@ -7,6 +15,8 @@ export interface EmailMessage {
   html: string;
   /** The same email for programs that do not show HTML. */
   text: string;
+  /** Missing when there are none. Every sender must put all of them inside the email. */
+  pictures?: EmailPicture[];
 }
 
 export interface EmailSender {

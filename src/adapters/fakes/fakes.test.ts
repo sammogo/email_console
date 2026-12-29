@@ -28,6 +28,18 @@ describe('FakeGmail', () => {
     expect(gmail.sent).toEqual([{ ...email, at: clock.now() }]);
   });
 
+  it('EC-041: records the pictures of an email', () => {
+    const clock = new FakeClock();
+    const gmail = new FakeGmail(clock);
+    const picture = {
+      name: 'picture1',
+      type: 'image/jpeg' as const,
+      data: new Uint8Array([1, 2]),
+    };
+    gmail.send({ ...email, pictures: [picture] });
+    expect(gmail.sent).toEqual([{ ...email, pictures: [picture], at: clock.now() }]);
+  });
+
   it('records empty texts for a missing sender name and plain text', () => {
     const clock = new FakeClock();
     const gmail = new FakeGmail(clock);

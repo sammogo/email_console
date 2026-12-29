@@ -33,7 +33,6 @@ Points that agents noticed while building, to check before the first real use (E
 | All with a slow action | Check `useIsOpen()` before changing the address after saving. Otherwise a late reply pulls the owner away from another screen. |
 | After the build | Suggest to the project owner that `src/modules/templates/` joins `criticalCode` in `harness/gates.json`, because it decides what customers read. Mutation tests do not cover it now. |
 | EC-021, EC-023 | `workOutRecipients()` can also skip a customer as `damaged-entry`. Show a text for it. Up to 50 queries run one after another for 1,500 customers selected by hand, so show that it is working. |
-| EC-041 | A picture's description can contain `{{firstName}}`. Nothing fills it in or refuses it yet. |
 | EC-047 and others | `changeTemplate()`, `templates.add()` and `templates.replace()` need the pictures. Pictures that are not in the list are deleted. |
 | EC-038 | Turning photos upright and making JPEGs is tested only in Chromium. Try a phone photo in Safari and Firefox. A JPEG that is cut off halfway is accepted and shown with a white part. |
 | EC-018, EC-023, EC-031, EC-037 | `loadSendingAccounts()` in `src/modules/sending/sending-account.ts` says whether the chosen account can send, with a reason and next step. |
@@ -50,6 +49,9 @@ Points that agents noticed while building, to check before the first real use (E
 | All that change `src/adapters/` | Also run `npm run test:rules`, even when `firestore.rules` did not change. Those tests use the real connection code without a browser. |
 | EC-028 | The job must be able to list and change `unsubscribes`. Visitors can only create a request and read one by its code. |
 | EC-038 | On the real site, check that `/unsubscribe` opens, that it loads `/__/firebase/init.json`, and that a link still works when an email app writes `#` as `%23`. |
-| EC-023 | `partsToReplace()` in `src/modules/templates/starter-templates.ts` names the parts such as "[product name]" for the warning. It does not look at picture descriptions. |
+| EC-023 | `partsToReplace()` in `src/modules/templates/starter-templates.ts` names the parts such as "[product name]" for the warning. It also needs the pictures, because customers can read their descriptions. |
 | EC-026, EC-038 | `Services.siteAddress` is the address where the panel is open. The job's `SITE_URL` must be the same address, or the preview and the real email have different unsubscribe links. |
 | EC-023, EC-030 | Reuse `EmailPreview` and `MissingParts` from `src/app/` to show an email and what is missing in it. |
+| EC-027, EC-030, EC-044 | Always pass `pictures` to `buildEmail()`. Without them the email is sent without pictures and nobody notices. The first of these tickets should make that argument required. |
+| EC-044 | `getWithPictures()` skips a picture that is missing in the database. Compare the number of pictures with what the owner confirmed, and send nothing when one is missing. The name of each picture is its key in `inlineImages` of `MailApp`. |
+| EC-038 | Check an email with pictures in the real Gmail and Outlook, on a phone and a computer. |

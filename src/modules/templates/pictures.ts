@@ -1,3 +1,5 @@
+import { hasField } from './name-fields.ts';
+
 /** Above or below the text of the email. */
 export type PicturePosition = 'above' | 'below';
 
@@ -35,7 +37,7 @@ export interface NewPicture {
 }
 
 export type PictureType = 'image/jpeg' | 'image/png' | 'image/webp';
-export type DescriptionProblem = 'no-description' | 'long-description';
+export type DescriptionProblem = 'no-description' | 'long-description' | 'field-in-description';
 export type PictureRefusal =
   | DescriptionProblem
   | 'too-many'
@@ -58,12 +60,15 @@ const MAX_BYTES = 100 * 1024;
 const QUALITIES = [0.85, 0.75, 0.65, 0.55];
 const NEXT_WIDTH = 0.8;
 
-export const cleanDescription = (alt: string): string => alt.replace(/\s+/g, ' ').trim();
+/** Makes one line, without invisible control characters. */
+export const cleanDescription = (alt: string): string => alt.replace(/[\s\p{Cc}]+/gu, ' ').trim();
 
 export function descriptionProblem(alt: string): DescriptionProblem | undefined {
-  const { length } = cleanDescription(alt);
-  if (length === 0) return 'no-description';
-  return length > MAX_DESCRIPTION ? 'long-description' : undefined;
+  const cleaned = cleanDescription(alt);
+  if (!cleaned) return 'no-description';
+  if (cleaned.length > MAX_DESCRIPTION) return 'long-description';
+  // Nothing fills in a description, so a customer would see the braces.
+  return hasField(cleaned) ? 'field-in-description' : undefined;
 }
 
 /** Checks a chosen file and makes it small. `count` is how many pictures the template has. */

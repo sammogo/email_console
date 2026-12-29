@@ -8,10 +8,13 @@ import {
   type SenderServices,
   type SendingCheck,
 } from '../modules/sending/sending-account.ts';
+import type { TemplatePicture } from '../modules/templates/pictures.ts';
 import type { TemplateContent } from '../modules/templates/templates.ts';
 import { EmailFrame } from './EmailFrame.tsx';
 import { MissingParts } from './MissingParts.tsx';
+import { withLocalPictures } from './picture-address.ts';
 import { SearchCustomers } from './SearchCustomers.tsx';
+import { explain } from './TemplateProblems.tsx';
 import { useTask } from './use-task.ts';
 import { Waiting } from './Waiting.tsx';
 
@@ -28,10 +31,12 @@ interface Props {
   services: PreviewServices;
   /** Can be unsaved and incomplete. */
   template: Omit<TemplateContent, 'name'>;
+  /** Can be unsaved too. */
+  pictures: TemplatePicture[];
 }
 
 /** Shows the finished email for a customer that the owner chooses. It works on any screen. */
-export function EmailPreview({ services, template }: Props) {
+export function EmailPreview({ services, template, pictures }: Props) {
   const { business, customers, senders, clock, siteAddress } = services;
   const load = useCallback(async () => {
     const [details, { check }] = await Promise.all([
@@ -95,6 +100,7 @@ export function EmailPreview({ services, template }: Props) {
           store={customers}
           id={choice.id}
           template={template}
+          pictures={pictures}
           details={outcome.value.details}
           check={outcome.value.check}
           siteAddress={siteAddress}
@@ -113,6 +119,7 @@ interface EmailForCustomerProps {
   /** Without it, the newest customer is shown, which reads only one. */
   id: string | undefined;
   template: Props['template'];
+  pictures: Props['pictures'];
   details: BusinessDetails;
   check: SendingCheck;
   siteAddress: string;
@@ -123,6 +130,7 @@ function EmailForCustomer({
   store,
   id,
   template,
+  pictures,
   details,
   check,
   siteAddress,
@@ -143,7 +151,7 @@ function EmailForCustomer({
       </p>
     );
   }
-  const { email, problems } = previewEmail({ template, customer, details, siteAddress });
+  const { email, problems } = previewEmail({ template, pictures, customer, details, siteAddress });
   return (
     <>
       <p>
@@ -171,7 +179,7 @@ function EmailForCustomer({
         <dt>Subject</dt>
         <dd>{email.subject}</dd>
       </dl>
-      <EmailFrame html={email.html} width={width} />
+      <EmailFrame html={withLocalPictures(email)} width={width} />
     </>
   );
 }
@@ -207,6 +215,12 @@ function Explanation({ problem }: { problem: EmailProblem }) {
       return `The ${problem.place} is empty.`;
     case 'invalid-button-address':
       return 'The button is not shown, because its address is missing or not correct. It should look like https://example.com/sale.';
+    case 'missing-picture':
+      return `Picture ${problem.picture} is not shown, because it is missing or empty. Remove it and add it again.`;
+    case 'no-description':
+    case 'long-description':
+    case 'field-in-description':
+      return explain(problem);
     case 'invalid-recipient':
       return 'The email address of this customer is not correct.';
     case 'invalid-link-code':
