@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { campaignName } from '../modules/campaigns/drafts.ts';
 import {
@@ -77,7 +77,8 @@ export function ReviewPage({ services, id }: { services: ReviewServices; id: str
 function useNow(review: Review, clock: Clock): Date {
   const [now, setNow] = useState(() => clock.now());
   const isOld = isReviewOld(review, now);
-  useEffect(() => {
+  // A layout effect, so that it already listens when the review appears.
+  useLayoutEffect(() => {
     if (isOld) return;
     const look = () => {
       const current = clock.now();
@@ -85,6 +86,8 @@ function useNow(review: Review, clock: Clock): Date {
     };
     const timer = setInterval(look, LOOK_EVERY);
     document.addEventListener('visibilitychange', look);
+    // The review can have become too old since `now` was read.
+    look();
     return () => {
       clearInterval(timer);
       document.removeEventListener('visibilitychange', look);

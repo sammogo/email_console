@@ -693,8 +693,8 @@
     ]
   },
   "EC-023": {
-    "status": "qa",
-    "failures": 1,
+    "status": "in_progress",
+    "failures": 2,
     "ticketHash": "c9797fe2ccc99f452f6587226bbd33a6bad21c4ba6b8aacd2d21dcd950bc22c2",
     "history": [
       {
@@ -721,6 +721,11 @@
         "at": "2026-12-29T07:05:39.512Z",
         "status": "qa",
         "note": "Gates passed (quick) for code 2714bf89fdea."
+      },
+      {
+        "at": "2026-12-29T07:15:58.058Z",
+        "status": "in_progress",
+        "note": "Full check: the unit test 'is noticed as soon as she returns to the page' in ReviewPage.test.tsx fails when the computer is busy, because the page is not listening yet when the test sends its event."
       }
     ]
   },

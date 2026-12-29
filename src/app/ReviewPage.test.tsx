@@ -413,10 +413,7 @@ describe('EC-023 AC-5: an old review', () => {
   /** Only the timer of the page, so that the rest of the test runs as usual. */
   const openWithTimer = async (services: Fakes) => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
-    show(services);
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    });
+    await open(services);
   };
   const nextLook = () =>
     act(() => {
@@ -463,6 +460,33 @@ describe('EC-023 AC-5: an old review', () => {
     look();
     expect(now).not.toHaveBeenCalled();
   });
+
+  it('is noticed when she returns at the very moment the review appears', async () => {
+    const services = await setUp();
+    // It is told about the review right after it is on the page, before anything else can run.
+    const observer = new MutationObserver(() => {
+      if (facts().length === 0) return;
+      observer.disconnect();
+      services.clock.advanceMinutes(16);
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    await open(services);
+    expect((await screen.findByRole('alert')).textContent).toMatch(OLD);
+  });
+
+  it('is noticed when it became old just before the page starts to look', async () => {
+    const services = await setUp();
+    const listen = document.addEventListener.bind(document);
+    vi.spyOn(document, 'addEventListener').mockImplementation(
+      (name: string, listener: EventListenerOrEventListenerObject) => {
+        if (name === 'visibilitychange') services.clock.advanceMinutes(16);
+        listen(name, listener);
+      },
+    );
+    await open(services);
+    expect((await screen.findByRole('alert')).textContent).toMatch(OLD);
+  });
 });
 
 describe('EC-023: refreshing and failures', () => {
@@ -502,9 +526,11 @@ describe('EC-023: refreshing and failures', () => {
   it('never shows a late review after the campaign was changed', async () => {
     const services = await setUp();
     const late = Promise.withResolvers<BusinessDetails>();
-    vi.spyOn(services.business, 'get').mockReturnValueOnce(late.promise);
+    const read = vi.spyOn(services.business, 'get').mockReturnValueOnce(late.promise);
     show(services);
-    await screen.findByText(/^Checking the campaign/);
+    // The first review, and not the second one, must get the late answer.
+    await waitFor(() => expect(read).toHaveBeenCalledOnce());
+    expect(screen.getByText(/^Checking the campaign/)).toBeTruthy();
     const goTo = (hash: string) =>
       act(() => {
         window.history.replaceState(null, '', `/${hash}`);
@@ -518,6 +544,7 @@ describe('EC-023: refreshing and failures', () => {
     await act(async () => {
       late.resolve(DETAILS);
       await late.promise;
+      // The fakes use only promises, and all of those come before the next timer.
       await new Promise((resolve) => setTimeout(resolve));
     });
     expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('May sale 2');

@@ -643,7 +643,7 @@ describe('EC-021: "Select all customers" while it is still reading', () => {
     await count();
     expect(number().textContent).toContain('3 recipients, 1 skipped');
     await press('Review');
-    expect(window.location.hash).toBe(`#/campaigns/${NEW_ID}/review`);
+    await waitFor(() => expect(window.location.hash).toBe(`#/campaigns/${NEW_ID}/review`));
     expect((await savedDrafts(services))[0]!.audience.customerIds).toHaveLength(4);
   });
 
@@ -777,17 +777,17 @@ describe('EC-023: opening the review', () => {
     const replace = vi.spyOn(window.history, 'replaceState');
     replace.mockImplementation((_data, _title, address) => addresses.push(String(address)));
     await press('Review');
+    await waitFor(() => expect(window.location.hash).toBe(`#/campaigns/${NEW_ID}/review`));
     expect(await savedDrafts(services)).toMatchObject([{ ...complete, id: NEW_ID }]);
     expect(addresses).toEqual([`#/campaigns/${NEW_ID}`]);
-    expect(window.location.hash).toBe(`#/campaigns/${NEW_ID}/review`);
   });
 
   it('saves the changes of a draft first, and then does not ask about them', async () => {
     const services = await openDraft();
     await userEvent.type(nameField(), ' 2');
     await press('Review');
+    await waitFor(() => expect(window.location.hash).toBe('#/campaigns/one/review'));
     expect(await savedDrafts(services)).toMatchObject([{ id: 'one', name: 'May sale 2' }]);
-    expect(window.location.hash).toBe('#/campaigns/one/review');
     expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(true);
   });
 
@@ -795,18 +795,18 @@ describe('EC-023: opening the review', () => {
     const services = await openDraft();
     services.campaigns.offline = true;
     await press('Review');
-    expect(alerts()).toEqual([expect.stringContaining('internet connection')]);
+    await waitFor(() => expect(alerts()).toEqual([expect.stringContaining('internet connection')]));
     expect(window.location.hash).toBe('#/campaigns/open');
     services.campaigns.offline = false;
     await press('Save');
-    expect(window.location.hash).toBe('#/campaigns');
+    await waitFor(() => expect(window.location.hash).toBe('#/campaigns'));
   });
 
   it('stays when the draft was deleted on another device', async () => {
     const services = await openDraft();
     await services.campaigns.removeDraft('one');
     await press('Review');
-    expect(alerts()).toEqual([expect.stringContaining('Nothing was saved')]);
+    await waitFor(() => expect(alerts()).toEqual([expect.stringContaining('Nothing was saved')]));
     expect(window.location.hash).toBe('#/campaigns/open');
     expect(await savedDrafts(services)).toEqual([]);
   });
@@ -824,8 +824,8 @@ describe('EC-023: opening the review', () => {
       saving.resolve(true);
       await saving.promise;
     });
+    await waitFor(() => expect(window.location.hash).toBe('#/campaigns/one/review'));
     expect(replace).toHaveBeenCalledOnce();
-    expect(window.location.hash).toBe('#/campaigns/one/review');
   });
 });
 

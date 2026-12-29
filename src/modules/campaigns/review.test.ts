@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { fakeError } from '../../adapters/fakes/fake-error.ts';
 import { fakeServices } from '../../adapters/fakes/fake-services.ts';
 import type { Customer } from '../contacts/customers.ts';
-import { buildEmail, type EmailProblem } from '../sending/build-email.ts';
+import { buildEmail, problemGroup, type EmailProblem } from '../sending/build-email.ts';
 import type { TemplatePicture } from '../templates/pictures.ts';
 import { EMPTY_TEMPLATE, type TemplateContent } from '../templates/templates.ts';
 import { EMPTY_DRAFT, type DraftContent } from './drafts.ts';
@@ -374,6 +374,22 @@ describe('EC-023 AC-3: what blocks sending', () => {
     ]);
   });
 
+  it('tells apart two customers who differ only in the full name', async () => {
+    const { services } = await setUp();
+    const fallbacks = { ...NO_WORDS, firstName: 'there' };
+    await saveTemplate(services, { subject: '{{fullName}}', fallbacks });
+    await saveDraft(
+      services,
+      audience({ customerIds: ['cleo', 'dora'], linkCodes: ['codecleo', 'codedora'] }),
+    );
+    // Neither has an empty first name, because of the fallback, and both have no last name.
+    await add(services, 'cleo', { lastName: '' });
+    const dora = await add(services, 'dora', { neutralGreeting: true });
+    expect(await causes(services)).toEqual([
+      { kind: 'email-problem', problem: emptySubject, customer: dora },
+    ]);
+  });
+
   it('lists a button that only the email refuses, next to another problem of the template', async () => {
     const { services, ana } = await setUp();
     // The template check does not see the invisible character, but the email cannot use it.
@@ -449,6 +465,12 @@ describe('EC-023 AC-3: the review and the emails agree', () => {
       sound,
       ['empty subject'],
     ],
+    [
+      'full name with a fallback for the first name',
+      { subject: '{{fullName}}', fallbacks: { ...NO_WORDS, firstName: 'there' } },
+      sound,
+      ['empty subject'],
+    ],
     ['fallback', { subject: '{{firstName}}' }, sound, []],
     ['damaged record', {}, varied, ['invalid-link-code', 'invalid-recipient']],
   ])('for every recipient: %s', async (_name, change, recipients, expected) => {
@@ -460,11 +482,19 @@ describe('EC-023 AC-3: the review and the emails agree', () => {
       problem.kind === 'empty' ? `empty ${problem.place}` : problem.kind;
 
     const refused = new Set<string>();
+    /** The different answers of buildEmail() in each group, of which there must be only one. */
+    const answers = new Map<string, Set<string>>();
     for (const customer of recipients) {
       const { details, siteAddress } = loaded;
       const result = buildEmail({ ...loaded.template!, customer, details, siteAddress });
-      if (result.status === 'refused') result.problems.forEach((one) => refused.add(nameOf(one)));
+      const problems = result.status === 'refused' ? result.problems : [];
+      problems.forEach((one) => refused.add(nameOf(one)));
+      const group = problemGroup(customer, loaded.template!.template.fallbacks);
+      answers.set(group, (answers.get(group) ?? new Set()).add(JSON.stringify(problems)));
     }
+    expect([...answers.values()].filter(({ size }) => size > 1)).toEqual([]);
+    // Only a few emails are made, however many recipients there are.
+    expect(answers.size).toBeLessThanOrEqual(20);
     const found = checkReview(loaded, services.clock.now()).causes.map((cause) =>
       cause.kind === 'email-problem' ? nameOf(cause.problem) : cause.kind,
     );
