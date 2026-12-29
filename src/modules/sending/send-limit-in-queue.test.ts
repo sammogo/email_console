@@ -34,6 +34,7 @@ const setUp = (limit: unknown, names: string[]) => {
     const person = { email: `${name}@example.com`, firstName: name, lastName: '' };
     const waiting = { status: 'waiting', attempts: 0, linkCode: `code${name}` };
     store.put(`${RECIPIENTS}/${name}`, { ...person, ...waiting });
+    store.put(`customers/${name}`, { ...person, linkCode: waiting.linkCode });
   }
   const send = (message: EmailMessage) => {
     const problem = problems[message.to.split('@')[0]!]?.shift();
@@ -224,8 +225,8 @@ describe('EC-029: a job that cannot send for a while', () => {
       expect(world.run(undefined, undefined, () => 0)).toEqual({ sent: 0 });
       world.clock.advanceMinutes(10);
     }
-    // The campaign, nobody who is "sending", and the limit with its state.
-    expect([world.store.reads - reads, world.store.writes - writes]).toEqual([144 * 4, 0]);
+    // No request, the campaign, nobody who is "sending", and the limit with its state.
+    expect([world.store.reads - reads, world.store.writes - writes]).toEqual([144 * 5, 0]);
     expect(world.statuses()).toEqual(['waiting', 'waiting']);
     expect(world.attempts()).toEqual([0, 0]);
     expect(world.places()).toEqual([]);

@@ -13,13 +13,16 @@ export interface StoredRecord {
   data: Record<string, unknown>;
 }
 
-export interface RecordQuery {
+export type RecordQuery = {
   /** Such as "campaigns" or "campaigns/{id}/recipients". */
   collection: string;
   field: string;
-  is: string | boolean;
   limit: number;
-}
+} & (
+  | { is: string | boolean }
+  /** Finds this time and everything later. */
+  | { from: Date }
+);
 
 export interface RecordChange {
   path: string;
@@ -47,7 +50,7 @@ export interface JobDatabase {
   find(query: RecordQuery): StoredRecord[];
   /**
    * Reads records in one call, in this order. Undefined means that there is certainly none. Fails
-   * when one of them has a value of an unknown kind.
+   * with "damaged-record" when one of them has a value of an unknown kind.
    */
   read(paths: string[]): (StoredRecord | undefined)[];
   /** Saves all changes in one step, or none of them. */

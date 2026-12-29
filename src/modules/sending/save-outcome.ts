@@ -3,10 +3,15 @@ import { remaining, type CampaignCounts } from '../campaigns/counts.ts';
 import { readExactCounts, type HeldRecord, type JobCampaign } from './job-campaign.ts';
 import type { JobDatabase, RecordChange } from './job-database.ts';
 import { JobError } from './job-problem.ts';
+import type { OutcomeReasons } from './outcome-reason.ts';
 
 export type Outcome =
   /** She gets another turn. `attempts` is only there when it must change. */
-  { status: 'waiting'; attempts?: number } | { status: Exclude<keyof CampaignCounts, 'total'> };
+  | { status: 'waiting'; attempts?: number }
+  | { status: 'sent' }
+  | { status: 'skipped'; reason: OutcomeReasons['skipped'] }
+  | { status: 'failed'; reason: OutcomeReasons['failed'] }
+  | { status: 'uncertain'; reason: OutcomeReasons['uncertain'] };
 
 type CountedCampaign = Pick<JobCampaign, 'path' | 'updateTime' | 'counts'>;
 

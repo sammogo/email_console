@@ -126,6 +126,19 @@ describe('EC-029: how many emails may be sent', () => {
     },
   );
 
+  it.each<[JobProblem, JobProblem]>([
+    // Otherwise it would look like the fault of one recipient, and the run would go on.
+    ['damaged-record', 'damaged-limit'],
+    ['no-answer', 'no-answer'],
+  ])('EC-028: reports "%s" as "%s" when the limit cannot be read', (problem, reported) => {
+    const world = setUp(100, []);
+    const run = world.connect(undefined, () => {
+      throw new JobError(problem);
+    });
+    expect(problemOf(() => run.open())).toBe(reported);
+    expect(run.isReached()).toBe(true);
+  });
+
   it('passes on the problem when Gmail does not tell how many are left', () => {
     const fail = () => {
       throw new JobError('no-email-count');
@@ -150,13 +163,14 @@ describe('EC-029: the places of the last 24 hours', () => {
     const world = setUp(5, [...times(2, -DAY), ...times(1, -DAY + 1)]);
     world.store.put('worker/state', { sentAt: world.sentTimes(), other: 'stays' });
     const limit = world.open();
-    const { clock, store } = world;
-    expect(limit.start(world.record(ANA), { status: 'sending', attempts: 1 })).toEqual({
+    const { store } = world;
+    // The caller gives the time, because its check is older than this step.
+    const data = { status: 'sending', attempts: 1, sendingAt: world.at(-0.5) };
+    expect(limit.start(world.record(ANA), data)).toEqual({
       status: 'started',
       updateTime: world.record(ANA).updateTime,
-      sendingAt: clock.now(),
     });
-    expect(store.data(ANA)).toEqual({ status: 'sending', attempts: 1, sendingAt: clock.now() });
+    expect(store.data(ANA)).toEqual(data);
     // Google stops a run after 6 minutes, so the email leaves before that.
     const sentAt = [...times(1, -DAY + 1), world.at(6)];
     expect(store.data('worker/state')).toEqual({ sentAt, other: 'stays' });
@@ -227,9 +241,26 @@ describe('EC-029: two copies of the job', () => {
     world.clock.advanceMinutes(1);
     const bea = world.record(BEA);
     const { reads } = world.store;
-    expect(two.start(bea, {})).toMatchObject({ status: 'started', sendingAt: world.clock.now() });
+    expect(two.start(bea, {}).status).toBe('started');
     expect(world.store.reads).toBe(reads + 3);
     expect(world.sentTimes()).toEqual([...times(1, 6), world.at(6)]);
+  });
+
+  it('EC-028: the place counts from the last try, but the time of the caller stays', () => {
+    const world = setUp(3, []);
+    let saves = 0;
+    const limit = world.open(undefined, ({ kind }, moment) => {
+      if (kind !== 'save' || moment !== 'before') return;
+      saves += 1;
+      if (saves > 2) return;
+      world.clock.advanceMinutes(1);
+      world.store.put('worker/state', { sentAt: [] });
+    });
+    const sendingAt = world.clock.now();
+    expect(limit.start(world.record(ANA), { sendingAt }).status).toBe('started');
+    expect(world.store.data(ANA)).toEqual({ status: 'waiting', sendingAt });
+    // Two tries took a minute each, and the email can leave until 6 minutes after the third.
+    expect(world.sentTimes()).toEqual(times(1, 8));
   });
 
   it('uses a limit that was lowered as soon as it reads again', () => {

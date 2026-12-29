@@ -359,13 +359,15 @@ service cloud.firestore {
         && isLinkCode(request.resource.data.linkCode);
     }
 
-    // Only these fields are allowed, so that no name or address can end up in the list.
+    // Only these fields are allowed, so that no name or address can end up in the list. The cloud
+    // job saves "link" for a request from an email. The panel keeps it when it changes the entry.
     function isSuppression(data) {
       return data.keys().hasOnly(['unsubscribedAt', 'unsubscribedVia', 'bouncedAt'])
         && data.keys().hasAny(['unsubscribedAt', 'bouncedAt'])
         && ('unsubscribedAt' in data) == ('unsubscribedVia' in data)
         && (!('unsubscribedAt' in data)
-          || (data.unsubscribedAt is timestamp && data.unsubscribedVia in ['owner', 'import']))
+          || (data.unsubscribedAt is timestamp
+            && data.unsubscribedVia in ['owner', 'import', 'link']))
         && (!('bouncedAt' in data) || data.bouncedAt is timestamp);
     }
 

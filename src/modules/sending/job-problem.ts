@@ -13,6 +13,8 @@ const MESSAGES = {
   'refused-request': 'Firestore did not accept the request.',
   'no-answer': 'Firestore did not answer properly. A later run tries again.',
   'damaged-answer': 'The answer of Firestore could not be understood.',
+  'damaged-record':
+    'A record of a customer is damaged. She gets no email until somebody repairs it.',
   'maybe-saved': 'The answer to a save was lost. The change may be saved or not.',
   'no-email-count': 'Gmail did not tell how many emails are left today.',
   'damaged-limit':
@@ -22,7 +24,7 @@ const MESSAGES = {
   'places-not-saved':
     'Another copy of the job counted emails all the time, so none was started. A later run continues.',
   'result-not-saved':
-    'A result could not be saved, because the campaign changed all the time. A later run continues.',
+    'A result could not be saved, because its records changed all the time. A later run continues.',
   'damaged-campaign': 'A running campaign is damaged, so nothing is sent for it.',
   'damaged-pictures':
     'A picture of a running campaign is missing or damaged. Its emails keep waiting.',

@@ -37,26 +37,29 @@ const countElsewhere = (store: FakeJobDatabase) => {
 };
 
 describe('EC-027: saving a result', () => {
-  it.each(['sent', 'failed', 'uncertain', 'skipped'] as const)(
-    'AC-7: saves "%s" and the counts in one step',
-    (status) => {
-      const { store, campaign, save } = setUp();
-      save({ status });
-      expect(store.writes).toBe(2);
-      expect(store.data(ANA)).toEqual({ status, attempts: 1 });
-      expect(store.data(ONE)).toEqual({
-        name: 'Spring',
-        status: 'running',
-        counts: counted({ [status]: 1 }),
-      });
-      // The next result can be saved without reading again.
-      expect(campaign).toEqual({
-        path: ONE,
-        updateTime: store.read([ONE])[0]!.updateTime,
-        counts: counted({ [status]: 1 }),
-      });
-    },
-  );
+  it.each<Exclude<Outcome, { status: 'waiting' }>>([
+    { status: 'sent' },
+    { status: 'failed', reason: 'refused-by-gmail' },
+    { status: 'uncertain', reason: 'run-stopped' },
+    { status: 'skipped', reason: 'bounced' },
+  ])('AC-7: saves "$status" with its reason (EC-028) and the counts in one step', (outcome) => {
+    const { status } = outcome;
+    const { store, campaign, save } = setUp();
+    save(outcome);
+    expect(store.writes).toBe(2);
+    expect(store.data(ANA)).toEqual({ ...outcome, attempts: 1 });
+    expect(store.data(ONE)).toEqual({
+      name: 'Spring',
+      status: 'running',
+      counts: counted({ [status]: 1 }),
+    });
+    // The next result can be saved without reading again.
+    expect(campaign).toEqual({
+      path: ONE,
+      updateTime: store.read([ONE])[0]!.updateTime,
+      counts: counted({ [status]: 1 }),
+    });
+  });
 
   it('AC-1: finishes the campaign together with the last result', () => {
     const { store, save } = setUp(1);
@@ -76,7 +79,7 @@ describe('EC-027: saving a result', () => {
 
   it('AC-7: counts correctly when another run changes the counts again and again', () => {
     const { store, campaign, save, saves } = setUp(20);
-    save({ status: 'failed' }, (_save, moment) => {
+    save({ status: 'failed', reason: 'tried-3-times' }, (_save, moment) => {
       if (moment === 'before' && saves() < SAVE_TRIES) countElsewhere(store);
     });
     expect(saves()).toBe(10);

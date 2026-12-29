@@ -90,6 +90,16 @@ describe('EC-006 AC-3: an unsubscribe is permanent', () => {
     await assertSucceeds(updateDoc(entry, { bouncedAt: deleteField() }));
   });
 
+  it('EC-028: also when the cloud job saved it for a link, and the panel may copy it', async () => {
+    const byLink = { ...unsubscribed, unsubscribedVia: 'link' };
+    const entry = await saved(byLink);
+    await assertSucceeds(updateDoc(entry, { bouncedAt: LATER }));
+    await assertSucceeds(updateDoc(entry, { bouncedAt: deleteField() }));
+    await assertFails(updateDoc(entry, { unsubscribedVia: 'owner' }));
+    await assertFails(deleteDoc(entry));
+    await assertSucceeds(setDoc(doc(signedIn(), 'suppressions', 'cd'.repeat(32)), byLink));
+  });
+
   it('allows deleting an entry that is only bounced', async () => {
     await assertSucceeds(deleteDoc(await saved(bounced)));
   });

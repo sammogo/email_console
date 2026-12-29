@@ -1,0 +1,84 @@
+import { describe, expect, it } from 'vitest';
+import { FakeClock } from '../../adapters/fakes/fake-clock.ts';
+import { FakeJobDatabase, type DatabaseStep } from '../../adapters/fakes/fake-job-database.ts';
+import { checkBeforeEmail } from './check-before-email.ts';
+import { JobError } from './job-problem.ts';
+
+const AT = new Date('2026-01-05T08:00:00.000Z');
+const ana = { email: 'ana@example.com', linkCode: 'code1' };
+const UNSUBSCRIBED = { unsubscribedAt: AT, unsubscribedVia: 'owner' };
+const BOUNCED = { bouncedAt: AT };
+
+/** Only what is given is saved. */
+const check = (
+  saved: { customer?: object; entry?: object; request?: object },
+  email = ana.email,
+) => {
+  const store = new FakeJobDatabase(new FakeClock());
+  if (saved.customer) store.put('customers/ana-id', { ...saved.customer });
+  if (saved.entry) store.put('suppressions/ana-id', { ...saved.entry });
+  if (saved.request) store.put('unsubscribes/code1', { ...saved.request });
+  const steps: DatabaseStep[] = [];
+  const database = store.connect((step, moment) => {
+    if (moment === 'before') steps.push(step);
+  });
+  const recipient = { path: 'campaigns/one/recipients/ana-id' };
+  try {
+    return checkBeforeEmail(database, recipient, { ...ana, email });
+  } finally {
+    // One call, so that all answers are from the same moment.
+    const paths = ['customers/ana-id', 'suppressions/ana-id', 'unsubscribes/code1'];
+    expect(steps).toEqual([{ kind: 'read', paths, changes: [] }]);
+  }
+};
+const blocked = (reason: string) => ({ status: 'blocked', reason });
+
+describe('EC-028: the check before an email', () => {
+  it.each([ana.email, ' Ana@Example.com '])('lets a customer without a block pass', (email) => {
+    expect(check({ customer: ana }, email)).toEqual({ status: 'may-receive' });
+  });
+
+  it.each([
+    ['AC-1: with an open request', { request: { at: AT, applied: false } }, 'unsubscribed'],
+    ['AC-1: with an applied request', { request: { at: AT, applied: true } }, 'unsubscribed'],
+    ['AC-1: with a damaged request', { request: {} }, 'unsubscribed'],
+    ['AC-1: on the list', { entry: UNSUBSCRIBED }, 'unsubscribed'],
+    ['AC-1: with both reasons', { entry: { ...UNSUBSCRIBED, ...BOUNCED } }, 'unsubscribed'],
+    [
+      'AC-1: with a bounce and a request',
+      { entry: BOUNCED, request: { at: AT, applied: false } },
+      'unsubscribed',
+    ],
+    [
+      'AC-1: with a damaged entry and a request',
+      { entry: {}, request: { at: AT, applied: false } },
+      'unsubscribed',
+    ],
+    ['AC-3: who bounced', { entry: BOUNCED }, 'bounced'],
+  ])('blocks a customer %s', (_name, saved, reason) => {
+    expect(check({ customer: ana, ...saved })).toEqual(blocked(reason));
+  });
+
+  it.each([
+    ['without another reason', {}, 'customer-gone'],
+    ['with a damaged entry', { entry: {} }, 'customer-gone'],
+    ['who unsubscribed', { entry: UNSUBSCRIBED }, 'unsubscribed'],
+    ['who bounced', { entry: BOUNCED }, 'bounced'],
+  ])('AC-3: blocks a deleted customer %s', (_name, saved, reason) => {
+    expect(check(saved)).toEqual(blocked(reason));
+  });
+
+  it('AC-3: blocks her when somebody else has her address now', () => {
+    expect(check({ customer: { ...ana, linkCode: 'code2' } })).toEqual(blocked('customer-gone'));
+  });
+
+  it.each([
+    ['an empty entry', { customer: ana, entry: {} }],
+    ['an entry with a wrong date', { customer: ana, entry: { bouncedAt: 'yesterday' } }],
+    ['a customer without a link code', { customer: { email: ana.email } }],
+    ['a customer with a strange link code', { customer: { ...ana, linkCode: 5 } }],
+  ])('AC-4: never takes %s for "not blocked"', (_name, saved) => {
+    expect(() => check(saved)).toThrow(expect.objectContaining({ problem: 'damaged-record' }));
+    expect(() => check(saved)).toThrow(JobError);
+  });
+});

@@ -46,13 +46,15 @@ export class FirestoreRest implements JobDatabase {
     this.#root = `projects/${projectId}/databases/(default)/documents`;
   }
 
-  find({ collection, field, is, limit }: RecordQuery): StoredRecord[] {
+  find({ collection, field, limit, ...condition }: RecordQuery): StoredRecord[] {
     const parts = collection.split('/');
     const collectionId = parts.pop();
     const parent = parts.map((part) => `/${encodeURIComponent(part)}`).join('');
-    const where = {
-      fieldFilter: { field: { fieldPath: quoted(field) }, op: 'EQUAL', value: toRest(is) },
-    };
+    const comparison =
+      'from' in condition
+        ? { op: 'GREATER_THAN_OR_EQUAL', value: toRest(condition.from) }
+        : { op: 'EQUAL', value: toRest(condition.is) };
+    const where = { fieldFilter: { field: { fieldPath: quoted(field) }, ...comparison } };
     const answer = this.#post(`${parent}:runQuery`, {
       structuredQuery: { from: [{ collectionId }], where, limit },
     });
@@ -137,7 +139,11 @@ export class FirestoreRest implements JobDatabase {
       throw new JobError('damaged-answer');
     }
     const path = name.slice(this.#nameOf('').length);
-    return { path, updateTime, data: fromRestFields(fields, this.#readBytes) };
+    try {
+      return { path, updateTime, data: fromRestFields(fields, this.#readBytes) };
+    } catch {
+      throw new JobError('damaged-record');
+    }
   }
 }
 
@@ -168,13 +174,13 @@ function problemOf({ code }: Answer): JobProblem | undefined {
   return 'no-answer';
 }
 
-/** Reads the entries of an answer. Anything unexpected in it is a damaged answer. */
+/** Reads the entries of an answer. Anything unexpected outside of a record is a damaged answer. */
 function understand<Entry, Result>(answer: Answer, read: (entries: Entry[]) => Result): Result {
   const problem = problemOf(answer);
   if (problem) throw new JobError(problem);
   try {
     return read(answer.body as Entry[]);
-  } catch {
-    throw new JobError('damaged-answer');
+  } catch (error) {
+    throw error instanceof JobError ? error : new JobError('damaged-answer');
   }
 }
