@@ -107,6 +107,17 @@ describe('EC-028: applying requests to unsubscribe', () => {
     expect([world.isApplied('c1'), world.isApplied('c2')]).toEqual([true, true]);
   });
 
+  it('does not block another customer who had the address before', () => {
+    // Ana was saved with the address of Bea by mistake. The owner corrected it, and added Bea.
+    const world = new World().link('c1', 'shared').link('c2', 'shared');
+    world.changeAddress('shared', 'ana', 'c1');
+    world.store.put('customers/ana', { linkCode: 'c1' });
+    world.store.put('customers/shared', { linkCode: 'c2' });
+    world.request('c2').run();
+    expect(world.entry('shared')).toEqual(byLink());
+    expect(world.entry('ana')).toBeUndefined();
+  });
+
   it.each([
     ['an earlier unsubscribe', { unsubscribedAt: LATER, unsubscribedVia: 'owner' }],
     ['a damaged entry', { bouncedAt: 'yesterday' }],

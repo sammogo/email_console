@@ -888,8 +888,8 @@
     ]
   },
   "EC-028": {
-    "status": "qa",
-    "failures": 1,
+    "status": "in_progress",
+    "failures": 2,
     "ticketHash": "8a193a1e01e30129fcbffeed6c818aa375bc9f4509a58602cc847b4101da6ba3",
     "history": [
       {
@@ -911,6 +911,11 @@
         "at": "2026-12-29T12:55:55.259Z",
         "status": "qa",
         "note": "Gates passed (quick) for code 4535b02535f0."
+      },
+      {
+        "at": "2026-12-29T13:06:39.725Z",
+        "status": "in_progress",
+        "note": "A request with the link of an older email does not stop an email in the same run, and a request can block another customer who had the address before"
       }
     ]
   },

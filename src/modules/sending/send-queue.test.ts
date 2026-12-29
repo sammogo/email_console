@@ -938,6 +938,56 @@ describe('EC-028: checking right before each email', () => {
     expect(problemOf(() => world.runWith(lose))).toBe('no-answer');
     expect(world.tried).toEqual([]);
   });
+
+  /** Bea was deleted and added again, so her older emails have another link than this campaign. */
+  describe('AC-1: sends nothing to somebody who used the link of an older email', () => {
+    const setUp = () => {
+      const world = new World().addCampaign('one', ['ana', 'bea']);
+      world.store.put('unsubscribeLinks/oldbea', { customerIds: ['bea'] });
+      return world;
+    };
+    const requestByOldLink = ({ store, clock }: World) =>
+      store.put('unsubscribes/oldbea', { at: clock.now(), applied: false });
+
+    it('while the job is already sending', () => {
+      const world = setUp();
+      world.runWith(NOTHING, (message) => {
+        if (message.to === 'ana@example.com') requestByOldLink(world);
+        world.sender.send(message);
+        world.clock.advanceMinutes(1);
+      });
+      expect(world.sentTo()).toEqual(['ana']);
+    });
+
+    it('when Firestore refused to save her block at the start of the run', () => {
+      const world = setUp();
+      requestByOldLink(world);
+      const refuse: WatchSteps = ({ kind, paths }, moment) => {
+        if (kind === 'save' && moment === 'before' && paths.includes('suppressions/bea')) {
+          throw new JobError('refused-request');
+        }
+      };
+      problemOf(() => world.runWith(refuse));
+      expect(world.sentTo()).not.toContain('bea');
+    });
+
+    it('when the time for applying requests ended before her turn', () => {
+      const world = setUp();
+      // One search finds 50 requests, and hers is not among them.
+      for (const name of numbered(50)) {
+        world.store.put(`unsubscribeLinks/code${name}`, { customerIds: [name] });
+        world.request(name);
+      }
+      requestByOldLink(world);
+      const wait = once(
+        ({ kind, paths }) => kind === 'save' && paths[0]!.startsWith('unsubscribes/'),
+        'after',
+        () => world.clock.advanceMinutes(2),
+      );
+      world.runWith(wait);
+      expect(world.sentTo()).not.toContain('bea');
+    });
+  });
 });
 
 describe('EC-028, EC-029: checks together with the daily limit', () => {
