@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeError } from '../adapters/fakes/fake-error.ts';
 import { fakeServices } from '../adapters/fakes/fake-services.ts';
+import { newCounts } from '../modules/campaigns/counts.ts';
 import {
   createDraft,
   EMPTY_DRAFT,
@@ -897,7 +898,10 @@ describe('EC-021: deleted parts', () => {
     await createDraft(services, { id: 'one', createdBy: OWNER }, complete);
     await services.campaigns.startAttempt('one', 'a', () => true);
     render(<EditCampaignPage services={services} account={OWNER} id="one" />);
-    expect(await screen.findByText(/^Being prepared/)).toBeTruthy();
+    // Another device can finish while the page is open, so it says only what it saw.
+    expect((await screen.findByText(/^Being prepared/)).textContent).toBe(
+      'Being prepared when this page last checked. The email and its recipients were being saved, perhaps on another device, and nothing had been sent yet. Press “Check again” to see the status now.',
+    );
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Campaign');
     expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('May sale');
     expect(screen.queryByRole('textbox')).toBeNull();
@@ -908,6 +912,73 @@ describe('EC-021: deleted parts', () => {
     expect(await screen.findByRole('button', { name: 'Save' })).toBeTruthy();
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Edit campaign');
     expect(nameField().value).toBe('May sale');
+  });
+});
+
+describe('EC-024: when the status changes while a stopped campaign is opened', () => {
+  type Change = (services: Fakes) => Promise<unknown>;
+  const start: Change = ({ campaigns }) => campaigns.startAttempt('one', 'b', () => true);
+  const startAndStop: Change = async (services) => {
+    await start(services);
+    services.clock.advanceMinutes(5);
+  };
+  /** This device makes it a draft again, and sleeps each time while `change` happens. */
+  const openWhile = async (change: Change, times = 1) => {
+    const services = await setUp();
+    const { campaigns, clock } = services;
+    await createDraft(services, { id: 'one', createdBy: OWNER }, complete);
+    await campaigns.startAttempt('one', 'a', () => true);
+    clock.advanceMinutes(5);
+    const release = campaigns.releaseStopped.bind(campaigns);
+    const spy = vi.spyOn(campaigns, 'releaseStopped');
+    for (let time = 0; time < times; time++) {
+      spy.mockImplementationOnce(async (id) => {
+        const result = await release(id);
+        await change(services);
+        return result;
+      });
+    }
+    render(<EditCampaignPage services={services} account={OWNER} id="one" />);
+  };
+  const missing = () => screen.queryByText('This campaign draft does not exist.');
+
+  it('shows that another device is preparing it', async () => {
+    await openWhile(start);
+    expect(await screen.findByText(/^Being prepared/)).toBeTruthy();
+    expect(missing()).toBeNull();
+  });
+
+  it('shows that another device confirmed it', async () => {
+    await openWhile(async (services) => {
+      await start(services);
+      await services.campaigns.finishAttempt('one', 'b', {
+        template: { ...EMPTY_TEMPLATE, subject: 'Hello', updatedAt: services.clock.now() },
+        details: { name: 'Example Shop', address: '', email: '', phone: '' },
+        counts: newCounts(3),
+        confirmedBy: OWNER,
+      });
+    });
+    expect(await screen.findByText('3 waiting of 3')).toBeTruthy();
+    expect(missing()).toBeNull();
+  });
+
+  it('opens the editor when it is a draft once more', async () => {
+    await openWhile(startAndStop);
+    expect(await screen.findByRole('button', { name: 'Save' })).toBeTruthy();
+    expect(nameField().value).toBe('May sale');
+  });
+
+  it('says that it does not exist when it was deleted', async () => {
+    await openWhile(({ campaigns }) => campaigns.removeDraft('one'));
+    await waitFor(() => expect(missing()).toBeTruthy());
+  });
+
+  it('claims nothing when the status keeps changing, and can try again', async () => {
+    await openWhile(startAndStop, 3);
+    expect((await screen.findByRole('alert')).textContent).toContain('Something went wrong');
+    expect(missing()).toBeNull();
+    await press('Try again');
+    expect(await screen.findByRole('button', { name: 'Save' })).toBeTruthy();
   });
 });
 

@@ -704,6 +704,80 @@ describe('EC-024: opening', () => {
     });
   });
 
+  describe('when its status changes right after it became a draft again', () => {
+    type Change = (services: Fakes) => Promise<unknown>;
+    const start: Change = ({ campaigns }) => campaigns.startAttempt('one', 'other', () => true);
+    /** A stopped attempt. This device releases it, and sleeps while `change` happens. */
+    const wake = async (change: Change, isAlways = false) => {
+      const services = await three();
+      const { campaigns, clock } = services;
+      const old = await reviewOf(services);
+      await stopAfter(services, old, 1);
+      clock.advanceMinutes(5);
+      const release = campaigns.releaseStopped.bind(campaigns);
+      const spy = vi.spyOn(campaigns, 'releaseStopped');
+      const sleep = async (id: string) => {
+        const result = await release(id);
+        await change(services);
+        return result;
+      };
+      if (isAlways) spy.mockImplementation(sleep);
+      else spy.mockImplementationOnce(sleep);
+      return { services, old };
+    };
+    const startAndStop: Change = async (services) => {
+      await start(services);
+      services.clock.advanceMinutes(5);
+    };
+    const confirmElsewhere: Change = async (services) => {
+      expect(await confirm(services, await reviewOf(services))).toEqual({ status: 'confirmed' });
+    };
+
+    it.each<[string, Change]>([
+      ['preparing', start],
+      ['running', confirmElsewhere],
+    ])('shows that it is %s', async (status, change) => {
+      const opening = await wake(change);
+      const opened = await openReview(opening.services, 'one');
+      expect(opened).toMatchObject({ campaign: { id: 'one', status } });
+      const confirming = await wake(change);
+      expect(await confirm(confirming.services, confirming.old)).toMatchObject({
+        status: 'elsewhere',
+        campaign: { id: 'one', status },
+      });
+    });
+
+    it('says that it was deleted only when it was', async () => {
+      const { services, old } = await wake(({ campaigns }) => deleteDraft(campaigns, 'one'));
+      expect(await confirm(services, old)).toEqual({ status: 'elsewhere', campaign: undefined });
+    });
+
+    it('opens it when it is a draft once more', async () => {
+      const { services } = await wake(startAndStop);
+      expect((await openReview(services, 'one')).review?.draft.name).toBe('May sale');
+    });
+
+    it('fails after three tries, and saves nothing, when it never stays the same', async () => {
+      const message = 'The status of the campaign keeps changing.';
+      const opening = await wake(startAndStop, true);
+      const read = vi.spyOn(opening.services.campaigns, 'getDraft');
+      await expect(openReview(opening.services, 'one')).rejects.toThrow(message);
+      expect(read).toHaveBeenCalledTimes(3);
+      const { services, old } = await wake(startAndStop, true);
+      await expect(confirm(services, old)).rejects.toThrow(message);
+      expect(savedIds(services)).toEqual([]);
+      expect(await services.campaigns.runningCounts()).toEqual([]);
+    });
+
+    it('fails when the status cannot be read', async () => {
+      const { services } = await wake(({ campaigns }) => {
+        vi.spyOn(campaigns, 'getCampaign').mockRejectedValueOnce(campaigns.problem);
+        return start(services);
+      });
+      await expect(openReview(services, 'one')).rejects.toBe(services.campaigns.problem);
+    });
+  });
+
   it('shows all campaigns when a stopped one cannot be made a draft', async () => {
     const services = await three();
     await stopAfter(services, await reviewOf(services), 1);
@@ -719,11 +793,69 @@ describe('EC-024: opening', () => {
     ]);
   });
 
-  it('does not call a campaign a draft that was confirmed at that moment', async () => {
-    const services = await three();
-    await stopAfter(services, await reviewOf(services), 1);
-    vi.spyOn(services.campaigns, 'releaseStopped').mockResolvedValue(false);
-    expect(await loadCampaign(services.campaigns, 'one')).toMatchObject({ status: 'preparing' });
+  describe('when a campaign changes after it was read as "preparing"', () => {
+    type Change = (services: Fakes) => Promise<unknown>;
+    const finish: Change = async ({ campaigns }) => {
+      await campaigns.finishAttempt('one', '01'.repeat(16), {
+        template: { ...CONTENT, updatedAt: new Date(0) },
+        details: DETAILS,
+        counts: counts(3),
+        confirmedBy: 'owner@example.com',
+      });
+    };
+    const remove: Change = async ({ campaigns, clock }) => {
+      clock.advanceMinutes(5);
+      await loadCampaign(campaigns, 'one');
+      await deleteDraft(campaigns, 'one');
+    };
+    /** `change` happens just before this device tries to make it a draft again. */
+    const changing = async (change: Change, fails: boolean) => {
+      const services = await three();
+      const { campaigns } = services;
+      await stopAfter(services, await reviewOf(services), 2);
+      await saveDraft(services, {}, 'two');
+      const release = campaigns.releaseStopped.bind(campaigns);
+      vi.spyOn(campaigns, 'releaseStopped').mockImplementationOnce(async (id) => {
+        await change(services);
+        if (fails) throw campaigns.problem;
+        return release(id);
+      });
+      return campaigns;
+    };
+
+    it.each([false, true])('shows that it was confirmed (release fails: %s)', async (fails) => {
+      const running = { id: 'one', status: 'running', counts: counts(3) };
+      expect(await loadCampaign(await changing(finish, fails), 'one')).toMatchObject(running);
+      expect(await loadCampaigns(await changing(finish, fails))).toMatchObject([
+        running,
+        { id: 'two', status: 'draft' },
+      ]);
+    });
+
+    it.each([false, true])('does not show a deleted one (release fails: %s)', async (fails) => {
+      expect(await loadCampaign(await changing(remove, fails), 'one')).toBeUndefined();
+      expect(await loadCampaigns(await changing(remove, fails))).toMatchObject([{ id: 'two' }]);
+    });
+
+    it('still lists all campaigns when it cannot be read again', async () => {
+      const campaigns = await changing(finish, true);
+      const get = vi.spyOn(campaigns, 'getCampaign').mockRejectedValue(campaigns.problem);
+      get.mockClear();
+      expect(await loadCampaigns(campaigns)).toMatchObject([
+        { id: 'one', status: 'preparing' },
+        { id: 'two', status: 'draft' },
+      ]);
+      // Only the one that was being prepared was read again.
+      expect(get.mock.calls).toEqual([['one']]);
+    });
+
+    it('fails to open it when it cannot be read again', async () => {
+      const campaigns = await changing(async (services) => {
+        await finish(services);
+        vi.spyOn(services.campaigns, 'getCampaign').mockRejectedValueOnce(campaigns.problem);
+      }, true);
+      await expect(loadCampaign(campaigns, 'one')).rejects.toBe(campaigns.problem);
+    });
   });
 
   it('finds no campaign that does not exist', async () => {

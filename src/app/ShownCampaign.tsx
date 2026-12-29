@@ -25,7 +25,7 @@ interface Props {
   onCheck: () => void;
 }
 
-export function MissingDraft() {
+function MissingDraft() {
   return (
     <>
       <p>This campaign draft does not exist.</p>
@@ -81,8 +81,10 @@ function Preparing({ onCheck }: { onCheck: () => void }) {
   return (
     <>
       <p>
-        {STATUS_NAMES.preparing}. The email and its recipients are being saved, perhaps on another
-        device. Nothing is sent before this is finished.
+        {/* Another device can finish while this page stays open, so this is only about the past. */}
+        {STATUS_NAMES.preparing} when this page last checked. The email and its recipients were
+        being saved, perhaps on another device, and nothing had been sent yet. Press “Check again”
+        to see the status now.
       </p>
       <p>
         If this stopped, the campaign becomes a draft again after 5 minutes, or tomorrow if today’s

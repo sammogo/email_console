@@ -41,13 +41,19 @@ export interface StatusStore {
   releaseStopped(id: string): Promise<boolean>;
 }
 
-async function releaseIfStopped(store: StatusStore, campaign: Campaign): Promise<Campaign> {
+/** How a campaign is now. Returns nothing when it was deleted since it was read. */
+async function releaseIfStopped(
+  store: StatusStore,
+  campaign: Campaign,
+): Promise<Campaign | undefined> {
   if (campaign.status !== 'preparing') return campaign;
-  // A failure also means that it stays as it is. The free limit for saving can be used up while
-  // reading still works, and then the owner must be able to see her campaigns.
-  const isDraft = await store.releaseStopped(campaign.id).catch(() => false);
   const { id, name, createdAt } = campaign;
-  return isDraft ? { id, name, createdAt, status: 'draft' } : campaign;
+  // A failure is normal before 5 minutes have passed. The free limit for saving can also be used up
+  // while reading still works, and then the owner must be able to see her campaigns.
+  const isDraft = await store.releaseStopped(id).catch(() => false);
+  if (isDraft) return { id, name, createdAt, status: 'draft' };
+  // Another device can have confirmed or deleted it since it was read.
+  return store.getCampaign(id);
 }
 
 /** Reads a campaign. When its preparation stopped, it is a draft again. */
@@ -56,8 +62,41 @@ export async function loadCampaign(store: StatusStore, id: string): Promise<Camp
   return campaign && releaseIfStopped(store, campaign);
 }
 
+/** What was read of a draft, or the campaign when it is not a draft. */
+export type OpenedDraft<T> =
+  | { opened: T; campaign?: undefined }
+  /** `campaign` is missing only when the last read found no campaign at all. */
+  | { opened?: undefined; campaign: LockedCampaign | undefined };
+
+/** How often openDraft() looks for a draft that changes its status all the time. */
+const OPEN_TRIES = 3;
+
+/**
+ * Opens a draft with `read`, which returns nothing when it finds no draft. That alone never means
+ * that the campaign was deleted, because another device can have confirmed it. So the campaign
+ * itself is read after that. When it is a draft (again), `read` gets another try. Fails when it is
+ * still not clear after a few tries.
+ */
+export async function openDraft<T extends object>(
+  store: StatusStore,
+  id: string,
+  read: () => Promise<T | undefined>,
+): Promise<OpenedDraft<T>> {
+  for (let tries = 0; tries < OPEN_TRIES; tries++) {
+    const opened = await read();
+    if (opened) return { opened };
+    const campaign = await loadCampaign(store, id);
+    if (campaign?.status !== 'draft') return { campaign };
+  }
+  throw new Error('The status of the campaign keeps changing.');
+}
+
 /** Reads all campaigns. Those whose preparation stopped are drafts again. */
 export async function loadCampaigns(store: StatusStore): Promise<Campaign[]> {
   const campaigns = await store.listCampaigns();
-  return Promise.all(campaigns.map((campaign) => releaseIfStopped(store, campaign)));
+  const current = await Promise.all(
+    // One campaign that cannot be read again must not hide the others.
+    campaigns.map((campaign) => releaseIfStopped(store, campaign).catch(() => campaign)),
+  );
+  return current.filter((campaign) => campaign !== undefined);
 }

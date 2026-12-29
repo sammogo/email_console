@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react';
 import { flushSync } from 'react-dom';
+import { openDraft, type StatusStore } from '../modules/campaigns/campaigns.ts';
 import { createTemplateForDraft, type DraftStore } from '../modules/campaigns/drafts.ts';
 import type { changeTemplate } from '../modules/templates/templates.ts';
 import {
@@ -9,20 +10,23 @@ import {
   type CampaignTemplate,
 } from './campaign-template-address.ts';
 import { ExamplesPage } from './ExamplesPage.tsx';
-import { MissingDraft } from './ShownCampaign.tsx';
+import { ShownCampaign } from './ShownCampaign.tsx';
 import { TemplateEditor, type EditorServices } from './TemplateEditor.tsx';
 import { useTask } from './use-task.ts';
 import { Waiting } from './Waiting.tsx';
 
 interface Props extends CampaignTemplate {
-  services: EditorServices & { campaigns: DraftStore };
+  services: EditorServices & { campaigns: DraftStore & StatusStore };
 }
 
 /** Makes a new template for a saved campaign draft, and then returns to that draft. */
 export function CampaignTemplatePage({ services, campaignId, start }: Props) {
   const { campaigns } = services;
   const { outcome, retry } = useTask(
-    useCallback(() => campaigns.getDraft(campaignId), [campaigns, campaignId]),
+    useCallback(
+      () => openDraft(campaigns, campaignId, () => campaigns.getDraft(campaignId)),
+      [campaigns, campaignId],
+    ),
   );
   /** The template was saved, but the draft was no longer there. */
   const [isOnlyTemplate, setIsOnlyTemplate] = useState(false);
@@ -53,7 +57,9 @@ export function CampaignTemplatePage({ services, campaignId, start }: Props) {
     );
   }
   if (outcome.status !== 'done') return <Waiting outcome={outcome} retry={retry} />;
-  if (!outcome.value) return <MissingDraft />;
+  if (!outcome.value.opened) {
+    return <ShownCampaign campaign={outcome.value.campaign} onCheck={retry} />;
+  }
   const campaign = campaignAddress(campaignId);
   return start ? (
     <TemplateEditor

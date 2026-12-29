@@ -740,7 +740,7 @@
     ]
   },
   "EC-024": {
-    "status": "in_progress",
+    "status": "qa",
     "failures": 2,
     "ticketHash": "00ed9aef6aed21d7bb49196b83ee21fa1b9c82011e612db7e52753c81fd74e45",
     "history": [
@@ -773,6 +773,11 @@
         "at": "2026-12-29T09:08:18.363Z",
         "status": "in_progress",
         "note": "The page can say that a campaign was deleted and nothing was sent, while another device just confirmed it (openReview does not read the status again)"
+      },
+      {
+        "at": "2026-12-29T09:29:43.573Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code 51879d49091c."
       }
     ]
   },

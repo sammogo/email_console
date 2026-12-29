@@ -1,5 +1,5 @@
 import { useCallback } from 'react';
-import { loadCampaign, type StatusStore } from '../modules/campaigns/campaigns.ts';
+import { openDraft, type StatusStore } from '../modules/campaigns/campaigns.ts';
 import { EMPTY_DRAFT } from '../modules/campaigns/drafts.ts';
 import { sortByName } from '../modules/groups/groups.ts';
 import { campaignAddress, newTemplateAddress } from './campaign-template-address.ts';
@@ -67,13 +67,9 @@ async function openCampaign(services: EditProps['services'], id: string) {
   const { campaigns, customers } = services;
   // Counting comes first, because only it reliably reports that the free limit is used up.
   const customerTotal = await customers.count();
-  const campaign = await loadCampaign(campaigns, id);
-  if (campaign?.status !== 'draft') return { campaign };
-  const [draft, choices] = await Promise.all([
-    campaigns.getDraft(id),
-    loadChoices(services, customerTotal),
-  ]);
-  return { draft, choices };
+  const { opened, campaign } = await openDraft(campaigns, id, () => campaigns.getDraft(id));
+  if (!opened) return { campaign };
+  return { draft: opened, choices: await loadChoices(services, customerTotal) };
 }
 
 /** Changes a draft, or shows a campaign that is no longer one. It has its own heading. */

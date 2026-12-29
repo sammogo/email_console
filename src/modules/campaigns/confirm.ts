@@ -14,7 +14,7 @@ import type { Customer } from '../contacts/customers.ts';
 import type { RandomBytes } from '../suppression/link-code.ts';
 import type { Template, TemplateWithPictures } from '../templates/templates.ts';
 import type { BusinessDetails } from './business-details.ts';
-import { loadCampaign, type Campaign, type LockedCampaign, type StatusStore } from './campaigns.ts';
+import { openDraft, type Campaign, type LockedCampaign, type StatusStore } from './campaigns.ts';
 import { newCounts, type CampaignCounts } from './counts.ts';
 import type { Draft, DraftContent, DraftStore } from './drafts.ts';
 import { checkReview, loadReview, type Review, type ReviewServices } from './review.ts';
@@ -103,12 +103,10 @@ export type OpenedReview =
 
 /** Loads a review. When an earlier attempt stopped, the campaign first becomes a draft again. */
 export async function openReview(services: ConfirmServices, id: string): Promise<OpenedReview> {
-  const review = await loadReview(services, id);
-  if (review) return { review };
-  const campaign = await loadCampaign(services.campaigns, id);
-  if (campaign?.status !== 'draft') return { campaign };
-  const second = await loadReview(services, id);
-  return second ? { review: second } : { campaign: undefined };
+  const { opened, campaign } = await openDraft(services.campaigns, id, () =>
+    loadReview(services, id),
+  );
+  return opened ? { review: opened } : { campaign };
 }
 
 /**
