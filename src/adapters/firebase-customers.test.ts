@@ -525,6 +525,65 @@ describe('EC-012: many customers in a group', () => {
   });
 });
 
+describe('EC-020: reading for a campaign', () => {
+  it.each([
+    ['all customers', () => store.listAll(), 'customers'],
+    [
+      'everyone in several groups',
+      () => store.listInGroups(['loyal', 'summer']),
+      ['customers', 'groupIds array-contains-any loyal,summer'],
+    ],
+  ])('reads %s with one query', async (_name, read, asked) => {
+    vi.mocked(getDocsFromServer).mockResolvedValue({ docs: [entry(true)] } as never);
+    expect(await read()).toEqual([ana]);
+    expect(getDocsFromServer).toHaveBeenCalledExactlyOnceWith(asked);
+  });
+
+  it('reads selected customers with at most 30 IDs in each query', async () => {
+    vi.mocked(getDocsFromServer)
+      .mockResolvedValueOnce({ docs: [entry(true)] } as never)
+      .mockResolvedValueOnce({ docs: [] } as never);
+    const ids = Array.from({ length: 60 }, (_, index) => `id${index}`);
+    expect(await store.getMany(ids)).toEqual([ana]);
+    expect(vi.mocked(getDocsFromServer).mock.calls).toEqual([
+      [['customers', `id in ${ids.slice(0, 30).join()}`]],
+      [['customers', `id in ${ids.slice(30).join()}`]],
+    ]);
+  });
+
+  it('reads an ID once when it is given twice, and one step after the other', async () => {
+    let running = 0;
+    let most = 0;
+    vi.mocked(getDocsFromServer).mockImplementation(async () => {
+      running += 1;
+      most = Math.max(most, running);
+      await Promise.resolve();
+      running -= 1;
+      return { docs: [] } as never;
+    });
+    const ids = Array.from({ length: 31 }, (_, index) => `id${index}`);
+    await store.getMany([...ids, 'id0']);
+    expect(vi.mocked(getDocsFromServer).mock.calls).toEqual([
+      [['customers', `id in ${ids.slice(0, 30).join()}`]],
+      [['customers', 'id in id30']],
+    ]);
+    expect(most).toBe(1);
+  });
+
+  it('asks nothing when nobody is selected, because Firestore refuses an empty list', async () => {
+    expect(await store.getMany([])).toEqual([]);
+    expect(getDocsFromServer).not.toHaveBeenCalled();
+  });
+
+  it('fails when one of the queries fails', async () => {
+    vi.mocked(getDocsFromServer)
+      .mockResolvedValueOnce({ docs: [entry(true)] } as never)
+      .mockRejectedValueOnce(new Error('No answer.'));
+    const ids = Array.from({ length: 31 }, (_, index) => `id${index}`);
+    await expect(store.getMany(ids)).rejects.toThrow('No answer.');
+  });
+});
+
 describe('reading', () => {
   it.each([
     [true, ana],
