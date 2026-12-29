@@ -105,6 +105,15 @@ describe('EC-031 AC-6: the report of the daily limit', () => {
     expect(report()!.queue).toEqual([{ campaignId: 'aster', emails: 1 }]);
   });
 
+  it('leaves out a campaign whose picture turns out to be damaged in the same run', () => {
+    const { add, run, report, store } = setUp(2);
+    // It comes first, and the picture that the owner confirmed is not there.
+    add('zinnia', { pictureCount: 1, confirmedAt: new Date(0) });
+    expect(() => run()).toThrow(new JobError('damaged-pictures'));
+    expect(store.data('campaigns/zinnia')).toMatchObject({ problem: 'damaged-pictures' });
+    expect(report()!.queue).toEqual([{ campaignId: 'aster', emails: 1 }]);
+  });
+
   it('says nothing from an account that is not chosen, or with a damaged limit', () => {
     const other = setUp(2);
     other.run();
