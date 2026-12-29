@@ -59,6 +59,9 @@ describe('FakeJobDatabase', () => {
       { status: 'waiting' },
       { status: 'waiting' },
     ]);
+    database.remove('a/b/c/3');
+    expect(database.read(['a/b/c/3'])).toEqual([undefined]);
+    expect(database.list('a/b/c')).toEqual([{ status: 'sent' }, { status: 'waiting' }]);
   });
 
   it('EC-027: saves all changes or none, and only with the right times', () => {

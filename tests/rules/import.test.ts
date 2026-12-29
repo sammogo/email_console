@@ -504,12 +504,12 @@ describe('EC-010: an import with the real rules', () => {
     expect(await savedCount()).toEqual([0, 0, 0]);
   });
 
-  it('accepts only "import" as another way of unsubscribing, and never replaces the first', async () => {
+  it('accepts "import" but no unknown way of unsubscribing, and never replaces the first', async () => {
     const database = environment
       .authenticatedContext('someone', { email: OWNER, email_verified: true })
       .firestore() as unknown as Firestore;
     const entry = doc(database, 'suppressions', await sha256(ANA));
-    for (const way of ['Import', 'link', '']) {
+    for (const way of ['Import', 'file', '']) {
       await assertFails(setDoc(entry, { unsubscribedAt: FIRST, unsubscribedVia: way }));
     }
     await assertSucceeds(setDoc(entry, { unsubscribedAt: FIRST, unsubscribedVia: 'import' }));

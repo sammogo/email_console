@@ -114,7 +114,7 @@ export interface CurrentCustomers {
 export const withUnsubscribe = (
   entry: Entry,
   unsubscribedAt: Date,
-  unsubscribedVia: 'owner' | 'import',
+  unsubscribedVia: 'owner' | 'import' | 'link',
 ): Entry =>
   entry === 'damaged' || entry?.unsubscribedAt
     ? entry

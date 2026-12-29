@@ -273,6 +273,9 @@ describe('EC-027: the built job with a campaign that the panel confirmed', () =>
       for (const id of names) {
         const person = { id, email: `${id}@example.com`, firstName: id, lastName: '' };
         await customers.add({ ...person, linkCode: `code${id}`, createdAt });
+        // The job looks for her in the real place.
+        await setDoc(doc(database, 'customers', id), { linkCode: `code${id}` });
+        await setDoc(doc(database, 'unsubscribeLinks', `code${id}`), { customerIds: [id] });
       }
       const audience = { ...EMPTY_DRAFT.audience, everyone: true };
       const draft = { id: 'one', name: 'May sale', templateId: 'spring', audience };
@@ -289,10 +292,11 @@ describe('EC-027: the built job with a campaign that the panel confirmed', () =>
   const statusOf = async (name: string) =>
     (await stored(`campaigns/one/recipients/${name}`))!['status'] as unknown;
 
-  it('reads one document when the queue is empty', () => {
+  it('makes two searches when the queue is empty', () => {
     const { apps, answers, runQueue } = copy();
     expect(runQueue()).toEqual({ sent: 0 });
-    expect(answers).toEqual([{ code: 200, status: undefined }]);
+    const good = { code: 200, status: undefined };
+    expect(answers).toEqual([good, good]);
     expect(apps.emails).toEqual([]);
     expect(apps.isLocked).toBe(false);
   }, 60_000);
@@ -366,6 +370,119 @@ describe('EC-027: the built job with a campaign that the panel confirmed', () =>
     const all = [...first.apps.emails, ...second.apps.emails].map(({ to }) => to);
     expect(all).toEqual(['ana@example.com', 'bea@example.com', 'cleo@example.com']);
     expect(await shown()).toMatchObject({ status: 'finished', counts: { total: 3, sent: 3 } });
+  }, 60_000);
+
+  /** What the page saves, with a time that is more precise than a Date. */
+  const REQUESTED = new Timestamp(1_767_604_000, 123_456_000);
+  const request = (code: string) => put(`unsubscribes/${code}`, { at: REQUESTED, applied: false });
+  /** In whole milliseconds, because the panel could not change the entry otherwise. */
+  const BY_LINK = {
+    unsubscribedAt: new Timestamp(REQUESTED.seconds, 123_000_000),
+    unsubscribedVia: 'link',
+  };
+
+  it('EC-028, AC-1, AC-3: skips who may not get the email any more, with the reason', async () => {
+    await confirm(['ana', 'bea', 'cleo', 'dora']);
+    const { apps, runQueue } = copy();
+    const send = apps.MailApp.sendEmail;
+    // The email to Ana is being sent while everything else happens.
+    apps.MailApp.sendEmail = (options) => {
+      send(options);
+      const { database } = connect();
+      const change = (path: string, data: Record<string, Date | string | boolean>) =>
+        database.save([{ path, updateTime: undefined, data }]);
+      change('unsubscribes/codebea', { at: REQUESTED.toDate(), applied: false });
+      change('suppressions/cleo', { bouncedAt: REQUESTED.toDate() });
+      const [dora] = database.read(['customers/dora']);
+      database.save([{ ...dora!, data: { linkCode: 'another' } }]);
+    };
+    expect(runQueue()).toEqual({ sent: 1 });
+    expect(apps.emails.map(({ to }) => to)).toEqual(['ana@example.com']);
+    const reasons = ['bea', 'cleo', 'dora'].map(async (name) => {
+      const { status, reason, attempts } = (await stored(`campaigns/one/recipients/${name}`))!;
+      return [status, reason, attempts] as unknown[];
+    });
+    expect(await Promise.all(reasons)).toEqual([
+      ['skipped', 'unsubscribed', 0],
+      ['skipped', 'bounced', 0],
+      ['skipped', 'customer-gone', 0],
+    ]);
+    expect(await shown()).toMatchObject({
+      status: 'finished',
+      counts: { total: 4, sent: 1, failed: 0, uncertain: 0, skipped: 3 },
+    });
+  }, 60_000);
+
+  it('EC-028, AC-4: a damaged entry never means "not blocked", and others get their email', async () => {
+    await confirm(['ana', 'bea']);
+    await put('suppressions/ana', { bouncedAt: Bytes.fromUint8Array(new Uint8Array([1])) });
+    const { apps, runQueue } = copy();
+    expect(runQueue).toThrow('A record of a customer is damaged.');
+    expect(apps.emails.map(({ to }) => to)).toEqual(['bea@example.com']);
+    expect(await statusOf('ana')).toBe('waiting');
+  }, 60_000);
+
+  it('EC-028, AC-5, AC-6: blocks every address of a request without a campaign', async () => {
+    await put('unsubscribeLinks/code1', { customerIds: ['old', 'new'] });
+    await put('movedAddresses/old', { linkCode: 'code2' });
+    await put('unsubscribeLinks/code2', { customerIds: ['old', 'newest'] });
+    await put('suppressions/new', { bouncedAt: CONFIRMED });
+    await request('code1');
+    await request('nobody');
+    const { answers, runQueue } = copy();
+    expect(runQueue()).toEqual({ sent: 0 });
+    expect(answers.every(({ code: answer }) => answer === 200)).toBe(true);
+    expect(await stored('suppressions/old')).toEqual(BY_LINK);
+    expect(await stored('suppressions/newest')).toEqual(BY_LINK);
+    expect(await stored('suppressions/new')).toEqual({ ...BY_LINK, bouncedAt: CONFIRMED });
+    expect(await stored('unsubscribes/code1')).toEqual({ at: REQUESTED, applied: true });
+    expect(await stored('unsubscribes/nobody')).toEqual({ at: REQUESTED, applied: true });
+  }, 60_000);
+
+  it('EC-028, AC-7: two copies and a crash halfway keep the first date', async () => {
+    await put('unsubscribeLinks/code1', { customerIds: ['ana'] });
+    await request('code1');
+    const [first, second] = [copy(), copy()];
+    const fetch = first.apps.UrlFetchApp.fetch;
+    let saves = 0;
+    first.apps.UrlFetchApp.fetch = (url, options) => {
+      if (url.endsWith(':commit')) saves += 1;
+      if (saves === 2) throw new Error('The program is gone.');
+      return fetch(url, options);
+    };
+    // It blocked her, but did not mark the request.
+    expect(first.runQueue).toThrow('The answer to a save was lost.');
+    expect(await stored('suppressions/ana')).toEqual(BY_LINK);
+    expect(await stored('unsubscribes/code1')).toMatchObject({ applied: false });
+
+    let other: unknown;
+    first.apps.UrlFetchApp.fetch = (url, options) => {
+      if (url.endsWith(':commit')) other ??= second.runQueue();
+      return fetch(url, options);
+    };
+    expect(first.runQueue()).toEqual({ sent: 0 });
+    expect(other).toEqual({ sent: 0 });
+    expect(await stored('suppressions/ana')).toEqual(BY_LINK);
+    expect(await stored('unsubscribes/code1')).toEqual({ at: REQUESTED, applied: true });
+  }, 60_000);
+
+  it('EC-028: applies more than 100 requests in one run', async () => {
+    const codes = Array.from({ length: 110 }, (_, index) => `code${index}`);
+    await inPanel((database) =>
+      Promise.all(
+        codes.flatMap((one) => [
+          setDoc(doc(database, 'unsubscribeLinks', one), { customerIds: [`id-${one}`] }),
+          setDoc(doc(database, 'unsubscribes', one), { at: REQUESTED, applied: false }),
+        ]),
+      ),
+    );
+    const { runQueue } = copy();
+    expect(runQueue()).toEqual({ sent: 0 });
+    const open = { collection: 'unsubscribes', field: 'applied', limit: 200 };
+    const { database } = connect();
+    expect(database.find({ ...open, is: false })).toEqual([]);
+    expect(database.find({ ...open, is: true })).toHaveLength(110);
+    expect(await stored('suppressions/id-code109')).toEqual(BY_LINK);
   }, 60_000);
 
   it('sends nothing of a campaign with pictures', async () => {

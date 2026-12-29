@@ -16,7 +16,6 @@ import {
   type EmailMessage,
   type EmailSender,
 } from './email-sender.ts';
-import type { JobDatabase } from './job-database.ts';
 import { JobError, type JobProblem } from './job-problem.ts';
 import { sendQueue } from './send-queue.ts';
 
@@ -55,6 +54,10 @@ class World {
   readonly problems: Record<string, Error[]> = {};
   /** Everybody whose email reached Gmail, also when it was not accepted. */
   readonly tried: string[] = [];
+  /** Emails that were handed over without a check that allowed it. There must never be one. */
+  readonly unchecked: string[] = [];
+  /** Emails to somebody who was blocked after the check. Nobody can prevent these. */
+  readonly tooLate: string[] = [];
 
   constructor(dailyLimit = 10_000) {
     this.gmail = new FakeGmail(this.clock, dailyLimit);
@@ -70,9 +73,34 @@ class World {
       pictureCount: 0,
       ...change,
     });
-    for (const name of names) this.put(id, name);
+    for (const name of names) {
+      this.put(id, name);
+      this.store.put(`customers/${name}`, customer(name));
+      this.store.put(`unsubscribeLinks/code${name}`, { customerIds: [name] });
+    }
     return this;
   }
+
+  /** She presses "Unsubscribe" in an email. A second press changes nothing. */
+  request(name: string): void {
+    const path = `unsubscribes/code${name}`;
+    if (!this.store.data(path)) this.store.put(path, { at: this.clock.now(), applied: false });
+  }
+
+  /** The owner changes her do-not-send entry. What is already there stays. */
+  block(name: string, reasons: Record<string, unknown>): void {
+    const path = `suppressions/${name}`;
+    this.store.put(path, { ...reasons, ...this.store.data(path) });
+  }
+  bounce = (name: string) => this.block(name, { bouncedAt: this.clock.now() });
+  unsubscribe = (name: string) =>
+    this.block(name, { unsubscribedAt: this.clock.now(), unsubscribedVia: 'owner' });
+  remove = (name: string) => this.store.remove(`customers/${name}`);
+
+  isReachable = (name: string) =>
+    this.store.data(`customers/${name}`) !== undefined &&
+    this.store.data(`suppressions/${name}`) === undefined &&
+    this.store.data(`unsubscribes/code${name}`) === undefined;
 
   put(id: string, name: string, change: Record<string, unknown> = {}): void {
     this.store.put(`campaigns/${id}/recipients/${name}`, { ...waiting(name), ...change });
@@ -93,13 +121,34 @@ class World {
     },
   };
 
-  run(database: JobDatabase = this.store, gmail: EmailSender = this.sender): { sent: number } {
-    return sendQueue({ database, gmail, clock: this.clock, siteAddress: SITE });
-  }
+  run = (): { sent: number } => this.runWith(NOTHING);
 
   /** One run that another run or a problem interrupts. */
-  runWith(watch: WatchSteps, send?: (message: EmailMessage) => void): { sent: number } {
-    return this.run(this.store.connect(watch), send && { send });
+  runWith(
+    watch: WatchSteps,
+    send: (message: EmailMessage) => void = (message) => this.sender.send(message),
+  ): { sent: number } {
+    /** Whom the last check of this run allowed. Each email needs its own check. */
+    const allowed = new Set<string>();
+    const database = this.store.connect((step, moment) => {
+      const name = step.paths[0]?.split('customers/')[1];
+      if (step.kind === 'read' && moment === 'after' && name) {
+        if (this.isReachable(name)) allowed.add(name);
+        else allowed.delete(name);
+      }
+      watch(step, moment);
+    });
+    const gmail: EmailSender = {
+      send: (message) => {
+        const name = message.to.split('@')[0]!;
+        if (!allowed.delete(name)) this.unchecked.push(name);
+        if (!this.isReachable(name)) this.tooLate.push(name);
+        send(message);
+      },
+    };
+    const result = sendQueue({ database, gmail, clock: this.clock, siteAddress: SITE });
+    expect(this.unchecked).toEqual([]);
+    return result;
   }
 
   /** Fails when the counts or the status of a campaign do not match its recipients. */
@@ -119,6 +168,7 @@ class World {
   }
 
   expectNobodyTwice(): void {
+    expect(this.unchecked).toEqual([]);
     expect(new Set(this.sentTo()).size).toBe(this.gmail.sent.length);
   }
 }
@@ -367,10 +417,11 @@ describe('EC-027: sending a campaign', () => {
 });
 
 describe('EC-027: the queue', () => {
-  it('reads one document when there is nothing to do', () => {
+  it('reads two documents when there is nothing to do', () => {
     const world = new World();
     expect(world.run()).toEqual({ sent: 0 });
-    expect([world.store.reads, world.store.writes]).toEqual([1, 0]);
+    // It looks for requests and for running campaigns.
+    expect([world.store.reads, world.store.writes]).toEqual([2, 0]);
   });
 
   it('sends the oldest confirmed campaign first, and only running ones', () => {
@@ -447,8 +498,9 @@ describe('EC-027: the queue', () => {
   it('reads and writes little for 100 emails of a campaign with 1,400 recipients', () => {
     const world = new World(100).addCampaign('one', numbered(1400));
     expect(world.run()).toEqual({ sent: 100 });
-    // The campaign, nobody who is "sending", and 6 searches for 20 who wait.
-    expect(world.store.reads).toBe(1 + 1 + 6 * 20);
+    // No request, the campaign, nobody who is "sending", 6 searches for 20 who wait, and 3 for the
+    // check of each email.
+    expect(world.store.reads).toBe(1 + 1 + 1 + 6 * 20 + 3 * 101);
     // 3 for each email, and 2 for the one that Gmail refused.
     expect(world.store.writes).toBe(3 * 100 + 2);
   });
@@ -456,10 +508,10 @@ describe('EC-027: the queue', () => {
   it('does not search again after a search that found everybody', () => {
     const world = new World().addCampaign('one', numbered(20));
     world.run();
-    expect(world.store.reads).toBe(1 + 1 + 20 + 1);
+    expect(world.store.reads).toBe(3 + 20 + 3 * 20 + 1);
     const smaller = new World().addCampaign('one', numbered(19));
     smaller.run();
-    expect(smaller.store.reads).toBe(1 + 1 + 19);
+    expect(smaller.store.reads).toBe(3 + 19 + 3 * 19);
   });
 });
 
@@ -495,10 +547,15 @@ describe('EC-027: the time of a run', () => {
     world.runWith(({ kind, paths }, moment) => {
       if (kind !== 'find' || moment !== 'after') return;
       searches.push(paths[0]!);
-      if (searches.length === 3) world.clock.advanceMinutes(5);
+      if (searches.length === 4) world.clock.advanceMinutes(5);
     });
-    // The running campaigns, and then those who are "sending" in each of them.
-    expect(searches).toEqual(['campaigns', 'campaigns/one/recipients', 'campaigns/two/recipients']);
+    // The requests, the running campaigns, and then those who are "sending" in each of them.
+    expect(searches).toEqual([
+      'unsubscribes',
+      'campaigns',
+      'campaigns/one/recipients',
+      'campaigns/two/recipients',
+    ]);
     expect(world.tried).toEqual([]);
   });
 
@@ -584,8 +641,9 @@ describe('EC-027: damaged data', () => {
     const starts = refuseStarts(world, (path) => path.startsWith('campaigns/one/'));
     expect(starts).toEqual([...names.slice(0, 3), 'bea']);
     expect(world.sentTo()).toEqual(['bea']);
-    // 2 campaigns, nobody who is "sending" in both, one search for 20 who wait, and Bea.
-    expect(world.store.reads).toBe(2 + 2 + 20 + 1);
+    // No request, 2 campaigns, nobody who is "sending" in both, one search for 20 who wait, Bea,
+    // and 4 checks.
+    expect(world.store.reads).toBe(1 + 2 + 2 + 20 + 1 + 3 * 4);
     world.expectConsistent('one');
     world.expectConsistent('two');
   });
@@ -596,7 +654,7 @@ describe('EC-027: damaged data', () => {
     const refused = names.slice(17, 20);
     const starts = refuseStarts(world, (path) => refused.some((name) => path.endsWith(name)));
     expect(starts).toEqual(names.slice(0, 20));
-    expect(world.store.reads).toBe(1 + 1 + 20);
+    expect(world.store.reads).toBe(3 + 20 + 3 * 20);
   });
 
   it('counts only refusals in a row, and separately for each campaign', () => {
@@ -631,6 +689,217 @@ describe('EC-027: damaged data', () => {
     const world = new World().addCampaign('one', ['ana']).addCampaign('two', ['bea'], later);
     const lose = once(
       ({ paths }) => paths[0] === 'campaigns/one/recipients',
+      'before',
+      () => {
+        throw new JobError('no-answer');
+      },
+    );
+    expect(problemOf(() => world.runWith(lose))).toBe('no-answer');
+    expect(world.tried).toEqual([]);
+  });
+});
+
+describe('EC-028: checking right before each email', () => {
+  const expectSkipped = (world: World, name: string, reason: string) => {
+    expect(world.person(name)).toEqual({ ...waiting(name), status: 'skipped', reason });
+    expect(world.tried).not.toContain(name);
+    world.expectConsistent();
+  };
+
+  it.each<[string, (world: World) => void, string]>([
+    ['AC-1: unsubscribed with the link', (world) => world.request('ana'), 'unsubscribed'],
+    ['AC-1: was unsubscribed by the owner', (world) => world.unsubscribe('ana'), 'unsubscribed'],
+    ['AC-3: was marked as bounced', (world) => world.bounce('ana'), 'bounced'],
+    ['AC-3: was deleted', (world) => world.remove('ana'), 'customer-gone'],
+    [
+      'got another address',
+      (world) => {
+        world.remove('ana');
+        world.store.put('customers/new', { ...customer('ana'), email: 'new@example.com' });
+      },
+      'customer-gone',
+    ],
+    [
+      'AC-3: was deleted, and her address belongs to a new customer',
+      (world) => world.store.put('customers/ana', { ...customer('ana'), linkCode: 'code2' }),
+      'customer-gone',
+    ],
+  ])('skips a waiting recipient who %s', (_name, change, reason) => {
+    const world = new World().addCampaign('one', ['ana', 'bea']);
+    change(world);
+    expect(world.run()).toEqual({ sent: 1 });
+    expect(world.sentTo()).toEqual(['bea']);
+    expectSkipped(world, 'ana', reason);
+    expect(world.campaign()).toMatchObject({
+      status: 'finished',
+      counts: { ...newCounts(2), sent: 1, skipped: 1 },
+    });
+  });
+
+  it('AC-2: skips the second recipient who unsubscribes while the first email is sent', () => {
+    const world = new World().addCampaign('one', ['ana', 'bea']);
+    const send = (message: EmailMessage) => {
+      world.request('bea');
+      world.sender.send(message);
+    };
+    expect(world.runWith(NOTHING, send)).toEqual({ sent: 1 });
+    expect(world.sentTo()).toEqual(['ana']);
+    expectSkipped(world, 'bea', 'unsubscribed');
+    // Her request is applied by the next run, although no campaign is running any more.
+    expect(world.store.data('unsubscribes/codebea')!.applied).toBe(false);
+    world.run();
+    expect(world.store.data('unsubscribes/codebea')!.applied).toBe(true);
+  });
+
+  it('checks again before a second try', () => {
+    const world = new World().addCampaign('one', ['ana']);
+    world.problems['ana'] = [new TemporarySendError()];
+    world.run();
+    world.bounce('ana');
+    expect(world.run()).toEqual({ sent: 0 });
+    expect(world.person('ana')).toMatchObject({
+      status: 'skipped',
+      reason: 'bounced',
+      attempts: 1,
+    });
+    expect(world.tried).toEqual(['ana']);
+  });
+
+  it('finishes a campaign in which everybody is skipped', () => {
+    const names = numbered(45);
+    const world = new World().addCampaign('one', names);
+    for (const name of names) world.remove(name);
+    expect(world.run()).toEqual({ sent: 0 });
+    expect(world.campaign()).toMatchObject({
+      status: 'finished',
+      counts: { ...newCounts(45), skipped: 45 },
+    });
+  });
+
+  const isCheckOf = (step: DatabaseStep, name: string) => step.paths[0] === `customers/${name}`;
+
+  it.each<JobProblem>(['no-answer', 'damaged-answer', 'free-limit', 'no-permission'])(
+    'AC-4: sends nothing and ends the run when the check fails with "%s"',
+    (problem) => {
+      const world = new World().addCampaign('one', ['ana', 'bea']);
+      const fail = once(
+        (step) => isCheckOf(step, 'ana'),
+        'after',
+        () => {
+          throw new JobError(problem);
+        },
+      );
+      expect(problemOf(() => world.runWith(fail))).toBe(problem);
+      expect(world.tried).toEqual([]);
+      expect(world.person('ana')).toEqual(waiting('ana'));
+      expect(world.person('bea')).toEqual(waiting('bea'));
+      expect(world.run()).toEqual({ sent: 2 });
+    },
+  );
+
+  it('keeps recipients with a damaged entry waiting, and sends to all others', () => {
+    // More than 3 in a row, and more than one search finds.
+    const damaged = numbered(23);
+    const world = new World().addCampaign('one', [...damaged, 'x', 'y']);
+    world.addCampaign('two', ['z'], { confirmedAt: new Date('2026-01-06T09:00:00.000Z') });
+    for (const name of damaged) world.block(name, { bouncedAt: 'yesterday' });
+    for (let runs = 0; runs < 2; runs++) {
+      expect(problemOf(() => world.run())).toBe('damaged-record');
+      expect(world.sentTo()).toEqual(['x', 'y', 'z']);
+    }
+    expect(world.person(damaged[0]!)).toEqual(waiting(damaged[0]!));
+    world.expectConsistent();
+    // After somebody repaired them, she gets her email.
+    for (const name of damaged) world.store.remove(`suppressions/${name}`);
+    expect(world.run()).toEqual({ sent: 23 });
+    world.expectNobodyTwice();
+  });
+
+  it('leaves a campaign after 3 checks that Firestore refuses, with few reads', () => {
+    const world = new World().addCampaign('one', numbered(1400));
+    const checks: string[] = [];
+    const refuse: WatchSteps = ({ paths }, moment) => {
+      if (moment === 'after' || !paths[0]!.startsWith('customers/')) return;
+      checks.push(paths[0]!);
+      throw new JobError('refused-request');
+    };
+    expect(problemOf(() => world.runWith(refuse))).toBe('refused-request');
+    expect(checks).toHaveLength(3);
+    expect(world.tried).toEqual([]);
+  });
+
+  it.each([
+    [1, 0],
+    [1 - MILLISECOND, 1],
+  ])('when the check took %d minutes, it sends %i', (minutes, sent) => {
+    const world = new World().addCampaign('one', ['ana']);
+    const wait = once(
+      (step) => isCheckOf(step, 'ana'),
+      'after',
+      () => world.clock.advanceMinutes(minutes),
+    );
+    expect(world.runWith(wait)).toEqual({ sent });
+    expect(world.tried).toHaveLength(sent);
+  });
+
+  it('sends the email when she unsubscribes after the check, and it is the last one', () => {
+    const world = new World().addCampaign('one', ['ana']);
+    world.runWith(once(isStart, 'before', () => world.request('ana')));
+    expect(world.sentTo()).toEqual(['ana']);
+    expect(world.person('ana').status).toBe('sent');
+    world.addCampaign('two', ['ana']);
+    world.run();
+    expect(world.person('ana', 'two')).toMatchObject({ status: 'skipped', reason: 'unsubscribed' });
+    expect(world.sentTo()).toEqual(['ana']);
+  });
+
+  it('saves a reason for everybody who may not have the email', () => {
+    const world = new World().addCampaign('one', ['ana', 'bea', 'cleo', 'dora', 'emma']);
+    world.put('one', 'ana', { linkCode: '' });
+    world.problems['bea'] = [new FailedSendError()];
+    world.problems['cleo'] = [new Error('Nobody knows')];
+    world.problems['dora'] = [1, 2, 3].map(() => new TemporarySendError());
+    const sendingAt = new Date('2026-01-05T08:00:00.000Z');
+    world.put('one', 'emma', { status: 'sending', attempts: 1, sendingAt });
+    for (let runs = 0; runs < 3; runs++) world.run();
+    const result = world.store
+      .list('campaigns/one/recipients')
+      .map(({ firstName, status, reason }) => [firstName, status, reason]);
+    expect(result).toEqual([
+      ['ana', 'failed', 'cannot-be-built'],
+      ['bea', 'failed', 'refused-by-gmail'],
+      ['cleo', 'uncertain', 'unknown-answer'],
+      ['dora', 'failed', 'tried-3-times'],
+      ['emma', 'uncertain', 'run-stopped'],
+    ]);
+  });
+
+  it('AC-5: applies a request without a running campaign', () => {
+    const world = new World().addCampaign('one', ['ana'], { status: 'finished' });
+    world.request('ana');
+    const at = world.clock.now();
+    world.clock.advanceMinutes(10);
+    expect(world.run()).toEqual({ sent: 0 });
+    expect(world.store.data('suppressions/ana')).toEqual({
+      unsubscribedAt: at,
+      unsubscribedVia: 'link',
+    });
+    expect(world.store.data('unsubscribes/codeana')).toEqual({ at, applied: true });
+  });
+
+  it('sends to the others when one request cannot be applied', () => {
+    const world = new World().addCampaign('one', ['ana', 'bea']);
+    world.store.put('unsubscribeLinks/codeana', { customerIds: 'ana' });
+    world.request('ana');
+    expect(problemOf(() => world.run())).toBe('damaged-record');
+    expect(world.sentTo()).toEqual(['bea']);
+    expectSkipped(world, 'ana', 'unsubscribed');
+  });
+
+  it('sends nothing when the requests cannot be read', () => {
+    const world = new World().addCampaign('one', ['ana']);
+    const lose = once(
+      ({ paths }) => paths[0] === 'unsubscribes',
       'before',
       () => {
         throw new JobError('no-answer');
@@ -757,6 +1026,33 @@ describe('EC-027: a run that is interrupted at any place', () => {
     },
   );
 
+  it.each<[string, (world: World, name: string) => void, string]>([
+    ['presses "Unsubscribe"', (world, name) => world.request(name), 'unsubscribed'],
+    ['is unsubscribed by the owner', (world, name) => world.unsubscribe(name), 'unsubscribed'],
+    ['is marked as bounced', (world, name) => world.bounce(name), 'bounced'],
+    ['is deleted', (world, name) => world.remove(name), 'customer-gone'],
+  ])('EC-028: only the check decides when somebody %s there', (_name, change, reason) => {
+    const seen = new Set<string>();
+    for (const place of PLACES) {
+      for (const name of ['ana', 'bea']) {
+        const world = setUp();
+        runWith(
+          world,
+          actAt(place, () => change(world, name)),
+        );
+        expectGoodEnd(world);
+        const person = world.person(name);
+        // Ana gets an email only when she was still reachable at her check.
+        if (person.status === 'skipped') {
+          expect(person.reason).toBe(reason);
+          expect(world.sentTo()).not.toContain(name);
+        } else expect(person.status).toBe('sent');
+        seen.add(world.tooLate.includes(name) ? 'too late' : (person.status as string));
+      }
+    }
+    expect([...seen].sort()).toEqual(['sent', 'skipped', 'too late']);
+  });
+
   it('AC-4: nobody gets a second email when another run starts there and stops anywhere', () => {
     for (const place of PLACES) {
       for (const otherPlace of PLACES) {
@@ -796,6 +1092,16 @@ describe('EC-027: many problems at once', () => {
     return world;
   };
 
+  /** A customer or the owner does something that ends her emails. */
+  const blockSomebody = (world: World, random: () => number) => {
+    const name = NAMES[Math.floor(random() * NAMES.length)]!;
+    const kind = random();
+    if (kind < 0.5) world.request(name);
+    else if (kind < 0.7) world.bounce(name);
+    else if (kind < 0.85) world.unsubscribe(name);
+    else world.remove(name);
+  };
+
   /** One run in which steps fail, are slow, lose their answers, or meet other runs. */
   const runBadly = (world: World, random: () => number, depth = 0): void => {
     const startedAt = world.clock.now().getTime();
@@ -807,17 +1113,20 @@ describe('EC-027: many problems at once', () => {
       if (isGone) throw gone;
     };
     const meanwhile = () => {
+      if (random() < 0.03) blockSomebody(world, random);
       if (random() < 0.1) world.clock.advanceMinutes(random() * 7);
       if (depth < 3 && random() < 0.06) runBadly(world, random, depth + 1);
       live();
     };
-    const database = world.store.connect(({ kind }, moment) => {
+    const watch: WatchSteps = ({ kind }, moment) => {
       live();
-      for (const id of IDS) world.expectConsistent(id);
+      // Only a save can change the counts or a status.
+      if (kind === 'save') for (const id of IDS) world.expectConsistent(id);
       meanwhile();
       if (random() < 0.03) throw new JobError(kind === 'save' ? 'maybe-saved' : 'no-answer');
       if (moment === 'before' && random() < 0.02) throw new JobError('refused-request');
-    });
+      if (kind === 'read' && random() < 0.02) throw new JobError('damaged-record');
+    };
     const send = (message: EmailMessage) => {
       meanwhile();
       const chance = random();
@@ -829,7 +1138,7 @@ describe('EC-027: many problems at once', () => {
       if (chance > 0.95) throw new Error('Nobody knows');
     };
     try {
-      world.run(database, { send });
+      world.runWith(watch, send);
     } catch (error) {
       if (error !== gone && !(error instanceof JobError)) throw error;
     }
@@ -851,6 +1160,19 @@ describe('EC-027: many problems at once', () => {
       }
       const subjects = world.gmail.sent.map(({ subject }) => subject);
       expect(new Set(subjects).size, `start ${start}`).toBe(subjects.length);
+      // EC-028: nobody gets an email after a check that could already see that she is blocked.
+      expect(world.unchecked, `start ${start}`).toEqual([]);
+      if (world.tooLate.length > 0) seen.add('blocked after the check');
+      for (const name of NAMES) {
+        const request = world.store.data(`unsubscribes/code${name}`);
+        if (!request) continue;
+        // Every request is applied, with the first date, although runs stopped anywhere.
+        expect(request.applied, `start ${start}`).toBe(true);
+        const entry = world.store.data(`suppressions/${name}`)!;
+        expect(entry.unsubscribedAt, `start ${start}`).toBeInstanceOf(Date);
+        if (entry.unsubscribedVia === 'link') expect(entry.unsubscribedAt).toEqual(request.at);
+        seen.add(`${entry.unsubscribedVia as string}${entry.bouncedAt ? ' and bounced' : ''}`);
+      }
       for (const id of IDS) {
         world.expectConsistent(id);
         expect(world.campaign(id).status, `start ${start}`).toBe('finished');
@@ -861,11 +1183,17 @@ describe('EC-027: many problems at once', () => {
         }
       }
     }
-    // Whoever may have an email is never "failed", and "sent" is always true. All four really
-    // happen, so the problems above are not too rare to prove something.
+    // Whoever may have an email is never "failed" or "skipped", and "sent" is always true. All of
+    // these really happen, so the problems above are not too rare to prove something.
     expect([...seen].sort()).toEqual([
+      'blocked after the check',
       'failed, not accepted',
+      'link',
+      'link and bounced',
+      'owner',
+      'owner and bounced',
       'sent, accepted',
+      'skipped, not accepted',
       'uncertain, accepted',
       'uncertain, not accepted',
     ]);

@@ -47,7 +47,7 @@ export interface JobDatabase {
   find(query: RecordQuery): StoredRecord[];
   /**
    * Reads records in one call, in this order. Undefined means that there is certainly none. Fails
-   * when one of them has a value of an unknown kind.
+   * with "damaged-record" when one of them has a value of an unknown kind.
    */
   read(paths: string[]): (StoredRecord | undefined)[];
   /** Saves all changes in one step, or none of them. */

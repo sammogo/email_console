@@ -172,8 +172,6 @@ describe('read', () => {
     ['another record', [{ missing: `${ROOT}/campaigns/two` }]],
     ['a record of another project', [{ found: { ...ana, name: 'projects/other/x' } }]],
     ['a record without its time', [{ found: { ...ana, updateTime: undefined } }]],
-    ['a value of an unknown kind', [{ found: { ...ana, fields: { a: { newValue: 1 } } } }]],
-    ['a value without a kind', [{ found: { ...ana, fields: { a: {} } } }]],
   ])('EC-026: does not take %s for a missing record', (_name, body) => {
     const { apps, database } = setUp();
     apps.answer(body);
@@ -182,6 +180,17 @@ describe('read', () => {
         problem: 'damaged-answer',
         message: 'The answer of Firestore could not be understood.',
       }),
+    );
+  });
+
+  it.each<[string, object]>([
+    ['of an unknown kind', { newValue: 1 }],
+    ['without a kind', {}],
+  ])('EC-028: does not take a record with a value %s for a missing one', (_name, value) => {
+    const { apps, database } = setUp();
+    apps.answer([{ found: ana }, { found: { ...ana, fields: { a: value } } }]);
+    expect(() => database.read([ANA.path])).toThrow(
+      expect.objectContaining({ problem: 'damaged-record' }),
     );
   });
 

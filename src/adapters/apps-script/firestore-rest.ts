@@ -134,7 +134,11 @@ export class FirestoreRest implements JobDatabase {
       throw new JobError('damaged-answer');
     }
     const path = name.slice(this.#nameOf('').length);
-    return { path, updateTime, data: fromRestFields(fields) };
+    try {
+      return { path, updateTime, data: fromRestFields(fields) };
+    } catch {
+      throw new JobError('damaged-record');
+    }
   }
 }
 
@@ -165,13 +169,13 @@ function problemOf({ code }: Answer): JobProblem | undefined {
   return 'no-answer';
 }
 
-/** Reads the entries of an answer. Anything unexpected in it is a damaged answer. */
+/** Reads the entries of an answer. Anything unexpected outside of a record is a damaged answer. */
 function understand<Entry, Result>(answer: Answer, read: (entries: Entry[]) => Result): Result {
   const problem = problemOf(answer);
   if (problem) throw new JobError(problem);
   try {
     return read(answer.body as Entry[]);
-  } catch {
-    throw new JobError('damaged-answer');
+  } catch (error) {
+    throw error instanceof JobError ? error : new JobError('damaged-answer');
   }
 }

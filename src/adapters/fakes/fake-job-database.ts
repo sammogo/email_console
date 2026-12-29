@@ -45,6 +45,11 @@ export class FakeJobDatabase implements JobDatabase {
     this.#records.set(path, { path, updateTime, data: structuredClone(data) });
   }
 
+  /** Deletes a record, as only the panel can do. */
+  remove(path: string): void {
+    this.#records.delete(path);
+  }
+
   /** What is saved now, or undefined. */
   data(path: string): Record<string, unknown> | undefined {
     return structuredClone(this.#records.get(path)?.data);

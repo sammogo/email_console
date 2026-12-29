@@ -17,11 +17,15 @@ const PROBLEMS: [JobProblem, string][] = [
   ['refused-request', 'Firestore did not accept the request.'],
   ['no-answer', 'Firestore did not answer properly. A later run tries again.'],
   ['damaged-answer', 'The answer of Firestore could not be understood.'],
+  [
+    'damaged-record',
+    'A record of a customer is damaged. She gets no email until somebody repairs it.',
+  ],
   ['maybe-saved', 'The answer to a save was lost. The change may be saved or not.'],
   ['no-email-count', 'Gmail did not tell how many emails are left today.'],
   [
     'result-not-saved',
-    'A result could not be saved, because the campaign changed all the time. A later run continues.',
+    'A result could not be saved, because its records changed all the time. A later run continues.',
   ],
   ['damaged-campaign', 'A running campaign is damaged, so nothing is sent for it.'],
   [
