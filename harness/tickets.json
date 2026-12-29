@@ -607,7 +607,7 @@
     ]
   },
   "EC-025": {
-    "status": "qa",
+    "status": "done",
     "failures": 1,
     "ticketHash": "406a38e835c85b3a0e1163a2b7e514d8c7350e59e1d91beea9a606cf7a1b1dbe",
     "history": [
@@ -635,6 +635,11 @@
         "at": "2026-12-29T03:39:17.884Z",
         "status": "qa",
         "note": "Gates passed (quick) for code 8e05a0c9a3af."
+      },
+      {
+        "at": "2026-12-29T04:22:20.867Z",
+        "status": "done",
+        "note": "QA passed. Gates passed (full) for code f5fe5a772f8a."
       }
     ]
   },
