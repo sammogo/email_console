@@ -8,6 +8,7 @@ import {
   type TemplatePicture,
 } from '../modules/templates/pictures.ts';
 import { ErrorMessage } from './parts.tsx';
+import { pictureAddress } from './picture-address.ts';
 import type { Pictures } from './use-pictures.ts';
 
 const ALLOWED = 'Allowed are JPEG, PNG and WebP pictures that do not move.';
@@ -21,6 +22,8 @@ const PROBLEMS: Record<PictureRefusal | 'not-added', string> = {
     'This picture cannot be opened. It may be damaged, or in a format that only some phones use. Save it as JPEG and choose that file.',
   'no-description': 'The picture has no description. Write what it shows.',
   'long-description': `The description is too long. It can have up to ${MAX_DESCRIPTION} characters.`,
+  'field-in-description':
+    'The description cannot contain a field such as {{firstName}}. Use ordinary words.',
   'not-added':
     'Nothing was saved, because the new picture is not added yet. Press “Add picture” to use it, or “Do not add” to leave it out.',
 };
@@ -179,9 +182,6 @@ function PlaceField({ label, value, disabled, onChange }: PlaceProps) {
 }
 
 function Shown({ picture: { data, type, alt } }: { picture: TemplatePicture }) {
-  const address = useMemo(() => {
-    const letters = Array.from(data, (byte) => String.fromCharCode(byte));
-    return `data:${type};base64,${btoa(letters.join(''))}`;
-  }, [data, type]);
+  const address = useMemo(() => pictureAddress({ data, type }), [data, type]);
   return <img className="picture" src={address} alt={alt} />;
 }

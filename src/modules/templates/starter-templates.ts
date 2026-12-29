@@ -1,3 +1,4 @@
+import type { TemplatePicture } from './pictures.ts';
 import { EMPTY_TEMPLATE, type TemplateContent } from './templates.ts';
 
 export interface StarterTemplate {
@@ -85,9 +86,17 @@ export const STARTER_TEMPLATES: readonly StarterTemplate[] = [
  * Lists the parts such as "[product name]" that are still in what customers read, each once. Warn
  * about them before sending, but never block it, because the owner may want the brackets.
  */
-export function partsToReplace(content: TemplateContent): string[] {
+export function partsToReplace(
+  content: TemplateContent,
+  pictures: readonly Pick<TemplatePicture, 'alt'>[],
+): string[] {
   const { subject, heading, text, buttonLabel, fallbacks } = content;
-  const read = [subject, heading, text, buttonLabel, ...Object.values(fallbacks)].join('\n');
+  const descriptions = pictures.map(({ alt }) => alt);
+  const read = [
+    ...[subject, heading, text, buttonLabel],
+    ...descriptions,
+    ...Object.values(fallbacks),
+  ].join('\n');
   const parts = read.match(/\[[^[\]\r\n]+\]/g) ?? [];
   return [...new Set(parts.filter((part) => part.slice(1, -1).trim()))];
 }

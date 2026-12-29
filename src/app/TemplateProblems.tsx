@@ -27,7 +27,7 @@ export function TemplateProblems({ problems }: { problems: TemplateProblem[] }) 
   );
 }
 
-function explain(problem: TemplateProblem): string {
+export function explain(problem: TemplateProblem): string {
   switch (problem.kind) {
     case 'empty':
       return `The ${PLACES[problem.place]} is empty.`;
@@ -43,6 +43,8 @@ function explain(problem: TemplateProblem): string {
       return `Picture ${problem.picture} has no description.`;
     case 'long-description':
       return `The description of picture ${problem.picture} is too long. It can have up to ${MAX_DESCRIPTION} characters.`;
+    case 'field-in-description':
+      return `The description of picture ${problem.picture} cannot contain a field such as {{firstName}}. Use ordinary words.`;
     case 'no-button-address':
       return 'The button has a label but no address. Fill in both, or leave both empty.';
     case 'no-button-label':

@@ -1,4 +1,5 @@
 import type { BusinessDetails, MissingPart } from '../campaigns/business-details.ts';
+import { descriptionProblem } from '../templates/pictures.ts';
 import {
   buildEmail,
   type BuildEmailResult,
@@ -39,7 +40,8 @@ const TEXTS = { subject: '[Subject]', text: '[Text]' };
 export function previewEmail(parts: EmailParts): PreviewedEmail {
   const result = buildEmail(parts);
   const problems = result.status === 'refused' ? result.problems : [];
-  const start = { ...parts, customer: { ...parts.customer, linkCode: NO_CODE } };
+  const { pictures = [], customer } = parts;
+  const start = { ...parts, pictures, customer: { ...customer, linkCode: NO_CODE } };
   // repair() removes every problem, so this is never refused.
   const { email } = buildEmail(problems.reduce(repair, start)) as Extract<
     BuildEmailResult,
@@ -48,7 +50,7 @@ export function previewEmail(parts: EmailParts): PreviewedEmail {
   return { email: { ...email, html: withoutAddresses(email.html) }, problems };
 }
 
-function repair(parts: EmailParts, problem: EmailProblem): EmailParts {
+function repair(parts: Required<EmailParts>, problem: EmailProblem): Required<EmailParts> {
   const { template, customer, details } = parts;
   switch (problem.kind) {
     case 'incomplete-details':
@@ -60,6 +62,22 @@ function repair(parts: EmailParts, problem: EmailProblem): EmailParts {
       return { ...parts, template: { ...template, [problem.place]: TEXTS[problem.place] } };
     case 'invalid-button-address':
       return { ...parts, template: { ...template, buttonLabel: '', buttonUrl: '' } };
+    // Both repair every picture at once, because leaving one out changes the numbers of the others.
+    case 'missing-picture':
+      return { ...parts, pictures: parts.pictures.filter((picture) => picture?.data.length) };
+    case 'no-description':
+    case 'long-description':
+    case 'field-in-description':
+      return {
+        ...parts,
+        pictures: parts.pictures.map(
+          (picture) =>
+            picture && {
+              ...picture,
+              alt: descriptionProblem(picture.alt) ? '[Description]' : picture.alt,
+            },
+        ),
+      };
     case 'invalid-recipient':
       return { ...parts, customer: { ...customer, email: 'customer@example.com' } };
     case 'invalid-link-code':
