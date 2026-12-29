@@ -89,6 +89,13 @@ describe('readMailError', () => {
     'Sent, but: Service invoked too many times in a short time: email',
     'Service invoked too many times in a short time: emails',
     'The address had a problem. Invalid email: ana@example',
+    'Not certain.\nService invoked too many times for one day: email.',
+    'Service invoked too many times for one day: email.\nSent anyway.',
+    'Not certain.\nService invoked too many times in a short time: email',
+    'Not certain.\nInvalid email: ana@example',
+    // The patterns in Google's list, for another service.
+    'Service invoked too many times: Calendar.',
+    'Service invoked too many times in a short time: Calendar. Try Utilities.sleep(1000) between calls.',
     'Limit exceeded: Email Body Sizes',
     'Limit exceeded: Email Something New',
     // Google translates its messages.

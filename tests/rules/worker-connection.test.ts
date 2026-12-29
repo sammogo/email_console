@@ -108,6 +108,60 @@ describe('EC-026: the cloud job with the local Firestore', () => {
     expect(await stored('worker/state')).toEqual({ sentAt: [] });
   }, 60_000);
 
+  it('saves and reads back unusual values and names without a change', async () => {
+    const data = {
+      'a.b': 'dot',
+      'with "quotes" and 🌷': 'Élan "1" \\ \n 🌷',
+      negative: -3,
+      decimal: -0.1,
+      largest: Number.MAX_SAFE_INTEGER,
+      larger: 1e21,
+      nothing: null,
+      noList: [],
+      noFields: {},
+      time: CONFIRMED.toDate(),
+      nested: { 'c.d': [{ e: false }, '', 0] },
+    };
+    const { database } = connect();
+    const create = { path: 'worker/state', updateTime: undefined, data };
+    expect(database.save([create]).status).toBe('saved');
+    const [record] = database.read(['worker/state']);
+    expect(record!.data).toEqual(data);
+    expect(await stored('worker/state')).toEqual({ ...data, time: CONFIRMED });
+    // A change without fields must not empty the record.
+    expect(database.save([{ ...record!, data: {} }]).status).toBe('saved');
+    expect(await stored('worker/state')).toEqual({ ...data, time: CONFIRMED });
+  }, 60_000);
+
+  it('saves nothing when Firestore refuses one of the changes', async () => {
+    await put(ANA, ana);
+    const { database, answers } = connect();
+    const [recipient] = database.read([ANA]);
+    const save = () =>
+      database.save([
+        { ...recipient!, data: { status: 'sending' } },
+        // This is the path of a collection, not of a record.
+        { path: 'worker', updateTime: undefined, data: { status: 'new' } },
+      ]);
+    expect(save).toThrow(expect.objectContaining({ problem: 'refused-request' }));
+    expect(answers.at(-1)).toEqual({ code: 400, status: 'INVALID_ARGUMENT' });
+    expect(await stored(ANA)).toEqual(ana);
+  }, 60_000);
+
+  it('AC-2: compares the time to the microsecond', async () => {
+    await put(ANA, ana);
+    const { database } = connect();
+    const { updateTime } = database.read([ANA])[0]!;
+    // Zeros at the end can be missing.
+    const [second, fraction = ''] = updateTime.slice(0, -1).split('.');
+    const microseconds = Number(fraction.padEnd(6, '0'));
+    const earlier = `${second}.${String(microseconds - 1).padStart(6, '0')}Z`;
+    const change = { path: ANA, data: { status: 'sending' } };
+    expect(database.save([{ ...change, updateTime: earlier }])).toEqual({ status: 'changed' });
+    expect(await stored(ANA)).toEqual(ana);
+    expect(database.save([{ ...change, updateTime }]).status).toBe('saved');
+  }, 60_000);
+
   it('AC-2: saves nothing when one of the records was changed meanwhile', async () => {
     await put('campaigns/one', campaign);
     await put(ANA, ana);

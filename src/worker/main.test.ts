@@ -46,6 +46,48 @@ describe('runQueue', () => {
     expect(apps.emails).toEqual([]);
   });
 
+  it.each([true, false])(
+    'EC-026, AC-3: does not wait for the lock, and releases only its own (busy: %s)',
+    (busy) => {
+      const apps = new FakeAppsScript();
+      const calls: string[] = [];
+      apps.LockService.getScriptLock = () => ({
+        tryLock: (milliseconds?: number) => {
+          calls.push(`try for ${milliseconds} ms`);
+          return !busy;
+        },
+        releaseLock: () => {
+          calls.push('release');
+        },
+      });
+      expect(runQueue(apps)).toEqual({ sent: 0 });
+      expect(calls).toEqual(busy ? ['try for 0 ms'] : ['try for 0 ms', 'release']);
+      expect(apps.requests).toHaveLength(busy ? 0 : 1);
+    },
+  );
+
+  it.each<{ value: unknown }>([
+    { value: { message: SECRET } },
+    { value: SECRET },
+    { value: null },
+    { value: undefined },
+  ])('EC-026, AC-6: repeats nothing of a thrown value that is no error (%#)', ({ value }) => {
+    const apps = new FakeAppsScript();
+    apps.PropertiesService.getScriptProperties = () => {
+      throw value;
+    };
+    let thrown: unknown;
+    try {
+      runQueue(apps);
+    } catch (error) {
+      thrown = error;
+    }
+    expect(String(thrown)).toBe('Error: The job stopped because of an unexpected problem.');
+    expect((thrown as Error).stack).not.toMatch(/Ana Example|ana@example|made-up-token/);
+    expect(Object.getOwnPropertyNames(thrown)).not.toContain('cause');
+    expect(apps.isLocked).toBe(false);
+  });
+
   it('EC-026: holds the lock while it works, and releases it after a crash', () => {
     const apps = new FakeAppsScript();
     const locks: boolean[] = [];
