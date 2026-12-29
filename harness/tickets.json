@@ -957,7 +957,7 @@
     ]
   },
   "EC-030": {
-    "status": "qa",
+    "status": "done",
     "failures": 1,
     "ticketHash": "092fdb3eb01e8a7600a5d3ef6ef02838d54434702c9a910161b4f9b89fa8cbd0",
     "history": [
@@ -985,6 +985,11 @@
         "at": "2026-12-29T17:20:24.504Z",
         "status": "qa",
         "note": "Gates passed (quick) for code 6bd28876dde9."
+      },
+      {
+        "at": "2026-12-29T18:23:47.663Z",
+        "status": "done",
+        "note": "QA passed. Gates passed (full) for code 6bd28876dde9."
       }
     ]
   },
