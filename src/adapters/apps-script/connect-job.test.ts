@@ -78,10 +78,11 @@ describe('connectJob', () => {
 
 describe('appsScript', () => {
   it('EC-026: takes the services of Google', () => {
-    const { UrlFetchApp, ScriptApp, LockService, PropertiesService, MailApp, Utilities } =
-      new FakeAppsScript();
+    const apps = new FakeAppsScript();
+    const { UrlFetchApp, ScriptApp, LockService, PropertiesService, MailApp } = apps;
+    const { Session, Utilities } = apps;
     const services = {
-      ...{ UrlFetchApp, ScriptApp, LockService, PropertiesService, MailApp, Utilities },
+      ...{ UrlFetchApp, ScriptApp, LockService, PropertiesService, MailApp, Session, Utilities },
     };
     for (const [name, service] of Object.entries(services)) vi.stubGlobal(name, service);
     expect(appsScript()).toEqual(services);

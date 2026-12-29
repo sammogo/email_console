@@ -45,11 +45,11 @@ const customer = (name: string) => ({
 const waiting = (name: string) => ({ ...customer(name), status: 'waiting', attempts: 0 });
 const numbered = (count: number) => Array.from({ length: count }, (_, index) => `c${1000 + index}`);
 const NOTHING: WatchSteps = () => {};
+/** The account that all runs here belong to, and that the owner chose. */
+const ACCOUNT = { id: 'shop-id', email: 'shop@example.com' };
 /** The check before an email. Finding out whom a request concerns also reads customers. */
 const isCheck = ({ kind, paths }: DatabaseStep) =>
-  kind === 'read' &&
-  paths[0]!.startsWith('customers/') &&
-  paths.at(-1)!.startsWith('unsubscribes/');
+  kind === 'read' && paths[0]!.startsWith('customers/') && paths.at(-1) === 'settings/sender';
 
 /** One database, one Gmail and one clock, which any number of runs share. */
 class World {
@@ -75,6 +75,7 @@ class World {
   constructor(dailyLimit = 10_000, hasState = true) {
     this.gmail = new FakeGmail(this.clock, dailyLimit);
     this.setLimit(400);
+    this.store.put('settings/sender', { senderId: ACCOUNT.id });
     if (hasState) this.setSentAt([]);
   }
 
@@ -212,7 +213,8 @@ class World {
         send(message);
       },
     };
-    const result = sendQueue({ database, gmail, clock: this.clock, siteAddress: SITE });
+    const services = { database, gmail, clock: this.clock, siteAddress: SITE, account: ACCOUNT };
+    const result = sendQueue(services);
     expect(this.unchecked).toEqual([]);
     return result;
   }
@@ -283,6 +285,7 @@ describe('EC-027: sending a campaign', () => {
       status: 'sent',
       attempts: 1,
       sendingAt: world.clock.now(),
+      senderId: 'shop-id',
     });
     expect(world.statuses()).toEqual(['sent', 'sent', 'sent']);
     expect(world.campaign()).toEqual({
@@ -483,11 +486,11 @@ describe('EC-027: sending a campaign', () => {
 });
 
 describe('EC-027: the queue', () => {
-  it('reads two documents when there is nothing to do', () => {
+  it('reads 3 documents when there is nothing to do', () => {
     const world = new World();
     expect(world.run()).toEqual({ sent: 0 });
-    // It looks for requests and for running campaigns.
-    expect([world.store.reads, world.store.writes]).toEqual([2, 0]);
+    // It looks for requests and for running campaigns, and reports its account (EC-043).
+    expect([world.store.reads, world.store.writes]).toEqual([3, 1]);
   });
 
   it('sends the oldest confirmed campaign first, and only running ones', () => {
@@ -564,20 +567,21 @@ describe('EC-027: the queue', () => {
   it('reads and writes little for 100 emails of a campaign with 1,400 recipients', () => {
     const world = new World(100).addCampaign('one', numbered(1400));
     expect(world.run()).toEqual({ sent: 100 });
-    // No request, the campaign, nobody who is "sending", the limit with its state, 6 searches for 20
-    // who wait, and for each email 1 to look for new requests and 3 for the check.
-    expect(world.store.reads).toBe(1 + 1 + 1 + 2 + 6 * 20 + 4 * 101);
-    // 4 for each email. For the one that Gmail refused, 2 to start and 2 to undo it.
-    expect(world.store.writes).toBe(4 * 100 + 4);
+    // No request, the campaign, nobody who is "sending", the limit with its state and the chosen
+    // account, 6 searches for 20 who wait, for each email 1 to look for new requests and 4 for the
+    // check, and the report.
+    expect(world.store.reads).toBe(1 + 1 + 1 + 3 + 6 * 20 + 5 * 101 + 1);
+    // 4 for each email. For the one that Gmail refused, 2 to start and 2 to undo it. The report.
+    expect(world.store.writes).toBe(4 * 100 + 4 + 1);
   });
 
   it('does not search again after a search that found everybody', () => {
     const world = new World().addCampaign('one', numbered(20));
     world.run();
-    expect(world.store.reads).toBe(5 + 20 + 4 * 20 + 1);
+    expect(world.store.reads).toBe(7 + 20 + 5 * 20 + 1);
     const smaller = new World().addCampaign('one', numbered(19));
     smaller.run();
-    expect(smaller.store.reads).toBe(5 + 19 + 4 * 19);
+    expect(smaller.store.reads).toBe(7 + 19 + 5 * 19);
   });
 });
 
@@ -707,9 +711,10 @@ describe('EC-027: damaged data', () => {
     const starts = refuseStarts(world, (path) => path.startsWith('campaigns/one/'));
     expect(starts).toEqual([...names.slice(0, 3), 'bea']);
     expect(world.sentTo()).toEqual(['bea']);
-    // No request, 2 campaigns, nobody who is "sending" in both, the limit with its state, one search
-    // for 20 who wait, Bea, and 4 checks, each with a look for new requests.
-    expect(world.store.reads).toBe(1 + 2 + 2 + 2 + 20 + 1 + 4 * 4);
+    // No request, 2 campaigns, nobody who is "sending" in both, the limit with its state and the
+    // chosen account, one search for 20 who wait, Bea, 4 checks, each with a look for new requests,
+    // and the report.
+    expect(world.store.reads).toBe(1 + 2 + 2 + 3 + 20 + 1 + 4 * 5 + 1);
     world.expectConsistent('one');
     world.expectConsistent('two');
   });
@@ -720,7 +725,7 @@ describe('EC-027: damaged data', () => {
     const refused = names.slice(17, 20);
     const starts = refuseStarts(world, (path) => refused.some((name) => path.endsWith(name)));
     expect(starts).toEqual(names.slice(0, 20));
-    expect(world.store.reads).toBe(5 + 20 + 4 * 20);
+    expect(world.store.reads).toBe(7 + 20 + 5 * 20);
   });
 
   it('counts only refusals in a row, and separately for each campaign', () => {
@@ -1170,11 +1175,14 @@ describe('EC-028, EC-029: checks together with the daily limit', () => {
     expect(world.store.data('unsubscribes/codebea')!.applied).toBe(true);
     expect(world.store.data('suppressions/bea')).toBeDefined();
     expect(steps.filter(isCheck)).toEqual([]);
-    // The last 3 steps look for campaigns, for who is "sending", and for the limit.
-    expect(steps.slice(-3).map(({ kind, paths }) => [kind, ...paths])).toEqual([
+    // The last 5 steps look for campaigns, for who is "sending", and for the limit, and report the
+    // account.
+    expect(steps.slice(-5).map(({ kind, paths }) => [kind, ...paths])).toEqual([
       ['find', 'campaigns'],
       ['find', 'campaigns/one/recipients'],
-      ['read', 'settings/sending', 'worker/state'],
+      ['read', 'settings/sending', 'worker/state', 'settings/sender'],
+      ['read', 'senders/shop-id'],
+      ['save', 'senders/shop-id'],
     ]);
     expect(world.person('bea')).toEqual(waiting('bea'));
   });
@@ -1225,8 +1233,8 @@ describe('EC-029: the daily limit', () => {
     expect(world.mostInOneDay()).toBe(100);
     // 250 emails with their checks, and 432 runs of which most find the limit reached. Free are
     // 150,000 and 60,000.
-    expect(world.store.reads).toBeLessThan(3500);
-    expect(world.store.writes).toBe(4 * 250);
+    expect(world.store.reads).toBeLessThan(5000);
+    expect(world.store.writes).toBe(4 * 250 + 432);
   });
 
   it('AC-2: continues exactly 24 hours after the first email', () => {
@@ -1324,21 +1332,21 @@ describe('EC-029: the daily limit', () => {
     expect(world.sentAt()).toHaveLength(1);
   });
 
-  it('AC-7: reads two documents for an empty queue, and does not ask Gmail', () => {
+  it('AC-7: reads 3 documents for an empty queue, and asks Gmail only for the report', () => {
     const world = new World().addCampaign('one', ['ana'], { status: 'finished' });
-    world.emailsLeft = () => {
-      throw new Error('Nobody should ask.');
-    };
+    let asked = 0;
+    world.emailsLeft = () => (asked += 1);
     expect(world.run()).toEqual({ sent: 0 });
-    expect([world.store.reads, world.store.writes]).toEqual([2, 0]);
+    expect([world.store.reads, world.store.writes]).toEqual([3, 1]);
+    expect(asked).toBe(1);
   });
 
-  it('reads 5 documents and writes nothing at the limit, without searching who waits', () => {
+  it('reads 7 documents and writes only its report at the limit, without searching who waits', () => {
     const world = new World().setLimit(3).addCampaign('one', numbered(50));
     world.run();
     const { reads, writes } = world.store;
     expect(world.run()).toEqual({ sent: 0 });
-    expect([world.store.reads - reads, world.store.writes - writes]).toEqual([5, 0]);
+    expect([world.store.reads - reads, world.store.writes - writes]).toEqual([7, 1]);
   });
 
   it('counts an attempt that failed', () => {
@@ -1555,18 +1563,22 @@ describe('EC-027: a run that is interrupted at any place', () => {
     expect([...seen].sort()).toEqual(['sent', 'skipped', 'too late']);
   });
 
-  it('AC-4: nobody gets a second email when another run starts there and stops anywhere', () => {
-    for (const place of PLACES) {
-      for (const otherPlace of PLACES) {
-        const world = setUp();
-        runWith(
-          world,
-          actAt(place, () => runWith(world, stopAt(otherPlace))),
-        );
-        expectGoodEnd(world);
+  // These are 4 tests, because one takes long on a busy computer. Together they do all places.
+  it.each([0, 1, 2, 3])(
+    'AC-4: nobody gets a second email when another run starts there and stops anywhere (part %i)',
+    (part) => {
+      for (const place of PLACES.filter((one) => one % 4 === part)) {
+        for (const otherPlace of PLACES) {
+          const world = setUp();
+          runWith(
+            world,
+            actAt(place, () => runWith(world, stopAt(otherPlace))),
+          );
+          expectGoodEnd(world);
+        }
       }
-    }
-  });
+    },
+  );
 });
 
 /** Always gives the same numbers for the same start, so that a failure can be repeated. */

@@ -4,12 +4,14 @@ import { FakeJobDatabase, type WatchSteps } from '../../adapters/fakes/fake-job-
 import { newCounts } from '../campaigns/counts.ts';
 import type { StoredRecord } from './job-database.ts';
 import { JobError, type JobProblem } from './job-problem.ts';
+import type { OwnAccount } from './own-account.ts';
 import { SendLimit, START_TRIES } from './send-limit.ts';
 
 const DAY = 24 * 60;
 const MILLISECOND = 1 / 60_000;
 const ANA = 'campaigns/one/recipients/ana';
 const BEA = 'campaigns/one/recipients/bea';
+const SHOP = { id: 'shop-id', email: 'shop@example.com' };
 
 /** `limit` and `sentAt` are saved as they are, and left out when they are undefined. */
 const setUp = (limit?: unknown, sentAt?: unknown) => {
@@ -18,10 +20,17 @@ const setUp = (limit?: unknown, sentAt?: unknown) => {
   if (limit !== undefined) store.put('settings/sending', { dailyLimit: limit });
   if (sentAt !== undefined) store.put('worker/state', { sentAt });
   for (const path of [ANA, BEA]) store.put(path, { status: 'waiting' });
+  const choose = (senderId: unknown) => store.put('settings/sender', { senderId });
+  choose(SHOP.id);
   const asked: number[] = [];
   /** A run of its own, for which Gmail tells how many emails are left. */
-  const connect = (emailsLeft: () => number = () => 1000, watch: WatchSteps = () => {}) =>
+  const connect = (
+    emailsLeft: () => number = () => 1000,
+    watch: WatchSteps = () => {},
+    account: OwnAccount | undefined = SHOP,
+  ) =>
     new SendLimit({
+      account,
       database: store.connect(watch),
       gmail: {
         emailsLeft: () => {
@@ -39,7 +48,7 @@ const setUp = (limit?: unknown, sentAt?: unknown) => {
   const record = (path: string): StoredRecord => store.read([path])[0]!;
   const sentTimes = () => store.data('worker/state')?.['sentAt'];
   const at = (minutes: number) => new Date(clock.now().getTime() + minutes * 60_000);
-  return { clock, store, asked, connect, open, record, sentTimes, at };
+  return { clock, store, choose, asked, connect, open, record, sentTimes, at };
 };
 type World = ReturnType<typeof setUp>;
 
@@ -97,17 +106,17 @@ describe('EC-029: how many emails may be sent', () => {
     expect(placesLeft(setUp(100, []), () => left)).toBe(expected);
   });
 
-  it('AC-4: asks Gmail once in a run, after reading 2 records', () => {
+  it('AC-4: asks Gmail once in a run, after reading 3 records', () => {
     const world = setUp(3, []);
     expect(placesLeft(world)).toBe(3);
-    expect(world.asked).toEqual([2]);
+    expect(world.asked).toEqual([3]);
   });
 
   it('does not ask Gmail when the own limit is reached', () => {
     const world = setUp(3, times(3));
     expect(world.open().isReached()).toBe(true);
     expect(world.asked).toEqual([]);
-    expect([world.store.reads, world.store.writes]).toEqual([2, 0]);
+    expect([world.store.reads, world.store.writes]).toEqual([3, 0]);
   });
 
   it('may send nothing before it is opened', () => {
@@ -242,7 +251,8 @@ describe('EC-029: two copies of the job', () => {
     const bea = world.record(BEA);
     const { reads } = world.store;
     expect(two.start(bea, {}).status).toBe('started');
-    expect(world.store.reads).toBe(reads + 3);
+    // The limit, its state, the chosen account and the recipient.
+    expect(world.store.reads).toBe(reads + 4);
     expect(world.sentTimes()).toEqual([...times(1, 6), world.at(6)]);
   });
 
@@ -311,6 +321,46 @@ describe('EC-029: two copies of the job', () => {
   });
 });
 
+describe('EC-043: the chosen account', () => {
+  it.each<[string, unknown, OwnAccount | undefined]>([
+    ['another account is chosen', 'other-id', SHOP],
+    ['the choice is damaged', undefined, SHOP],
+    ['the own address is unknown', 'shop-id', undefined],
+    ['the own address is unknown and the choice is damaged', undefined, undefined],
+  ])('AC-2: has no place, asks nobody and saves nothing when %s', (_name, choice, account) => {
+    // Neither the damaged limit nor the missing state is the business of this copy.
+    const world = setUp('damaged');
+    world.store.put('settings/sender', choice === undefined ? {} : { senderId: choice });
+    const { gmail, clock, database } = {
+      gmail: { emailsLeft: () => world.asked.push(0) },
+      clock: world.clock,
+      database: world.store,
+    };
+    const run = new SendLimit({ gmail, clock, database, account });
+    run.open();
+    expect(run.isReached()).toBe(true);
+    expect(run.start(world.record(ANA), {})).toEqual({ status: 'not-started' });
+    expect(world.asked).toEqual([]);
+    expect(world.store.writes).toBe(0);
+  });
+
+  it('AC-3: starts nothing when the choice changed before a save that was refused', () => {
+    const world = setUp(5, []);
+    const [one, two] = [
+      world.open(),
+      world.open(undefined, undefined, { id: 'other-id', email: 'other@example.com' }),
+    ];
+    // The other account was not chosen when its run began.
+    expect(two.isReached()).toBe(true);
+    world.choose('other-id');
+    world.store.put('worker/state', { sentAt: times(1) });
+    expect(one.start(world.record(ANA), { status: 'sending' })).toEqual({ status: 'not-started' });
+    expect(one.isReached()).toBe(true);
+    expect(world.store.data(ANA)).toEqual({ status: 'waiting' });
+    expect(world.sentTimes()).toEqual(times(1));
+  });
+});
+
 describe('EC-029: a missing or damaged state', () => {
   const addCampaign = ({ store }: World, status: string, counts: unknown = newCounts(2)) =>
     store.put('campaigns/one', { status, counts });
@@ -320,11 +370,12 @@ describe('EC-029: a missing or damaged state', () => {
     addCampaign(world, 'running', { ...newCounts(3), skipped: 1 });
     const limit = world.open();
     expect(world.sentTimes()).toEqual([]);
-    // The setting, the state, the finished and the running campaigns, and who is "sending".
-    expect([world.store.reads, world.store.writes]).toEqual([5, 1]);
+    // The setting, the state, the chosen account, the finished and the running campaigns, and who is
+    // "sending".
+    expect([world.store.reads, world.store.writes]).toEqual([6, 1]);
     expect(limit.start(world.record(ANA), {}).status).toBe('started');
     // It did not have to read again.
-    expect(world.store.reads).toBe(6);
+    expect(world.store.reads).toBe(7);
     expect(world.sentTimes()).toEqual([world.at(6)]);
   });
 

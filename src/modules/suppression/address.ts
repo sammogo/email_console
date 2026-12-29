@@ -13,6 +13,11 @@ export const cleanAddress = (typed: string): string => typed.trim().toLowerCase(
 export const isValidAddress = (address: string): boolean =>
   address.length <= MAX_LENGTH && ADDRESS.test(address);
 
-/** One address always has the same ID, so it cannot belong to two customers. */
-export const customerId = (address: string, sha256: Sha256): Promise<string> =>
-  sha256(cleanAddress(address));
+/**
+ * One address always has the same ID, so it cannot belong to two customers. The cloud job calculates
+ * SHA-256 without promises, and then the ID comes at once.
+ */
+export const customerId = <Id extends string | Promise<string>>(
+  address: string,
+  sha256: (text: string) => Id,
+): Id => sha256(cleanAddress(address));

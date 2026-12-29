@@ -16,6 +16,8 @@ const MESSAGES = {
   'damaged-record':
     'A record of a customer is damaged. She gets no email until somebody repairs it.',
   'maybe-saved': 'The answer to a save was lost. The change may be saved or not.',
+  'no-own-address':
+    'This copy of the job could not read the address of its Gmail account, so it sends nothing.',
   'no-email-count': 'Gmail did not tell how many emails are left today.',
   'damaged-limit':
     'The saved daily limit is damaged, so nothing is sent. Save the limit again in the settings.',

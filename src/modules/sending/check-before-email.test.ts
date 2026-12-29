@@ -8,13 +8,21 @@ const AT = new Date('2026-01-05T08:00:00.000Z');
 const ana = { email: 'ana@example.com', linkCode: 'code1' };
 const UNSUBSCRIBED = { unsubscribedAt: AT, unsubscribedVia: 'owner' };
 const BOUNCED = { bouncedAt: AT };
+const SHOP = { id: 'shop-id', email: 'shop@example.com' };
+/** Null when there is none. */
+interface Choice {
+  choice?: object | null;
+  account?: typeof SHOP | null;
+}
 
 /** Only what is given is saved. */
 const check = (
   saved: { customer?: object; entry?: object; request?: object },
   email = ana.email,
+  { choice = { senderId: SHOP.id }, account = SHOP }: Choice = {},
 ) => {
   const store = new FakeJobDatabase(new FakeClock());
+  if (choice) store.put('settings/sender', { ...choice });
   if (saved.customer) store.put('customers/ana-id', { ...saved.customer });
   if (saved.entry) store.put('suppressions/ana-id', { ...saved.entry });
   if (saved.request) store.put('unsubscribes/code1', { ...saved.request });
@@ -24,14 +32,35 @@ const check = (
   });
   const recipient = { path: 'campaigns/one/recipients/ana-id' };
   try {
-    return checkBeforeEmail(database, recipient, { ...ana, email });
+    const services = { database, account: account ?? undefined };
+    return checkBeforeEmail(services, recipient, { ...ana, email });
   } finally {
     // One call, so that all answers are from the same moment.
-    const paths = ['customers/ana-id', 'suppressions/ana-id', 'unsubscribes/code1'];
+    const paths = [
+      ...['customers/ana-id', 'suppressions/ana-id', 'unsubscribes/code1'],
+      'settings/sender',
+    ];
     expect(steps).toEqual([{ kind: 'read', paths, changes: [] }]);
   }
 };
 const blocked = (reason: string) => ({ status: 'blocked', reason });
+
+describe('EC-043 AC-2, AC-3: the check of the chosen account', () => {
+  it.each<[string, Choice]>([
+    ['no account is chosen', { choice: null }],
+    ['the choice is damaged', { choice: {} }],
+    ['another account is chosen', { choice: { senderId: 'other-id' } }],
+    ['the address is saved instead of the ID', { choice: { senderId: SHOP.email } }],
+    ['the own address is unknown', { account: null }],
+    ['the own address is unknown and no account is chosen', { choice: null, account: null }],
+    ['the own address is unknown and the choice is damaged', { choice: {}, account: null }],
+  ])('allows nobody when %s, and decides nothing about her', (_name, choice) => {
+    const notChosen = { status: 'not-chosen' };
+    expect(check({ customer: ana }, ana.email, choice)).toEqual(notChosen);
+    expect(check({ customer: ana, entry: BOUNCED }, ana.email, choice)).toEqual(notChosen);
+    expect(check({ entry: {} }, ana.email, choice)).toEqual(notChosen);
+  });
+});
 
 describe('EC-028: the check before an email', () => {
   it.each([ana.email, ' Ana@Example.com '])('lets a customer without a block pass', (email) => {

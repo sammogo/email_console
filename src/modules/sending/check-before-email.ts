@@ -5,24 +5,32 @@ import type { EmailParts } from './build-email.ts';
 import type { JobDatabase, StoredRecord } from './job-database.ts';
 import { JobError } from './job-problem.ts';
 import type { SkippedReason } from './outcome-reason.ts';
+import { CHOICE, isChosen, type OwnAccount } from './own-account.ts';
 
-export type EmailCheck = { status: 'may-receive' } | { status: 'blocked'; reason: SkippedReason };
+export type EmailCheck =
+  | { status: 'may-receive' }
+  | { status: 'blocked'; reason: SkippedReason }
+  /** This copy of the job may not send to anybody, which says nothing about her. */
+  | { status: 'not-chosen' };
 
 /**
  * Reads everything in one call, so that no time passes between the answers. Fails when anything is
  * unclear, and then she must not get an email. Needs a link code that buildEmail() accepts.
  */
 export function checkBeforeEmail(
-  database: JobDatabase,
+  { database, account }: { database: JobDatabase; account: OwnAccount | undefined },
   { path }: Pick<StoredRecord, 'path'>,
   { email, linkCode }: Pick<EmailParts['customer'], 'email' | 'linkCode'>,
 ): EmailCheck {
   const id = path.slice(path.lastIndexOf('/') + 1);
-  const [customer, entry, request] = database.read([
+  const [customer, entry, request, choice] = database.read([
     `customers/${id}`,
     `suppressions/${id}`,
     `unsubscribes/${linkCode}`,
+    CHOICE,
   ]);
+  // This comes first, because the chosen account decides about her.
+  if (!isChosen(choice, account)) return { status: 'not-chosen' };
   const { mayReceive, reasons } = checkRecipient(
     cleanAddress(email),
     entry && readEntry(entry.data),
