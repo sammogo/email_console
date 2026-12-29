@@ -1659,20 +1659,23 @@ describe('EC-027: many problems at once', () => {
     else world.readd(name);
   };
 
-  /** One run in which steps fail, are slow, lose their answers, or meet other runs. */
-  const runBadly = (world: World, random: () => number, depth = 0): void => {
+  /**
+   * One run in which steps fail, are slow, lose their answers, or meet other runs. With `harm` 2,
+   * these problems are twice as likely, so more of them come together and fewer runs reach Gmail.
+   */
+  const runBadly = (world: World, random: () => number, harm = 1, depth = 0): void => {
     const startedAt = world.clock.now().getTime();
     const gone = new Error('The program is gone.');
     let isGone = false;
     const live = () => {
       // Google stops a run after 6 minutes.
-      isGone ||= world.clock.now().getTime() - startedAt > 6 * 60_000 || random() < 0.005;
+      isGone ||= world.clock.now().getTime() - startedAt > 6 * 60_000 || random() < 0.005 * harm;
       if (isGone) throw gone;
     };
     const meanwhile = () => {
       if (random() < 0.03) blockSomebody(world, random);
-      if (random() < 0.05) world.clock.advanceMinutes(random() * 7);
-      if (depth < 3 && random() < 0.06) runBadly(world, random, depth + 1);
+      if (random() < 0.05 * harm) world.clock.advanceMinutes(random() * 7);
+      if (depth < 3 && random() < 0.06) runBadly(world, random, harm, depth + 1);
       live();
     };
     const watch: WatchSteps = (step, moment) => {
@@ -1693,11 +1696,15 @@ describe('EC-027: many problems at once', () => {
       if (kind === 'save') for (const id of IDS) world.expectConsistent(id);
       meanwhile();
       // EC-032: rare enough that many runs still get as far as Gmail.
-      if (random() < 0.015) throw new JobError(kind === 'save' ? 'maybe-saved' : 'no-answer');
-      if (moment === 'before' && random() < 0.01) throw new JobError('refused-request');
+      if (random() < 0.015 * harm) {
+        throw new JobError(kind === 'save' ? 'maybe-saved' : 'no-answer');
+      }
+      if (moment === 'before' && random() < 0.01 * harm) throw new JobError('refused-request');
       // A link stays damaged, unlike here, and then nobody can know whom it concerns.
       const isLink = step.paths.some((path) => /^(unsubscribeLinks|movedAddresses)\//.test(path));
-      if (kind === 'read' && !isLink && random() < 0.01) throw new JobError('damaged-record');
+      if (kind === 'read' && !isLink && random() < 0.01 * harm) {
+        throw new JobError('damaged-record');
+      }
     };
     const send = (message: EmailMessage) => {
       meanwhile();
@@ -1760,17 +1767,21 @@ describe('EC-027: many problems at once', () => {
     }
   };
 
-  /** What happened in all 400 histories. They are 4 tests, because one takes long on a busy computer. */
+  /** What happened in all 800 histories. They are 8 tests, because one takes long on a busy computer. */
   const seenInAll = new Set<string>();
 
-  it.each([0, 100, 200, 300])(
-    'AC-3, AC-4, AC-7: nobody gets a second email or is forgotten, and the counts are right (from %i)',
-    (first) => {
+  it.each([
+    ...[0, 100, 200, 300].map((first) => ({ first, harm: 1 })),
+    // The rates before EC-032.
+    ...[0, 100, 200, 300].map((first) => ({ first, harm: 2 })),
+  ])(
+    'AC-3, AC-4, AC-7: nobody gets a second email or is forgotten, and the counts are right (from $first, harm $harm)',
+    ({ first, harm }) => {
       for (let start = first; start < first + 100; start++) {
         const random = randomFrom(start);
         const world = setUp(random);
         for (let runs = 0; runs < 4; runs++) {
-          runBadly(world, random);
+          runBadly(world, random, harm);
           world.clock.advanceMinutes(random() * 12);
         }
         // Then everything works again.
@@ -1783,7 +1794,7 @@ describe('EC-027: many problems at once', () => {
     },
   );
 
-  it('everything that can happen really happened in the 4 tests above', () => {
+  it('everything that can happen really happened in the 8 tests above', () => {
     // Whoever may have an email is never "failed" or "skipped", and "sent" is always true. All of
     // these really happen, so the problems above are not too rare to prove something.
     expect([...seenInAll].sort()).toEqual([
