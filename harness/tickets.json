@@ -723,7 +723,7 @@
     ]
   },
   "EC-040": {
-    "status": "approved",
+    "status": "qa",
     "failures": 0,
     "ticketHash": "61f40363649809475bd2c0daa39d7b686bf7fa63f113aa088597016019c7da58",
     "history": [
@@ -731,6 +731,16 @@
         "at": "2026-12-28T17:35:52.018Z",
         "status": "approved",
         "note": "Approved by the project owner."
+      },
+      {
+        "at": "2026-12-29T02:23:19.839Z",
+        "status": "in_progress",
+        "note": "Work started."
+      },
+      {
+        "at": "2026-12-29T02:40:39.988Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code 3efb3269c4f3."
       }
     ]
   },

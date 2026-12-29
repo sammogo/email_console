@@ -149,6 +149,13 @@ dd {
   opacity: 0.6;
 }
 
+.picture {
+  display: block;
+  max-width: 100%;
+  max-height: 12rem;
+  margin: 0.75rem 0;
+}
+
 .error {
   padding: 0.75rem;
   border-left: 4px solid #b00020;

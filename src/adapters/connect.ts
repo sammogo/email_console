@@ -6,6 +6,7 @@ import type { ImportStore } from '../modules/contacts/import-customers.ts';
 import type { GroupServices } from '../modules/groups/groups.ts';
 import type { SuppressionServices } from '../modules/suppression/do-not-send.ts';
 import type { TemplateServices } from '../modules/templates/templates.ts';
+import { browserPictures } from './browser-pictures.ts';
 import { connectHosted } from './connect-hosted.ts';
 import { FirebaseAccess } from './firebase-access.ts';
 import { FirebaseBusiness } from './firebase-business.ts';
@@ -37,6 +38,7 @@ export async function connect(): Promise<Services> {
     groups: new FirebaseGroups(connection.firestore),
     suppressions: new FirebaseSuppressions(connection.firestore),
     templates: new FirebaseTemplates(connection.firestore),
+    pictures: browserPictures,
     clock: systemClock,
     sha256,
     randomBytes,

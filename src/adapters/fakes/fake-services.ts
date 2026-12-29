@@ -5,6 +5,7 @@ import { FakeBusiness } from './fake-business.ts';
 import { FakeClock } from './fake-clock.ts';
 import { FakeCustomers } from './fake-customers.ts';
 import { FakeGroups } from './fake-groups.ts';
+import { FakePictures } from './fake-pictures.ts';
 import { FakeSuppressions } from './fake-suppressions.ts';
 import { FakeTemplates } from './fake-templates.ts';
 
@@ -20,6 +21,7 @@ export function fakeServices(access = new FakeAccess(['owner@example.com'])) {
     groups,
     suppressions,
     templates: new FakeTemplates(),
+    pictures: new FakePictures(),
     clock: new FakeClock(),
     sha256: (text: string) => Promise.resolve(createHash('sha256').update(text).digest('hex')),
     randomBytes: (count: number) => {
