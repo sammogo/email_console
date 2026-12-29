@@ -52,6 +52,19 @@ it.each([
   expect(getDocFromServer).toHaveBeenCalledExactlyOnceWith('settings/sender');
 });
 
+it('EC-037 AC-5: reads one account alone', async () => {
+  const data = {
+    email: 'ana@example.com',
+    lastRunAt: Timestamp.fromDate(lastRunAt),
+    emailsLeft: 2,
+  };
+  vi.mocked(getDocFromServer).mockResolvedValueOnce({ data: () => data } as never);
+  expect(await store.get('one')).toEqual({ id: 'one', ...data, lastRunAt });
+  expect(getDocFromServer).toHaveBeenCalledExactlyOnceWith('senders/one');
+  vi.mocked(getDocFromServer).mockResolvedValueOnce({ data: () => undefined } as never);
+  expect(await store.get('two')).toBeUndefined();
+});
+
 /** Gives this to the last watcher, as a live answer. */
 const give = (data: unknown) => {
   const [entry, , next] = vi.mocked(onSnapshot).mock.lastCall as unknown as [

@@ -1,15 +1,18 @@
 import type { Clock } from '../../shared/clock.ts';
 import type { StopWatching, Watcher } from '../../shared/watcher.ts';
 import {
+  isConfirmed,
   RESULTS_PER_READ,
   type Campaign,
   type CampaignProblem,
+  type ConfirmedCampaign,
   type RecipientResult,
   type ResultStatus,
 } from '../../modules/campaigns/campaigns.ts';
 import type { AttemptStore, FrozenContent, Recipient } from '../../modules/campaigns/confirm.ts';
 import type { CampaignCounts, CampaignStore } from '../../modules/campaigns/counts.ts';
 import type { Draft, DraftContent, DraftStore } from '../../modules/campaigns/drafts.ts';
+import type { CurrentCampaignStore, LastCampaign } from '../../modules/campaigns/home.ts';
 import type { TemplatePicture } from '../../modules/templates/pictures.ts';
 import type { Template, TemplateStore } from '../../modules/templates/templates.ts';
 import { FakeClock } from './fake-clock.ts';
@@ -37,7 +40,9 @@ const STOPPED_AFTER = 5 * 60_000;
  * Keeps campaigns in memory, and refuses what the database rules refuse. It can imitate a lost
  * connection, also after any number of steps.
  */
-export class FakeCampaigns implements CampaignStore, DraftStore, AttemptStore {
+export class FakeCampaigns
+  implements CampaignStore, DraftStore, AttemptStore, CurrentCampaignStore
+{
   offline = false;
   /** Counts the documents that were read, without the lists of recipients. */
   reads = 0;
@@ -105,6 +110,28 @@ export class FakeCampaigns implements CampaignStore, DraftStore, AttemptStore {
       const all = [...this.running, ...own];
       this.reads += all.length;
       return all;
+    });
+  }
+
+  listRunning(atMost: number): Promise<ConfirmedCampaign[]> {
+    return this.#step(() => {
+      const running = this.#confirmed()
+        .filter(({ status }) => status === 'running')
+        .slice(0, atMost);
+      this.reads += running.length;
+      return running;
+    });
+  }
+
+  lastConfirmed(): Promise<LastCampaign | undefined> {
+    return this.#step(() => {
+      const [last] = this.#confirmed().sort(
+        (a, b) => b.confirmedAt.getTime() - a.confirmedAt.getTime(),
+      );
+      if (!last) return undefined;
+      this.reads += 1;
+      const { id, name, status, counts } = last;
+      return { id, name, status, counts };
     });
   }
 
@@ -269,6 +296,10 @@ export class FakeCampaigns implements CampaignStore, DraftStore, AttemptStore {
       const saved = this.#draft(id);
       for (const one of customerIds) saved?.recipients.delete(one);
     });
+  }
+
+  #confirmed(): ConfirmedCampaign[] {
+    return [...this.#campaigns.values()].map(toCampaign).filter(isConfirmed);
   }
 
   #draft(id: string): Saved | undefined {

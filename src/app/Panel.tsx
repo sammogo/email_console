@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import type { Services } from '../adapters/connect.ts';
 import { STARTER_TEMPLATES } from '../modules/templates/starter-templates.ts';
 import { AskBeforeLeaving } from './AskBeforeLeaving.tsx';
@@ -11,9 +12,10 @@ import { EditCustomerPage } from './EditCustomerPage.tsx';
 import { EXAMPLES, ExamplesPage } from './ExamplesPage.tsx';
 import { GroupPage } from './GroupPage.tsx';
 import { GroupsPage } from './GroupsPage.tsx';
+import { HomePage } from './HomePage.tsx';
 import { ImportPage } from './ImportPage.tsx';
 import { HOME, useAddress } from './leaving.ts';
-import { EmptyState, PageHeading } from './parts.tsx';
+import { PageHeading } from './parts.tsx';
 import { ReviewPage } from './ReviewPage.tsx';
 import { SettingsPage } from './SettingsPage.tsx';
 import { SignOutButton } from './SignOutButton.tsx';
@@ -56,6 +58,21 @@ const exampleAt = (address: string) =>
   STARTER_TEMPLATES.find(({ id }) => address === `${EXAMPLES}/${id}`);
 
 /**
+ * A link or button that opens another screen can disappear with its own screen. The keyboard focus
+ * then goes to the new heading, so that it stays visible and the Tab key continues from there.
+ */
+function useFocusOnNewScreen(address: string) {
+  const main = useRef<HTMLElement>(null);
+  const shown = useRef(address);
+  useEffect(() => {
+    if (shown.current === address) return;
+    shown.current = address;
+    if (document.activeElement === document.body) main.current!.querySelector('h1')!.focus();
+  }, [address]);
+  return main;
+}
+
+/**
  * The menu and the open screen. The part of the web address after "#" names the screen, so that
  * reloading and the Back button work without any settings on the server.
  */
@@ -67,6 +84,7 @@ export function Panel({ address: account, services }: { address: string; service
   const [, campaignId, review] = ONE_CAMPAIGN.exec(address) ?? [];
   const campaignTemplate = campaignTemplateAt(address);
   const menuAddress = menuItemOf(address);
+  const main = useFocusOnNewScreen(address);
   return (
     <>
       <header>
@@ -80,7 +98,7 @@ export function Panel({ address: account, services }: { address: string; service
         <p>Signed in as {account}</p>
         <SignOutButton access={services.access} label="Sign out" />
       </header>
-      <main>
+      <main ref={main}>
         {customerId ? (
           <>
             <PageHeading name={edit ? 'Edit customer' : 'Customer'} />
@@ -205,7 +223,7 @@ function MenuScreen({ address, account, services }: MenuScreenProps) {
       ) : address === SETTINGS ? (
         <SettingsPage services={services} />
       ) : (
-        <EmptyState>Coming soon</EmptyState>
+        <HomePage services={services} />
       )}
     </>
   );

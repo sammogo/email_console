@@ -45,11 +45,26 @@ it('lists every screen in the menu', () => {
 it.each([
   ['', 'Home'],
   ['#/', 'Home'],
-])('opens the address "%s" as %s and marks it in the menu', (hash, name) => {
+])('opens the address "%s" as %s and marks it in the menu', async (hash, name) => {
   open(hash);
   expect(heading()).toBe(name);
   expect(current()).toEqual([name]);
-  expect(screen.getByText('Coming soon')).toBeTruthy();
+  expect(await screen.findByRole('list', { name: 'Next steps' })).toBeTruthy();
+});
+
+it('EC-037 AC-7: moves the focus to the new heading when the pressed link is gone', async () => {
+  open('');
+  expect(document.activeElement).toBe(document.body);
+  (await screen.findByRole('link', { name: 'Create a template' })).focus();
+  goTo('#/templates');
+  expect(heading()).toBe('Templates');
+  expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }));
+
+  // A link in the menu stays, and so does its focus.
+  const groups = screen.getByRole('link', { name: 'Groups' });
+  groups.focus();
+  goTo('#/groups');
+  expect(document.activeElement).toBe(groups);
 });
 
 it('EC-021: opens the campaigns, a new one, and each at its own address', async () => {

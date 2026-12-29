@@ -38,6 +38,12 @@ export class FakeTemplates implements TemplateStore {
     return [...this.#templates.values()].map(({ template }) => template);
   }
 
+  async hasAny(): Promise<boolean> {
+    await this.#connect();
+    this.reads += Math.min(this.#templates.size, 1);
+    return this.#templates.size > 0;
+  }
+
   async replace(template: Template, pictures: TemplatePicture[]): Promise<boolean> {
     await this.#connect();
     if (!this.#templates.has(template.id)) return false;

@@ -18,8 +18,10 @@ import {
   type Transaction,
 } from 'firebase/firestore';
 import {
+  isConfirmed,
   RESULTS_PER_READ,
   type Campaign,
+  type ConfirmedCampaign,
   type RecipientResult,
   type ResultStatus,
 } from '../modules/campaigns/campaigns.ts';
@@ -30,6 +32,7 @@ import {
   type CampaignStore,
 } from '../modules/campaigns/counts.ts';
 import type { Draft, DraftContent, DraftStore } from '../modules/campaigns/drafts.ts';
+import type { CurrentCampaignStore, LastCampaign } from '../modules/campaigns/home.ts';
 import type { TemplatePicture } from '../modules/templates/pictures.ts';
 import type { Template } from '../modules/templates/templates.ts';
 import type { StopWatching, Watcher } from '../shared/watcher.ts';
@@ -48,7 +51,9 @@ const STATUSES: Campaign['status'][] = ['draft', 'preparing', 'running', 'finish
  * While a campaign is prepared, `attemptId` says which attempt may write and `progressAt` when it
  * last did. Each step changes `progressAt`, so the database can refuse a step of an old attempt.
  */
-export class FirebaseCampaigns implements CampaignStore, DraftStore, AttemptStore {
+export class FirebaseCampaigns
+  implements CampaignStore, DraftStore, AttemptStore, CurrentCampaignStore
+{
   readonly #database: Firestore;
 
   constructor(database: Firestore) {
@@ -57,6 +62,27 @@ export class FirebaseCampaigns implements CampaignStore, DraftStore, AttemptStor
 
   async runningCounts(): Promise<CampaignCounts[]> {
     return (await this.#withStatus('running')).map((entry) => readCounts(entry.data()['counts']));
+  }
+
+  async listRunning(atMost: number): Promise<ConfirmedCampaign[]> {
+    const campaigns = collection(this.#database, 'campaigns');
+    const running = query(campaigns, where('status', '==', 'running'), limit(atMost));
+    return (await getDocsFromServer(running)).docs.map(toCampaign).filter(isConfirmed);
+  }
+
+  async lastConfirmed(): Promise<LastCampaign | undefined> {
+    const campaigns = collection(this.#database, 'campaigns');
+    // Only confirmed campaigns have this field, so this finds them with every status.
+    const last = query(campaigns, orderBy('confirmedAt', 'desc'), limit(1));
+    const [entry] = (await getDocsFromServer(last)).docs;
+    if (!entry) return undefined;
+    const { name, status, counts } = entry.data();
+    return {
+      id: entry.id,
+      name: toText(name),
+      status: toText(status),
+      counts: readCounts(counts),
+    };
   }
 
   addDraft({ id, ...fields }: Draft): Promise<void> {

@@ -24,6 +24,11 @@ function toSender(id: string, data: DocumentData): Sender {
   });
 }
 
+function toKnownSender(id: string, entry: DocumentSnapshot): Sender | undefined {
+  const data = entry.data();
+  return data && toSender(id, data);
+}
+
 function toChosenId(entry: DocumentSnapshot): string | undefined {
   const id: unknown = entry.data()?.['senderId'];
   return typeof id === 'string' ? id : undefined;
@@ -49,15 +54,16 @@ export class FirebaseSenders implements SenderStore {
     return toChosenId(await getDocFromServer(this.#choice()));
   }
 
+  async get(id: string): Promise<Sender | undefined> {
+    return toKnownSender(id, await getDocFromServer(this.#sender(id)));
+  }
+
   watchChosenId(watcher: Watcher<string | undefined>): StopWatching {
     return watchEntry(this.#choice(), watcher, toChosenId);
   }
 
   watchSender(id: string, watcher: Watcher<Sender | undefined>): StopWatching {
-    return watchEntry(doc(this.#database, 'senders', id), watcher, (entry) => {
-      const data = entry.data();
-      return data && toSender(id, data);
-    });
+    return watchEntry(this.#sender(id), watcher, (entry) => toKnownSender(id, entry));
   }
 
   choose(senderId: string): Promise<void> {
@@ -66,6 +72,10 @@ export class FirebaseSenders implements SenderStore {
       transaction.set(this.#choice(), { senderId });
       return Promise.resolve();
     });
+  }
+
+  #sender(id: string) {
+    return doc(this.#database, 'senders', id);
   }
 
   #choice() {
