@@ -129,6 +129,8 @@ describe('EC-045 AC-7: who may use the requests', () => {
     ['an address as the ID', () => ({ ...request(), customerId: 'ana@example.com' })],
     ['another customer', () => ({ ...request(), customerId: 'e'.repeat(64) })],
     ['no customer', () => ({ requestedAt: serverTimestamp(), done: false })],
+    // With these, the job would believe that it looked at all campaigns already.
+    ['saved progress', () => ({ ...request(), after: 'campaigns/z', isListed: true, left: [] })],
     ['another time', () => ({ ...request(), requestedAt: new Date() })],
     ['no time', () => ({ customerId: ana.id, done: false })],
     ['"done" already true', () => ({ ...request(), done: true })],
@@ -167,6 +169,32 @@ describe('EC-045: the panel with the real database', () => {
     await put(`erasures/${CODE}`, { customerId: ana.id, done: true });
     expect(await store.remove(ana)).toBe(true);
     expect(await stored(`erasures/${CODE}`)).toEqual({ customerId: ana.id, done: true });
+  });
+
+  it('deletes somebody on the do-not-send list, and that entry stays', async () => {
+    const entry = {
+      unsubscribedAt: new Date('2026-01-06T09:00:00.000Z'),
+      unsubscribedVia: 'owner',
+    };
+    await put(`suppressions/${ana.id}`, entry);
+    const before = await stored(`suppressions/${ana.id}`);
+    expect(await new FirebaseCustomers(signedIn()).remove(ana)).toBe(true);
+    expect(await stored(`suppressions/${ana.id}`)).toEqual(before);
+    expect(await stored(`erasures/${CODE}`)).toMatchObject({ customerId: ana.id, done: false });
+  });
+
+  it('deletes somebody again who was added again, with a second request', async () => {
+    const store = new FirebaseCustomers(signedIn());
+    expect(await store.remove(ana)).toBe(true);
+    const again = { ...ana, linkCode: OTHER };
+    expect(await store.add(again)).toBe(true);
+    // An old page still shows the first one, and must not delete the second one.
+    expect(await store.remove(ana)).toBe(false);
+    expect(await stored(`erasures/${OTHER}`)).toBeUndefined();
+    expect(await store.remove(again)).toBe(true);
+    for (const code of [CODE, OTHER]) {
+      expect(await stored(`erasures/${code}`)).toMatchObject({ customerId: ana.id, done: false });
+    }
   });
 
   it('two devices delete her at the same moment', async () => {

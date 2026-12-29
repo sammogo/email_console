@@ -397,6 +397,23 @@ describe('EC-045 AC-5: a deletion between any two steps', () => {
     world.expectConsistent('');
   });
 
+  it('never counts her as failed when her campaign is cancelled while another one is being sent', () => {
+    const world = new World().add('first', ['bea']);
+    world.clock.advanceMinutes(1);
+    world.add('one', ['ana', 'cleo']);
+    // This run read both campaigns before. The other copy erases her while it still sends the first.
+    world.run(NOTHING, (name) => {
+      if (name !== 'bea') return;
+      world.delete('ana');
+      world.setStatus('cancelled');
+      world.run(NOTHING, undefined, OTHER);
+      expect(world.person('ana')).toMatchObject({ status: 'waiting', isErased: true });
+    });
+    expect(world.sent).toEqual(['bea']);
+    expect(world.person('ana')).toMatchObject({ status: 'waiting', email: '', isErased: true });
+    expect(world.campaign()).toMatchObject({ status: 'cancelled', counts: newCounts(2) });
+  });
+
   const expectDoneWithoutTest = (world: World) => {
     world.finish();
     world.expectErased('ana');
