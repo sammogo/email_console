@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { remainingInRunning, type CampaignStore } from '../modules/campaigns/counts.ts';
+import {
+  remainingInPaused,
+  remainingInRunning,
+  type CampaignStore,
+} from '../modules/campaigns/counts.ts';
 import {
   chooseSender,
   loadSendingAccounts,
@@ -47,13 +51,17 @@ function ChooseAccount({
   loaded: SendingAccounts;
 }) {
   const [{ accounts, check }, setSending] = useState(loaded);
-  const [asking, setAsking] = useState<{ sender: Sender; remaining: number }>();
+  const [asking, setAsking] = useState<Asking>();
   const [result, setResult] = useState<{ status: ChooseResult['status']; sender: Sender }>();
   const pressed = useRef<Sender>(undefined);
   const ask = useAction(async () => {
     const sender = pressed.current!;
     setResult(undefined);
-    setAsking({ sender, remaining: await remainingInRunning(services.campaigns) });
+    const [running, paused] = await Promise.all([
+      remainingInRunning(services.campaigns),
+      remainingInPaused(services.campaigns),
+    ]);
+    setAsking({ sender, running, paused });
   });
   const choose = async (sender: Sender) => {
     const { status, sending } = await chooseSender(services, sender.id);
@@ -133,20 +141,42 @@ function ChooseAccount({
           onClose={() => setAsking(undefined)}
         >
           <p>Your emails will come from {asking.sender.email}.</p>
-          {asking.remaining > 0 && <StillRunning {...asking} />}
+          <StillToSend {...asking} />
         </ConfirmDialog>
       )}
     </>
   );
 }
 
-function StillRunning({ sender, remaining }: { sender: Sender; remaining: number }) {
+interface Asking {
+  sender: Sender;
+  /** How many emails the running and the paused campaigns still have to send. */
+  running: number;
+  paused: number;
+}
+
+function StillToSend({ sender: { email }, running, paused }: Asking) {
+  if (running === 0 && paused === 0) return null;
+  const limit =
+    'The daily limit does not start again, because it counts the emails of all accounts together.';
   return (
-    <p>
-      {remaining === 1
-        ? `1 email is still waiting to be sent. It will also come from ${sender.email}.`
-        : `${remaining.toLocaleString('en-US')} emails are still waiting to be sent. These ${remaining.toLocaleString('en-US')} will also come from ${sender.email}.`}{' '}
-      The daily limit does not start again, because it counts the emails of all accounts together.
-    </p>
+    <>
+      {paused > 0 && (
+        <p>
+          {paused === 1
+            ? `1 email belongs to a paused campaign. If you resume it, the email will also come from ${email}.`
+            : `${paused.toLocaleString('en-US')} emails belong to paused campaigns. If you resume them, these emails will also come from ${email}.`}{' '}
+          {running === 0 && limit}
+        </p>
+      )}
+      {running > 0 && (
+        <p>
+          {running === 1
+            ? `1 email is still waiting to be sent. It will also come from ${email}.`
+            : `${running.toLocaleString('en-US')} emails are still waiting to be sent. These ${running.toLocaleString('en-US')} will also come from ${email}.`}{' '}
+          {limit}
+        </p>
+      )}
+    </>
   );
 }

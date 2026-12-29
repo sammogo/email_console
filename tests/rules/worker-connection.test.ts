@@ -21,6 +21,7 @@ import { FirebaseSenders } from '../../src/adapters/firebase-senders.ts';
 import { FirebaseTestEmails } from '../../src/adapters/firebase-test-emails.ts';
 import type { ConfirmedCampaign } from '../../src/modules/campaigns/campaigns.ts';
 import { confirmCampaign, openReview } from '../../src/modules/campaigns/confirm.ts';
+import { controlCampaign, type Control } from '../../src/modules/campaigns/control.ts';
 import { EMPTY_DRAFT } from '../../src/modules/campaigns/drafts.ts';
 import { requestTest } from '../../src/modules/sending/test-email.ts';
 import type { TemplatePicture } from '../../src/modules/templates/pictures.ts';
@@ -314,8 +315,9 @@ describe('EC-027: the built job with a campaign that the panel confirmed', () =>
     const { apps, answers, runQueue } = copy();
     expect(runQueue()).toEqual({ sent: 0 });
     const good = { code: 200, status: undefined };
-    // The unsubscribe requests, the campaigns and the test emails, and the report in two steps.
-    expect(answers).toEqual([good, good, good, good, good]);
+    // The unsubscribe requests, who was started, the campaigns and the test emails, and the report in
+    // two steps.
+    expect(answers).toEqual([good, good, good, good, good, good]);
     expect(apps.emails).toEqual([]);
     expect(apps.isLocked).toBe(false);
   }, 60_000);
@@ -562,15 +564,24 @@ describe('EC-027: the built job with a campaign that the panel confirmed', () =>
     };
     expect([first.runQueue(), other]).toEqual([{ sent: 1 }, { sent: 1 }]);
     const state = await stored('worker/state');
-    expect(state).toEqual({ sentAt: [expect.any(Timestamp), expect.any(Timestamp)] });
+    const updateTime = expect.stringMatching(/^2.*Z$/) as string;
+    expect(state).toEqual({
+      sentAt: [expect.any(Timestamp), expect.any(Timestamp)],
+      // They leave the list together with the next email.
+      started: ['ana', 'bea'].map((name) => ({
+        path: `campaigns/one/recipients/${name}`,
+        updateTime,
+      })),
+    });
     expect(await statusOf('cleo')).toBe('waiting');
 
     first.answers.length = 0;
     first.advanceMinutes(24 * 60 - 1);
     expect(first.runQueue()).toEqual({ sent: 0 });
-    // The requests, the running campaigns, who is "sending", the test emails, the limit together with
-    // its state and the chosen account, and the report in two steps.
-    expect(first.answers).toEqual(Array(7).fill({ code: 200, status: undefined }));
+    // The requests, who was started and these two recipients, the running campaigns, who is "sending",
+    // the test emails, the limit together with its state and the chosen account, and the report in two
+    // steps.
+    expect(first.answers).toEqual(Array(10).fill({ code: 200, status: undefined }));
     expect(await stored('worker/state')).toEqual(state);
     // Including the 6 minutes that the last email of a run counts longer.
     first.advanceMinutes(8);
@@ -670,6 +681,93 @@ describe('EC-027: the built job with a campaign that the panel confirmed', () =>
     // Both accounts share the count of the last 24 hours.
     expect((await stored('worker/state'))!['sentAt']).toHaveLength(2);
   }, 60_000);
+
+  /** The panel changes the status with the real rules. */
+  const press = async (control: Control) => {
+    await put('allowedUsers/owner@example.com', {});
+    const owner = environment
+      .authenticatedContext('owner', { email: 'owner@example.com', email_verified: true })
+      .firestore() as unknown as Firestore;
+    expect(await controlCampaign(new FirebaseCampaigns(owner), 'one', control)).toEqual({
+      status: 'done',
+    });
+  };
+  /** The status changes while Gmail has the first email. */
+  const stopWhileSending = (apps: FakeAppsScript, status: string) => {
+    const send = apps.MailApp.sendEmail;
+    apps.MailApp.sendEmail = (options) => {
+      send(options);
+      const { database } = connect();
+      database.save([{ ...database.read(['campaigns/one'])[0]!, data: { status } }]);
+      apps.MailApp.sendEmail = send;
+    };
+  };
+
+  it('EC-032, AC-1, AC-2: stops after the email that is being sent, and sends the others once', async () => {
+    await confirm(['ana', 'bea', 'cleo']);
+    const { apps, answers, runQueue } = copy();
+    stopWhileSending(apps, 'paused');
+    expect(runQueue()).toEqual({ sent: 1 });
+    expect(await shown()).toMatchObject({ status: 'paused', counts: { total: 3, sent: 1 } });
+    expect(runQueue()).toEqual({ sent: 0 });
+    expect(await statusOf('bea')).toBe('waiting');
+    await press('resume');
+    expect(runQueue()).toEqual({ sent: 2 });
+    expect(apps.emails.map(({ to }) => to)).toEqual([
+      'ana@example.com',
+      'bea@example.com',
+      'cleo@example.com',
+    ]);
+    expect(await shown()).toMatchObject({ status: 'finished', counts: { total: 3, sent: 3 } });
+    expect((await stored('worker/state'))!['sentAt']).toHaveLength(3);
+    // The result of Ana is saved again, because the campaign changed meanwhile.
+    expect(answers.filter(({ code: answer }) => answer !== 200)).toEqual([
+      { code: 400, status: 'FAILED_PRECONDITION' },
+    ]);
+  }, 60_000);
+
+  it('EC-032, AC-3: sends nothing any more after "Cancel"', async () => {
+    await confirm(['ana', 'bea']);
+    const { apps, runQueue, advanceMinutes } = copy();
+    stopWhileSending(apps, 'cancelled');
+    expect(runQueue()).toEqual({ sent: 1 });
+    advanceMinutes(25 * 60);
+    expect(runQueue()).toEqual({ sent: 0 });
+    expect(apps.emails.map(({ to }) => to)).toEqual(['ana@example.com']);
+    expect(await statusOf('bea')).toBe('waiting');
+    expect(await shown()).toMatchObject({ status: 'cancelled', counts: { total: 2, sent: 1 } });
+  }, 60_000);
+
+  it.each<[Control, string]>([
+    ['pause', 'paused'],
+    ['cancel', 'cancelled'],
+  ])(
+    'EC-032: a crash before "%s" still ends as "uncertain"',
+    async (control, status) => {
+      await confirm(['ana', 'bea']);
+      const { apps, runQueue, advanceMinutes } = copy();
+      const fetch = apps.UrlFetchApp.fetch;
+      const send = apps.MailApp.sendEmail;
+      apps.MailApp.sendEmail = (options) => {
+        send(options);
+        apps.UrlFetchApp.fetch = () => {
+          throw new Error('The program is gone.');
+        };
+      };
+      expect(runQueue).toThrow('Firestore did not answer properly. A later run tries again.');
+      apps.UrlFetchApp.fetch = fetch;
+      apps.MailApp.sendEmail = send;
+      await press(control);
+      expect(runQueue()).toEqual({ sent: 0 });
+      expect(await statusOf('ana')).toBe('sending');
+      advanceMinutes(11);
+      expect(runQueue()).toEqual({ sent: 0 });
+      expect([await statusOf('ana'), await statusOf('bea')]).toEqual(['uncertain', 'waiting']);
+      expect(await shown()).toMatchObject({ status, counts: { total: 2, sent: 0, uncertain: 1 } });
+      expect(apps.emails.map(({ to }) => to)).toEqual(['ana@example.com']);
+    },
+    60_000,
+  );
 
   it('EC-030: sends the test that the panel asked for before the campaign, and ends it', async () => {
     await confirm(['ana']);

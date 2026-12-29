@@ -4,6 +4,7 @@ import { checkRecipient, readEntry } from '../suppression/do-not-send.ts';
 import type { EmailParts } from './build-email.ts';
 import type { JobDatabase, StoredRecord } from './job-database.ts';
 import { JobError } from './job-problem.ts';
+import { campaignOf } from './left-behind.ts';
 import type { SkippedReason } from './outcome-reason.ts';
 import { CHOICE, isChosen, type OwnAccount } from './own-account.ts';
 
@@ -11,7 +12,13 @@ export type EmailCheck =
   | { status: 'may-receive' }
   | { status: 'blocked'; reason: SkippedReason }
   /** This copy of the job may not send to anybody, which says nothing about her. */
-  | { status: 'not-chosen' };
+  | { status: 'not-chosen' }
+  /** The owner paused or cancelled the campaign, which says nothing about her either. */
+  | { status: 'not-running' };
+
+/** Whether a campaign may send. One that does not exist may not. */
+export const isRunning = (campaign: Pick<StoredRecord, 'data'> | undefined): boolean =>
+  campaign?.data['status'] === 'running';
 
 /**
  * Reads everything in one call, so that no time passes between the answers. Fails when anything is
@@ -23,14 +30,16 @@ export function checkBeforeEmail(
   { email, linkCode }: Pick<EmailParts['customer'], 'email' | 'linkCode'>,
 ): EmailCheck {
   const id = path.slice(path.lastIndexOf('/') + 1);
-  const [customer, entry, request, choice] = database.read([
+  const [customer, entry, request, campaign, choice] = database.read([
     `customers/${id}`,
     `suppressions/${id}`,
     `unsubscribes/${linkCode}`,
+    campaignOf(path),
     CHOICE,
   ]);
-  // This comes first, because the chosen account decides about her.
+  // This comes first, because the chosen account decides about her, and only in a running campaign.
   if (!isChosen(choice, account)) return { status: 'not-chosen' };
+  if (!isRunning(campaign)) return { status: 'not-running' };
   const { mayReceive, reasons } = checkRecipient(
     cleanAddress(email),
     entry && readEntry(entry.data),

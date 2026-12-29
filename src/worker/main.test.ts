@@ -16,8 +16,9 @@ describe('runQueue', () => {
   it('EC-026, AC-1: looks for running campaigns in the project, and sends nothing without one', () => {
     const apps = new FakeAppsScript();
     expect(runQueue(apps)).toEqual({ sent: 0 });
-    // The third looks for test emails (EC-030), and the last two report the account (EC-043).
-    expect(apps.requests).toHaveLength(5);
+    // The second reads whom an earlier run left behind (EC-032), the fourth looks for test emails
+    // (EC-030), and the last two report the account (EC-043).
+    expect(apps.requests).toHaveLength(6);
     // EC-028: first the open requests to unsubscribe.
     expect(JSON.parse(apps.requests[0]!.options.payload)).toEqual({
       structuredQuery: {
@@ -32,7 +33,7 @@ describe('runQueue', () => {
         limit: 50,
       },
     });
-    const { url, options } = apps.requests[1]!;
+    const { url, options } = apps.requests[2]!;
     expect(url).toBe(
       'https://firestore.googleapis.com/v1/projects/demo-example-shop/databases/(default)/documents:runQuery',
     );
@@ -61,6 +62,7 @@ describe('runQueue', () => {
     const documents = 'projects/demo-example-shop/databases/(default)/documents';
     const root = `${documents}/campaigns/one`;
     const campaign = toRestFields({
+      status: 'running',
       confirmedAt: clock.now(),
       template: { ...EMPTY_TEMPLATE, subject: 'Hello', text: 'Hi {{firstName}}' },
       details: { name: 'Shop', address: '1 Main Street', email: 'shop@example.com', phone: '' },
@@ -69,12 +71,14 @@ describe('runQueue', () => {
     });
     const names = { firstName: 'Ana', lastName: '' };
     const ana = { ...names, email: 'ana@example.com', linkCode: 'code1', attempts: 0 };
+    const state = `${documents}/worker/state`;
     apps.answer([]);
+    // EC-032: no earlier run left anybody behind.
+    apps.answer([{ found: { name: state, updateTime, fields: toRestFields({ sentAt: [] }) } }]);
     apps.answer([{ document: { name: root, updateTime, fields: campaign } }]);
     apps.answer([]);
     // EC-030: no test email.
     apps.answer([]);
-    const state = `${documents}/worker/state`;
     const choice = `${documents}/settings/sender`;
     // EC-043: the ID that the panel saves for the address of this copy.
     const senderId = createHash('sha256').update('shop@example.com').digest('hex');
@@ -95,17 +99,20 @@ describe('runQueue', () => {
       { found: { name: `${documents}/customers/ana`, updateTime, fields } },
       { missing: `${documents}/suppressions/ana` },
       { missing: `${documents}/unsubscribes/code1` },
+      { found: { name: root, updateTime, fields: campaign } },
       chosen,
     ]);
     apps.answer({ writeResults: [{ updateTime }, { updateTime }] });
+    // EC-032: the campaign is still running.
+    apps.answer([{ found: { name: root, updateTime, fields: campaign } }]);
     apps.answer({ writeResults: [{ updateTime }, { updateTime }] });
     expect(runQueue(apps, clock)).toEqual({ sent: 1 });
     expect(apps.emails).toMatchObject([{ to: 'ana@example.com', name: 'Shop', subject: 'Hello' }]);
     expect(apps.emails[0]!.body).toContain('https://shop.example.com/unsubscribe#code1');
-    // 4 searches for work, the limit, the own report, who waits, new requests, the check, "sending",
-    // the result, and the report.
-    expect(apps.requests).toHaveLength(12);
-    const saved = JSON.parse(apps.requests[9]!.options.payload) as { writes: unknown[] };
+    // 4 searches for work, who was left behind, the limit, the own report, who waits, new requests, the
+    // check, "sending", the campaign again, the result, and the report.
+    expect(apps.requests).toHaveLength(14);
+    const saved = JSON.parse(apps.requests[10]!.options.payload) as { writes: unknown[] };
     expect(saved.writes).toMatchObject([
       {
         update: {
@@ -159,7 +166,7 @@ describe('runQueue', () => {
       'This copy of the job could not read the address of its Gmail account, so it sends nothing.',
     );
     expect(apps.requests[0]!.options.payload).toContain('"unsubscribes"');
-    expect(apps.requests).toHaveLength(3);
+    expect(apps.requests).toHaveLength(4);
     expect(apps.isLocked).toBe(false);
   });
 
@@ -189,7 +196,7 @@ describe('runQueue', () => {
       });
       expect(runQueue(apps)).toEqual({ sent: 0 });
       expect(calls).toEqual(busy ? ['try for 0 ms'] : ['try for 0 ms', 'release']);
-      expect(apps.requests).toHaveLength(busy ? 0 : 5);
+      expect(apps.requests).toHaveLength(busy ? 0 : 6);
     },
   );
 

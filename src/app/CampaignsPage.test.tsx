@@ -122,6 +122,30 @@ it('EC-027: lists a finished campaign, which cannot be deleted', async () => {
   expect(rows()).toEqual([['SpringFinished1,400 sent', '#/campaigns/Spring']]);
 });
 
+it('EC-032: lists paused and cancelled campaigns, which cannot be deleted', async () => {
+  const services = await setUp('Spring', 'Summer');
+  const { campaigns, clock } = services;
+  for (const name of ['Spring', 'Summer']) {
+    await campaigns.startAttempt(name, 'a', () => true);
+    await campaigns.finishAttempt(name, 'a', {
+      template: { ...EMPTY_TEMPLATE, updatedAt: clock.now() },
+      details: { name: '', address: '', email: '', phone: '' },
+      counts: { total: 10, sent: 3, failed: 0, uncertain: 1, skipped: 0 },
+      pictureCount: 0,
+      confirmedBy: 'owner@example.com',
+    });
+  }
+  await campaigns.changeStatus('Spring', ['running'], 'paused');
+  await campaigns.changeStatus('Summer', ['running'], 'cancelled');
+  render(<CampaignsPage services={services} />);
+  await screen.findByRole('list', { name: 'Campaigns' });
+  expect(rows()).toEqual([
+    ['SummerCancelled3 sent of 10, 1 uncertain', '#/campaigns/Summer'],
+    ['SpringPaused6 waiting', '#/campaigns/Spring'],
+  ]);
+  expect(screen.queryByRole('button')).toBeNull();
+});
+
 it('EC-021 AC-6: deletes only the chosen draft, after confirming', async () => {
   const services = await open('Spring', '');
   await press('Delete Untitled campaign');

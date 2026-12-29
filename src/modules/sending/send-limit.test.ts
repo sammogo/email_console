@@ -175,6 +175,7 @@ describe('EC-029: the places of the last 24 hours', () => {
     const { store } = world;
     // The caller gives the time, because its check is older than this step.
     const data = { status: 'sending', attempts: 1, sendingAt: world.at(-0.5) };
+    const { updateTime } = world.record(ANA);
     expect(limit.start(world.record(ANA), data)).toEqual({
       status: 'started',
       updateTime: world.record(ANA).updateTime,
@@ -182,7 +183,8 @@ describe('EC-029: the places of the last 24 hours', () => {
     expect(store.data(ANA)).toEqual(data);
     // Google stops a run after 6 minutes, so the email leaves before that.
     const sentAt = [...times(1, -DAY + 1), world.at(6)];
-    expect(store.data('worker/state')).toEqual({ sentAt, other: 'stays' });
+    const started = [{ path: ANA, updateTime }];
+    expect(store.data('worker/state')).toEqual({ sentAt, started, other: 'stays' });
     expect(store.writes).toBe(2);
   });
 
@@ -489,6 +491,65 @@ describe('EC-030: what a test email needs', () => {
   });
 });
 
+describe('EC-032: who was started', () => {
+  const TEST = 'testEmails/one';
+  const startedIn = ({ store }: World) =>
+    (store.data('worker/state')!['started'] as { path: string }[]).map(({ path }) => path);
+
+  it('remembers each recipient until her result is saved, but no test email', () => {
+    const world = setUp(9, []);
+    world.store.put(TEST, { status: 'waiting' });
+    const limit = world.open();
+    const ana = world.record(ANA);
+    limit.start(ana, {});
+    limit.start(world.record(BEA), {});
+    expect(startedIn(world)).toEqual([ANA, BEA]);
+    limit.forget(ana);
+    limit.start(world.record(TEST), {});
+    expect(startedIn(world)).toEqual([BEA]);
+    // Another run knows her too, but it may only forget what it checked.
+    const other = world.open();
+    expect(other.listStarted().map(({ path }) => path)).toEqual([BEA]);
+    other.forget(other.listStarted()[0]!);
+    other.start(world.record(ANA), {});
+    expect(startedIn(world)).toEqual([ANA]);
+  });
+
+  it('forgets her together with the place that is given back', () => {
+    const world = setUp(9, []);
+    const limit = world.open();
+    const ana = world.record(ANA);
+    limit.start(ana, {});
+    limit.forget(ana);
+    limit.giveBack();
+    expect(world.store.data('worker/state')).toEqual({ sentAt: [], started: [] });
+  });
+
+  it('does not forget a later start of the same recipient in another run', () => {
+    const world = setUp(9, []);
+    const limit = world.open();
+    const before = world.record(ANA);
+    limit.start(before, {});
+    limit.forget(before);
+    world.open().start(world.record(ANA), {});
+    limit.start(world.record(BEA), {});
+    expect(startedIn(world)).toEqual([ANA, BEA]);
+  });
+
+  it.each<[JobProblem, unknown]>([
+    // Whoever sends reports this one.
+    ['damaged-record', []],
+    ['no-answer', 'no-answer'],
+  ])('names nobody or fails when the state cannot be read (%s)', (problem, expected) => {
+    const run = setUp(9, []).connect(undefined, () => {
+      throw new JobError(problem);
+    });
+    let result: unknown;
+    const found = problemOf(() => (result = run.listStarted()));
+    expect(found ?? result).toEqual(expected);
+  });
+});
+
 describe('EC-029: a missing or damaged state', () => {
   const addCampaign = ({ store }: World, status: string, counts: unknown = newCounts(2)) =>
     store.put('campaigns/one', { status, counts });
@@ -499,11 +560,11 @@ describe('EC-029: a missing or damaged state', () => {
     const limit = world.open();
     expect(world.sentTimes()).toEqual([]);
     // The setting, the state, the chosen account, the finished campaigns, the tests with 4 kinds of
-    // status, the running campaigns, and who is "sending".
-    expect([world.store.reads, world.store.writes]).toEqual([10, 1]);
+    // status, the running, paused and cancelled campaigns, and who is "sending".
+    expect([world.store.reads, world.store.writes]).toEqual([12, 1]);
     expect(limit.start(world.record(ANA), {}).status).toBe('started');
     // It did not have to read again.
-    expect(world.store.reads).toBe(11);
+    expect(world.store.reads).toBe(13);
     expect(world.sentTimes()).toEqual([world.at(6)]);
   });
 
@@ -519,6 +580,15 @@ describe('EC-029: a missing or damaged state', () => {
     expect(problemOf(() => world.open())).toBe(expected ? 'lost-places' : undefined);
     expect(world.sentTimes()).toHaveLength(expected ? 400 : 0);
   });
+
+  it.each(['paused', 'cancelled'])(
+    'EC-032: a %s campaign without any email changes nothing',
+    (status) => {
+      const world = setUp(2);
+      addCampaign(world, status);
+      expect(placesLeft(world)).toBe(2);
+    },
+  );
 
   /** Fails unless nothing can be sent for 24 hours, and then everything works again. */
   const expectPause = (world: World) => {
@@ -543,6 +613,14 @@ describe('EC-029: a missing or damaged state', () => {
         addCampaign(world, 'running');
         world.store.put(BEA, { status: 'sending' });
       },
+    ],
+    [
+      'a sent email in a paused campaign',
+      (world) => addCampaign(world, 'paused', { ...newCounts(2), sent: 1 }),
+    ],
+    [
+      'a sent email in a cancelled campaign',
+      (world) => addCampaign(world, 'cancelled', { ...newCounts(2), sent: 1 }),
     ],
   ])('stops sending for 24 hours when it is missing, but there is %s', (_name, prepare) => {
     const world = setUp(400);

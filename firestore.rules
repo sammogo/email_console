@@ -90,7 +90,7 @@ service cloud.firestore {
     }
 
     // The panel changes only drafts, and confirms them: draft -> preparing -> running. The cloud
-    // job looks only at running campaigns, and from then on the panel can change nothing.
+    // job looks only at running campaigns, and from then on the panel can only stop or continue them.
     match /campaigns/{id} {
       function changesOnly(names) {
         return request.resource.data.diff(resource.data).affectedKeys().hasOnly(names);
@@ -143,13 +143,23 @@ service cloud.firestore {
           && request.resource.data.confirmedAt == request.time;
       }
 
+      // The changes of the app in src/modules/campaigns/control.ts. Nothing leads back from
+      // "cancelled" or "finished", and only the cloud job finishes a campaign.
+      function controlsSending() {
+        return changesOnly(['status'])
+          && ((resource.data.status == 'running'
+              && request.resource.data.status in ['paused', 'cancelled'])
+            || (resource.data.status == 'paused'
+              && request.resource.data.status in ['running', 'cancelled']));
+      }
+
       allow read: if isApproved();
       allow create: if isApproved()
         && isDraft(request.resource.data)
         && request.resource.data.createdBy == ownAddress();
       allow update: if isApproved()
         && (changesDraft() || startsAttempt() || continuesAttempt() || releasesAttempt()
-          || finishesAttempt());
+          || finishesAttempt() || controlsSending());
       allow delete: if isApproved() && resource.data.status == 'draft';
     }
 

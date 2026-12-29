@@ -13,15 +13,17 @@ const SHOP = { id: 'shop-id', email: 'shop@example.com' };
 interface Choice {
   choice?: object | null;
   account?: typeof SHOP | null;
+  campaign?: object | null;
 }
 
 /** Only what is given is saved. */
 const check = (
   saved: { customer?: object; entry?: object; request?: object },
   email = ana.email,
-  { choice = { senderId: SHOP.id }, account = SHOP }: Choice = {},
+  { choice = { senderId: SHOP.id }, account = SHOP, campaign = { status: 'running' } }: Choice = {},
 ) => {
   const store = new FakeJobDatabase(new FakeClock());
+  if (campaign) store.put('campaigns/one', { ...campaign });
   if (choice) store.put('settings/sender', { ...choice });
   if (saved.customer) store.put('customers/ana-id', { ...saved.customer });
   if (saved.entry) store.put('suppressions/ana-id', { ...saved.entry });
@@ -38,6 +40,7 @@ const check = (
     // One call, so that all answers are from the same moment.
     const paths = [
       ...['customers/ana-id', 'suppressions/ana-id', 'unsubscribes/code1'],
+      'campaigns/one',
       'settings/sender',
     ];
     expect(steps).toEqual([{ kind: 'read', paths, changes: [] }]);
@@ -59,6 +62,27 @@ describe('EC-043 AC-2, AC-3: the check of the chosen account', () => {
     expect(check({ customer: ana }, ana.email, choice)).toEqual(notChosen);
     expect(check({ customer: ana, entry: BOUNCED }, ana.email, choice)).toEqual(notChosen);
     expect(check({ entry: {} }, ana.email, choice)).toEqual(notChosen);
+  });
+});
+
+describe('EC-032 AC-1, AC-3: the check of the campaign', () => {
+  it.each([
+    [{ status: 'paused' }],
+    [{ status: 'cancelled' }],
+    [{ status: 'finished' }],
+    [{ status: 'preparing' }],
+    [{}],
+    [null],
+  ])('allows nobody when the campaign is %j, and decides nothing about her', (campaign) => {
+    const notRunning = { status: 'not-running' };
+    expect(check({ customer: ana }, ana.email, { campaign })).toEqual(notRunning);
+    expect(check({ customer: ana, entry: BOUNCED }, ana.email, { campaign })).toEqual(notRunning);
+    expect(check({ entry: {} }, ana.email, { campaign })).toEqual(notRunning);
+  });
+
+  it('says first that another account is chosen', () => {
+    const choice = { campaign: { status: 'paused' }, choice: null };
+    expect(check({ customer: ana }, ana.email, choice)).toEqual({ status: 'not-chosen' });
   });
 });
 

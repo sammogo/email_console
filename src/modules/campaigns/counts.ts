@@ -10,6 +10,8 @@ export interface CampaignCounts {
 export interface CampaignStore {
   /** The counts of every campaign that is being sent now. */
   runningCounts(): Promise<CampaignCounts[]>;
+  /** The counts of every campaign that the owner paused. */
+  pausedCounts(): Promise<CampaignCounts[]>;
 }
 
 /** The counts of a campaign that was just confirmed. */
@@ -40,8 +42,13 @@ export function readCounts(data: unknown): CampaignCounts {
 export const remaining = ({ total, sent, failed, uncertain, skipped }: CampaignCounts): number =>
   total - sent - failed - uncertain - skipped;
 
-/** How many emails the running campaigns still have to send together. */
-export async function remainingInRunning(campaigns: CampaignStore): Promise<number> {
-  const running = await campaigns.runningCounts();
-  return running.reduce((sum, counts) => sum + remaining(counts), 0);
-}
+const remainingInAll = (all: CampaignCounts[]): number =>
+  all.reduce((sum, counts) => sum + remaining(counts), 0);
+
+/** How many emails the running campaigns still have to send together. Paused ones hold up nobody. */
+export const remainingInRunning = async (campaigns: CampaignStore): Promise<number> =>
+  remainingInAll(await campaigns.runningCounts());
+
+/** How many emails would be sent if the owner resumed all paused campaigns. */
+export const remainingInPaused = async (campaigns: CampaignStore): Promise<number> =>
+  remainingInAll(await campaigns.pausedCounts());

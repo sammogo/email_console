@@ -15,8 +15,11 @@ export type CampaignProblem = 'damaged-pictures';
 
 /** A campaign that was confirmed. Nobody can change its email or recipients any more. */
 export interface ConfirmedCampaign extends AnyCampaign {
-  /** The cloud job finishes it, together with the result of the last email. */
-  status: 'running' | 'finished';
+  /**
+   * The cloud job finishes it, together with the result of the last email. The owner pauses, resumes
+   * and cancels it. A cancelled campaign stays cancelled.
+   */
+  status: 'running' | 'paused' | 'cancelled' | 'finished';
   /** The attempt that saved it. */
   attemptId: string;
   counts: CampaignCounts;
@@ -34,9 +37,9 @@ export type Campaign =
   | (AnyCampaign & { status: 'preparing'; attemptId: string })
   | ConfirmedCampaign;
 
-/** Whether the cloud job may send it or has already sent it. */
+/** Whether it was confirmed, so that the cloud job may have sent some of it. */
 export const isConfirmed = (campaign: Campaign): campaign is ConfirmedCampaign =>
-  campaign.status === 'running' || campaign.status === 'finished';
+  campaign.status !== 'draft' && campaign.status !== 'preparing';
 
 /** She can look at it, but not change it. */
 export type LockedCampaign = Exclude<Campaign, { status: 'draft' }>;
@@ -76,6 +79,15 @@ export interface StatusStore {
    * nothing, when the campaign is not being prepared any more.
    */
   releaseStopped(id: string): Promise<boolean>;
+  /**
+   * Changes the status to `to`, but only while it is one of `from`. Returns the status afterwards, or
+   * nothing when there is no such campaign. Changes nothing when the status is `to` already.
+   */
+  changeStatus(
+    id: string,
+    from: readonly Campaign['status'][],
+    to: ConfirmedCampaign['status'],
+  ): Promise<Campaign['status'] | undefined>;
 }
 
 /** How a campaign is now. Returns nothing when it was deleted since it was read. */

@@ -1041,7 +1041,7 @@
     ]
   },
   "EC-032": {
-    "status": "approved",
+    "status": "done",
     "failures": 0,
     "ticketHash": "585dd70669235fc5105ce35ee13ad46ed72e93925849211c12306ec1c7b9478a",
     "history": [
@@ -1049,6 +1049,21 @@
         "at": "2026-12-28T17:35:52.018Z",
         "status": "approved",
         "note": "Approved by the project owner."
+      },
+      {
+        "at": "2026-12-29T19:32:47.051Z",
+        "status": "in_progress",
+        "note": "Work started."
+      },
+      {
+        "at": "2026-12-29T20:00:30.639Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code 15ee875dd93f."
+      },
+      {
+        "at": "2026-12-29T21:54:11.867Z",
+        "status": "done",
+        "note": "QA passed. Gates passed (full) for code 3856edd6db87."
       }
     ]
   },

@@ -362,7 +362,6 @@ describe('EC-024 AC-6: every change of the status', () => {
     ],
     ['running to preparing', running, start],
     ['running to running', running, finish],
-    ['running to paused', running, () => ({ status: 'paused' })],
     ['running to finished', running, () => ({ status: 'finished' })],
     ['the email of a running campaign', running, () => ({ 'template.text': 'Other' })],
     ['the details of a running campaign', running, () => ({ 'details.name': 'Other' })],
