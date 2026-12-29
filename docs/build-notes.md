@@ -77,3 +77,8 @@ Points that agents noticed while building, to check before the first real use (E
 | EC-044 | `firestore-values.ts` refuses stored bytes, and `MailAppSender` refuses an email with pictures, until this ticket adds them. |
 | EC-030, EC-044 | Google allows 200 KB for the body of an email from a free account. Check that the largest template with its footer stays below this. |
 | EC-038 | Only a real account can prove the exact error messages of Gmail, `tryLock(0)`, and names with accents or emoji in a subject. |
+| EC-028 | Apply waiting requests at the start of `run()` in `src/modules/sending/send-queue.ts`, and check each recipient in `#sendTo()` before "sending" is saved. `saveOutcome()` already accepts `skipped`. `read()` fails for a damaged record on purpose, because it must never mean "not blocked". |
+| EC-029 | `#isOver()` in `send-queue.ts` ends a run. Give back the place in the daily limit after "limit-reached" and "too-late". Two copies of the job share that counter. |
+| EC-032 | `saveOutcome()` in `save-outcome.ts` sets `finished` without looking at the current status. Protect "paused" and "cancelled" there. Old "sending" entries are closed only in running campaigns, so also close those of paused and cancelled ones. |
+| EC-044 | A confirmed campaign has `pictureCount`. The job refuses a campaign with pictures in `readCampaign()` (`job-campaign.ts`), and everybody keeps waiting. Replace that refusal and the empty `pictures` list in `#sendTo()`. |
+| EC-031 | No reason is saved for "failed" and "uncertain", but AC-3 of EC-031 must show one. Save a short code for it in `saveOutcome()`, never Google's text. |
