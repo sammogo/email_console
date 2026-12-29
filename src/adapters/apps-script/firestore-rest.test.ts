@@ -1,0 +1,269 @@
+import { describe, expect, it } from 'vitest';
+import type { JobProblem } from '../../modules/sending/job-problem.ts';
+import { FakeAppsScript } from '../fakes/fake-apps-script.ts';
+import { FirestoreRest } from './firestore-rest.ts';
+
+const ROOT = 'projects/demo-example-shop/databases/(default)/documents';
+const URL_START = `https://firestore.googleapis.com/v1/${ROOT}`;
+/** More precise than a Date. */
+const TIME = '2026-01-05T09:00:00.123456789Z';
+const LATER = '2026-01-05T09:00:01.000000001Z';
+const SECRET = 'Ana Example, ana@example.com, made-up-token';
+
+const setUp = () => {
+  const apps = new FakeAppsScript();
+  const database = new FirestoreRest(apps, 'demo-example-shop');
+  const lastBody = () => JSON.parse(apps.requests.at(-1)!.options.payload) as unknown;
+  return { apps, database, lastBody };
+};
+const failure = (code: number, status: string) => ({
+  error: { code, status, message: `Problem with ${SECRET}` },
+});
+const ana = {
+  name: `${ROOT}/campaigns/one/recipients/ana`,
+  fields: { status: { stringValue: 'waiting' }, attempts: { integerValue: '0' } },
+  createTime: TIME,
+  updateTime: TIME,
+};
+const ANA = {
+  path: 'campaigns/one/recipients/ana',
+  updateTime: TIME,
+  data: { status: 'waiting', attempts: 0 },
+};
+const waiting = {
+  collection: 'campaigns/one/recipients',
+  field: 'status',
+  is: 'waiting',
+  limit: 50,
+};
+const change = { path: ANA.path, updateTime: TIME, data: { status: 'sending' } };
+
+/** What every kind of request does with an answer that is not a success. */
+const FAILURES: [string, number, unknown, JobProblem][] = [
+  ['too many requests', 429, failure(429, 'RESOURCE_EXHAUSTED'), 'free-limit'],
+  ['an expired sign-in', 401, failure(401, 'UNAUTHENTICATED'), 'no-permission'],
+  ['no access', 403, failure(403, 'PERMISSION_DENIED'), 'no-permission'],
+  ['a request that is wrong', 400, failure(400, 'INVALID_ARGUMENT'), 'refused-request'],
+  ['an unknown address', 404, '<html>Not found</html>', 'refused-request'],
+];
+/** After these, a save can have been done. */
+const UNCLEAR: [string, number, unknown][] = [
+  ['a server error', 500, failure(500, 'INTERNAL')],
+  ['a server that is not available', 503, failure(503, 'UNAVAILABLE')],
+  ['a server that took too long', 504, failure(504, 'DEADLINE_EXCEEDED')],
+  ['a server error without details', 502, `<html>${SECRET}</html>`],
+  ['an error without a code', 200, { error: {} }],
+];
+
+describe('every request', () => {
+  it('EC-026, AC-1: goes to the project and carries the token', () => {
+    const { apps, database } = setUp();
+    apps.token = 'another-token';
+    apps.answer([{ readTime: TIME }]);
+    apps.answer([{ missing: `${ROOT}/a/b` }]);
+    apps.answer({ writeResults: [{ updateTime: TIME }] });
+    database.find({ ...waiting, collection: 'campaigns' });
+    database.read(['a/b']);
+    database.save([change]);
+    expect(apps.requests.map(({ url }) => url)).toEqual([
+      `${URL_START}:runQuery`,
+      `${URL_START}:batchGet`,
+      `${URL_START}:commit`,
+    ]);
+    for (const { options } of apps.requests) {
+      expect(options).toEqual({
+        method: 'post',
+        contentType: 'application/json',
+        headers: { Authorization: 'Bearer another-token' },
+        payload: expect.any(String) as string,
+        muteHttpExceptions: true,
+      });
+    }
+  });
+});
+
+describe('find', () => {
+  it('EC-026: asks for records and reads them', () => {
+    const { apps, database, lastBody } = setUp();
+    apps.answer([{ document: ana, readTime: TIME }, { readTime: TIME }]);
+    expect(database.find(waiting)).toEqual([ANA]);
+    expect(apps.requests[0]!.url).toBe(`${URL_START}/campaigns/one:runQuery`);
+    expect(lastBody()).toEqual({
+      structuredQuery: {
+        from: [{ collectionId: 'recipients' }],
+        where: {
+          fieldFilter: {
+            field: { fieldPath: '`status`' },
+            op: 'EQUAL',
+            value: { stringValue: 'waiting' },
+          },
+        },
+        limit: 50,
+      },
+    });
+  });
+
+  it('EC-026: finds nothing', () => {
+    const { apps, database } = setUp();
+    apps.answer([{ readTime: TIME }]);
+    expect(database.find(waiting)).toEqual([]);
+  });
+
+  it('EC-026: cannot leave the project with a strange ID', () => {
+    const { apps, database } = setUp();
+    database.find({ ...waiting, collection: 'campaigns/a?b/recipients' });
+    expect(apps.requests[0]!.url).toBe(`${URL_START}/campaigns/a%3Fb:runQuery`);
+  });
+
+  it('EC-026: fails when an error comes after some records', () => {
+    const { apps, database } = setUp();
+    apps.answer([{ document: ana }, failure(503, 'UNAVAILABLE')]);
+    expect(() => database.find(waiting)).toThrow(expect.objectContaining({ problem: 'no-answer' }));
+  });
+});
+
+describe('read', () => {
+  it('EC-026: keeps the order, and tells which records do not exist', () => {
+    const { apps, database, lastBody } = setUp();
+    apps.answer([
+      { missing: `${ROOT}/suppressions/ana`, readTime: TIME },
+      { found: { name: `${ROOT}/worker/state`, updateTime: LATER } },
+      { found: ana, readTime: TIME },
+    ]);
+    expect(database.read([ANA.path, 'suppressions/ana', 'worker/state'])).toEqual([
+      ANA,
+      undefined,
+      { path: 'worker/state', updateTime: LATER, data: {} },
+    ]);
+    expect(lastBody()).toEqual({
+      documents: [ana.name, `${ROOT}/suppressions/ana`, `${ROOT}/worker/state`],
+    });
+  });
+
+  it.each<[string, unknown]>([
+    ['an empty answer', ''],
+    ['an answer that is cut off', `[{"found": {"name": "${SECRET}`],
+    ['a page', `<html>${SECRET}</html>`],
+    ['no list', {}],
+    ['nothing', 'null'],
+    ['an empty entry', [null]],
+    ['an answer that forgets the record', []],
+    ['another record', [{ missing: `${ROOT}/campaigns/two` }]],
+    ['a record of another project', [{ found: { ...ana, name: 'projects/other/x' } }]],
+    ['a record without its time', [{ found: { ...ana, updateTime: undefined } }]],
+    ['a value of an unknown kind', [{ found: { ...ana, fields: { a: { newValue: 1 } } } }]],
+    ['a value without a kind', [{ found: { ...ana, fields: { a: {} } } }]],
+  ])('EC-026: does not take %s for a missing record', (_name, body) => {
+    const { apps, database } = setUp();
+    apps.answer(body);
+    expect(() => database.read([ANA.path])).toThrow(
+      expect.objectContaining({
+        problem: 'damaged-answer',
+        message: 'The answer of Firestore could not be understood.',
+      }),
+    );
+  });
+
+  it.each(FAILURES)('EC-026: reports %s', (_name, code, body, problem) => {
+    const { apps, database } = setUp();
+    apps.answer(body, code);
+    expect(() => database.read([ANA.path])).toThrow(expect.objectContaining({ problem }));
+  });
+
+  it.each(UNCLEAR)('EC-026: reports %s', (_name, code, body) => {
+    const { apps, database } = setUp();
+    apps.answer(body, code);
+    expect(() => database.read([ANA.path])).toThrow(
+      expect.objectContaining({ problem: 'no-answer' }),
+    );
+  });
+
+  it('EC-026: reports a connection that fails', () => {
+    const { apps, database } = setUp();
+    apps.loseAnswer(new Error(SECRET));
+    expect(() => database.read([ANA.path])).toThrow(
+      expect.objectContaining({
+        problem: 'no-answer',
+        message: 'Firestore did not answer properly. A later run tries again.',
+      }),
+    );
+  });
+});
+
+describe('save', () => {
+  it('EC-026, AC-2: saves several records in one step, each with its exact time', () => {
+    const { apps, database, lastBody } = setUp();
+    apps.answer({ writeResults: [{ updateTime: LATER }, { updateTime: TIME }], commitTime: LATER });
+    const result = database.save([
+      { ...change, data: { status: 'sending', 'a`b\\c': 1 } },
+      { path: 'worker/state', updateTime: undefined, data: { counts: { sent: 1 } } },
+    ]);
+    expect(result).toEqual({ status: 'saved', updateTimes: [LATER, TIME] });
+    expect(apps.requests).toHaveLength(1);
+    expect(lastBody()).toEqual({
+      writes: [
+        {
+          update: {
+            name: ana.name,
+            fields: { status: { stringValue: 'sending' }, 'a`b\\c': { integerValue: '1' } },
+          },
+          updateMask: { fieldPaths: ['`status`', '`a\\`b\\\\c`'] },
+          currentDocument: { updateTime: TIME },
+        },
+        {
+          update: {
+            name: `${ROOT}/worker/state`,
+            fields: { counts: { mapValue: { fields: { sent: { integerValue: '1' } } } } },
+          },
+          updateMask: { fieldPaths: ['`counts`'] },
+          currentDocument: { exists: false },
+        },
+      ],
+    });
+  });
+
+  it.each([
+    [400, 'FAILED_PRECONDITION'],
+    [409, 'ALREADY_EXISTS'],
+    [404, 'NOT_FOUND'],
+    [409, 'ABORTED'],
+  ])('EC-026, AC-2: %i %s means changed meanwhile', (code, status) => {
+    const { apps, database } = setUp();
+    apps.answer(failure(code, status), code);
+    expect(database.save([change])).toEqual({ status: 'changed' });
+  });
+
+  it.each(FAILURES)('EC-026, AC-2: %s is another problem', (_name, code, body, problem) => {
+    const { apps, database } = setUp();
+    apps.answer(body, code);
+    expect(() => database.save([change])).toThrow(expect.objectContaining({ problem }));
+  });
+
+  it.each<[string, number, unknown]>([
+    ...UNCLEAR,
+    ['an empty answer', 200, ''],
+    ['nothing', 200, 'null'],
+    ['no results', 200, {}],
+    ['too few results', 200, { writeResults: [] }],
+    ['a result without a time', 200, { writeResults: [{}] }],
+    ['an empty result', 200, { writeResults: [null] }],
+  ])('EC-026: after %s, the change may be saved', (_name, code, body) => {
+    const { apps, database } = setUp();
+    apps.answer(body, code);
+    expect(() => database.save([change])).toThrow(
+      expect.objectContaining({ problem: 'maybe-saved' }),
+    );
+  });
+
+  it('EC-026: after a lost answer, the change may be saved', () => {
+    const { apps, database } = setUp();
+    apps.loseAnswer(new Error(SECRET));
+    expect(() => database.save([change])).toThrow(
+      expect.objectContaining({
+        problem: 'maybe-saved',
+        message: 'The answer to a save was lost. The change may be saved or not.',
+      }),
+    );
+    expect(apps.requests).toHaveLength(1);
+  });
+});

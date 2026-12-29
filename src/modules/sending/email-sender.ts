@@ -29,3 +29,6 @@ export class DailyLimitError extends Error {}
 
 /** The email was not sent, and trying again later may work. */
 export class TemporarySendError extends Error {}
+
+/** The email was not sent, and trying again does not help. */
+export class FailedSendError extends Error {}

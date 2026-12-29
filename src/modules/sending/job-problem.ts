@@ -1,0 +1,35 @@
+/**
+ * Everything that the cloud job may write in Google's log about a problem. The log must never
+ * contain customer details or the access token, so it only gets these fixed texts.
+ */
+const MESSAGES = {
+  'no-project-id': 'The script property PROJECT_ID is missing.',
+  'invalid-project-id': 'The script property PROJECT_ID is not a Firebase project ID.',
+  'no-site-url': 'The script property SITE_URL is missing.',
+  'invalid-site-url':
+    'The script property SITE_URL must be the real web address, such as https://shop.example.com.',
+  'free-limit': 'Firestore refused the request, because a limit is reached. A later run continues.',
+  'no-permission': 'This account has no access to the database.',
+  'refused-request': 'Firestore did not accept the request.',
+  'no-answer': 'Firestore did not answer properly. A later run tries again.',
+  'damaged-answer': 'The answer of Firestore could not be understood.',
+  'maybe-saved': 'The answer to a save was lost. The change may be saved or not.',
+  'no-email-count': 'Gmail did not tell how many emails are left today.',
+} as const;
+
+export type JobProblem = keyof typeof MESSAGES;
+
+export class JobError extends Error {
+  readonly problem: JobProblem;
+
+  constructor(problem: JobProblem) {
+    super(MESSAGES[problem]);
+    this.problem = problem;
+  }
+}
+
+/** The only text about an error that may be logged or thrown out of the job. */
+export const safeMessage = (error: unknown): string =>
+  error instanceof JobError
+    ? MESSAGES[error.problem]
+    : 'The job stopped because of an unexpected problem.';
