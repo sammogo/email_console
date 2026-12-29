@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type {
   AppsScript,
   AppsScriptBlob,
@@ -6,8 +7,15 @@ import type {
   MailOptions,
 } from '../apps-script/globals.ts';
 
-/** How Firestore answers a query that finds nothing. */
-const NOTHING_FOUND = [{ readTime: '2026-01-05T09:00:00.123456Z' }];
+const TIME = '2026-01-05T09:00:00.123456Z';
+
+/** How Firestore answers when it holds nothing. It accepts every change. */
+function answerWhenEmpty(url: string, payload: string): unknown {
+  const { documents, writes } = JSON.parse(payload) as { documents?: string[]; writes?: unknown[] };
+  if (url.endsWith(':batchGet')) return documents!.map((missing) => ({ missing, readTime: TIME }));
+  if (url.endsWith(':commit')) return { writeResults: writes!.map(() => ({ updateTime: TIME })) };
+  return [{ readTime: TIME }];
+}
 
 /** Google Apps Script without the internet. It records requests and emails. */
 export class FakeAppsScript implements AppsScript {
@@ -16,6 +24,8 @@ export class FakeAppsScript implements AppsScript {
     SITE_URL: 'https://shop.example.com',
   };
   token = 'made-up-token';
+  /** The Gmail account that owns the timer. Empty when the permission is missing. */
+  ownAddress = 'shop@example.com';
   readonly requests: { url: string; options: FetchOptions }[] = [];
   readonly emails: MailOptions[] = [];
   emailsLeft = 100;
@@ -40,7 +50,8 @@ export class FakeAppsScript implements AppsScript {
   readonly UrlFetchApp = {
     fetch: (url: string, options: FetchOptions): FetchResponse => {
       this.requests.push({ url, options });
-      const answer = this.#answers.shift() ?? { code: 200, text: JSON.stringify(NOTHING_FOUND) };
+      const text = () => JSON.stringify(answerWhenEmpty(url, options.payload));
+      const answer = this.#answers.shift() ?? { code: 200, text: text() };
       if (answer instanceof Error) throw answer;
       return { getResponseCode: () => answer.code, getContentText: () => answer.text };
     },
@@ -75,8 +86,18 @@ export class FakeAppsScript implements AppsScript {
     },
   };
 
+  readonly Session = { getEffectiveUser: () => ({ getEmail: () => this.ownAddress }) };
+
   /** As in Apps Script, bytes are plain lists with numbers from -128 to 127. */
   readonly Utilities = {
+    DigestAlgorithm: { SHA_256: 'the algorithm SHA-256' },
+    Charset: { UTF_8: 'the charset UTF-8' },
+    computeDigest: (algorithm: unknown, value: string, charset: unknown): number[] => {
+      if (algorithm !== 'the algorithm SHA-256' || charset !== 'the charset UTF-8') {
+        throw new Error('The parameters do not match.');
+      }
+      return [...new Int8Array(createHash('sha256').update(value, 'utf8').digest())];
+    },
     base64Decode: (encoded: string): number[] => {
       const bytes = Buffer.from(encoded, 'base64');
       if (bytes.toString('base64') !== encoded) throw new Error('Could not decode string.');

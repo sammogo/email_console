@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing';
 import {
@@ -16,6 +17,7 @@ import { FirestoreRest } from '../../src/adapters/apps-script/firestore-rest.ts'
 import { FakeAppsScript } from '../../src/adapters/fakes/fake-apps-script.ts';
 import { fakeServices } from '../../src/adapters/fakes/fake-services.ts';
 import { FirebaseCampaigns } from '../../src/adapters/firebase-campaigns.ts';
+import { FirebaseSenders } from '../../src/adapters/firebase-senders.ts';
 import type { ConfirmedCampaign } from '../../src/modules/campaigns/campaigns.ts';
 import { confirmCampaign, openReview } from '../../src/modules/campaigns/confirm.ts';
 import { EMPTY_DRAFT } from '../../src/modules/campaigns/drafts.ts';
@@ -241,18 +243,22 @@ describe('EC-027: the built job with a campaign that the panel confirmed', () =>
     code = readFileSync('dist/worker/Code.js', 'utf8');
   });
 
+  const SHOP = 'shop@example.com';
+  const idOf = (address: string) => createHash('sha256').update(address).digest('hex');
   /** One copy of the job, which has its own lock. `later` moves its clock forward. */
-  const copy = () => {
+  const copy = (address = SHOP) => {
     const { apps, answers } = connect();
+    apps.ownAddress = address;
     let later = 0;
     class MovedDate extends Date {
       constructor(value?: number | string) {
         super(value ?? Date.now() + later * 60_000);
       }
     }
-    const { UrlFetchApp, ScriptApp, LockService, PropertiesService, MailApp, Utilities } = apps;
+    const { UrlFetchApp, ScriptApp, LockService, PropertiesService, MailApp } = apps;
+    const { Session, Utilities } = apps;
     const services = { UrlFetchApp, ScriptApp, LockService, PropertiesService, MailApp };
-    const { runQueue } = loadWorker(code, { ...services, Utilities, Date: MovedDate });
+    const { runQueue } = loadWorker(code, { ...services, Session, Utilities, Date: MovedDate });
     const advanceMinutes = (minutes: number) => {
       later += minutes;
     };
@@ -275,6 +281,8 @@ describe('EC-027: the built job with a campaign that the panel confirmed', () =>
       await business.save({ name: 'Shop', address: '1 Main Street', email: '', phone: '555-0100' });
       senders.entries = [{ id: 's', email: 's@example.com', lastRunAt: createdAt, emailsLeft: 9 }];
       senders.chosen = 's';
+      // The job looks for the choice in the real place.
+      await setDoc(doc(database, 'settings/sender'), { senderId: idOf(SHOP) });
       const content = { ...EMPTY_TEMPLATE, name: 'News', subject: 'News for {{firstName}}' };
       const text = 'Hi {{firstName}} {{lastName}},\n\nsee https://example.com/élan.';
       await templates.add({ ...content, text, id: 'spring', updatedAt: createdAt }, pictures);
@@ -300,11 +308,11 @@ describe('EC-027: the built job with a campaign that the panel confirmed', () =>
   const statusOf = async (name: string) =>
     (await stored(`campaigns/one/recipients/${name}`))!['status'] as unknown;
 
-  it('makes two searches when the queue is empty', () => {
+  it('makes two searches when the queue is empty, and reports its account', () => {
     const { apps, answers, runQueue } = copy();
     expect(runQueue()).toEqual({ sent: 0 });
     const good = { code: 200, status: undefined };
-    expect(answers).toEqual([good, good]);
+    expect(answers).toEqual([good, good, good, good]);
     expect(apps.emails).toEqual([]);
     expect(apps.isLocked).toBe(false);
   }, 60_000);
@@ -481,7 +489,7 @@ describe('EC-027: the built job with a campaign that the panel confirmed', () =>
     let saves = 0;
     first.apps.UrlFetchApp.fetch = (url, options) => {
       if (url.endsWith(':commit')) saves += 1;
-      if (saves === 2) throw new Error('The program is gone.');
+      if (saves >= 2) throw new Error('The program is gone.');
       return fetch(url, options);
     };
     // It blocked her, but did not mark the request.
@@ -557,8 +565,9 @@ describe('EC-027: the built job with a campaign that the panel confirmed', () =>
     first.answers.length = 0;
     first.advanceMinutes(24 * 60 - 1);
     expect(first.runQueue()).toEqual({ sent: 0 });
-    // The requests, the running campaigns, who is "sending", and the limit together with its state.
-    expect(first.answers).toEqual(Array(4).fill({ code: 200, status: undefined }));
+    // The requests, the running campaigns, who is "sending", the limit together with its state and
+    // the chosen account, and the report in two steps.
+    expect(first.answers).toEqual(Array(6).fill({ code: 200, status: undefined }));
     expect(await stored('worker/state')).toEqual(state);
     // Including the 6 minutes that the last email of a run counts longer.
     first.advanceMinutes(8);
@@ -592,6 +601,71 @@ describe('EC-027: the built job with a campaign that the panel confirmed', () =>
     advanceMinutes(24 * 60 + 7);
     expect(runQueue()).toEqual({ sent: 1 });
     expect(await shown()).toMatchObject({ status: 'finished' });
+  }, 60_000);
+
+  it('EC-043 AC-1, AC-2: reports an account that the panel can list and choose, and waits for it', async () => {
+    await confirm(['ana']);
+    await inPanel((database) => deleteDoc(doc(database, 'settings/sender')));
+    const { apps, runQueue } = copy(' Shop@Example.com ');
+    apps.emailsLeft = 42;
+    expect(runQueue()).toEqual({ sent: 0 });
+    expect(await statusOf('ana')).toBe('waiting');
+    await put('allowedUsers/owner@example.com', {});
+    const owner = environment
+      .authenticatedContext('owner', { email: 'owner@example.com', email_verified: true })
+      .firestore() as unknown as Firestore;
+    // With the security rules, as the owner does it.
+    const senders = new FirebaseSenders(owner);
+    const [sender, ...others] = await senders.list();
+    expect(others).toEqual([]);
+    expect(sender).toEqual({
+      id: idOf(SHOP),
+      email: SHOP,
+      lastRunAt: expect.any(Date) as Date,
+      emailsLeft: 42,
+    });
+    expect(Object.keys((await stored(`senders/${idOf(SHOP)}`))!).sort()).toEqual([
+      'email',
+      'emailsLeft',
+      'lastRunAt',
+    ]);
+    await senders.choose(sender!.id);
+    expect(runQueue()).toEqual({ sent: 1 });
+    expect(await stored('campaigns/one/recipients/ana')).toMatchObject({
+      status: 'sent',
+      senderId: idOf(SHOP),
+    });
+  }, 60_000);
+
+  it('EC-043 AC-3, AC-7: another account continues, and ends what the old one left', async () => {
+    await confirm(['ana', 'bea', 'cleo']);
+    const [first, second] = [copy(), copy('new@example.com')];
+    const send = first.apps.MailApp.sendEmail;
+    first.apps.MailApp.sendEmail = (options) => {
+      send(options);
+      const { database } = connect();
+      const [choice] = database.read(['settings/sender']);
+      database.save([{ ...choice!, data: { senderId: idOf('new@example.com') } }]);
+    };
+    expect(first.runQueue()).toEqual({ sent: 1 });
+    expect(await statusOf('bea')).toBe('waiting');
+    // As if the first copy had stopped before it saved the result of another email.
+    const bea = (await stored('campaigns/one/recipients/bea'))!;
+    const sendingAt = Timestamp.now();
+    const left = { ...bea, status: 'sending', attempts: 1, sendingAt, senderId: idOf(SHOP) };
+    await put('campaigns/one/recipients/bea', left);
+    second.advanceMinutes(11);
+    expect(first.runQueue()).toEqual({ sent: 0 });
+    expect(second.runQueue()).toEqual({ sent: 1 });
+    expect(first.apps.emails.map(({ to }) => to)).toEqual(['ana@example.com']);
+    expect(second.apps.emails.map(({ to }) => to)).toEqual(['cleo@example.com']);
+    expect(await statusOf('bea')).toBe('uncertain');
+    expect(await shown()).toMatchObject({
+      status: 'finished',
+      counts: { total: 3, sent: 2, uncertain: 1 },
+    });
+    // Both accounts share the count of the last 24 hours.
+    expect((await stored('worker/state'))!['sentAt']).toHaveLength(2);
   }, 60_000);
 
   it('EC-044 AC-4: sends the 3 largest pictures to everybody, with every byte as it was', async () => {

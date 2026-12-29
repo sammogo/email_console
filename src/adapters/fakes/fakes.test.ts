@@ -55,6 +55,23 @@ describe('FakeAppsScript', () => {
   });
 });
 
+describe('EC-043: the SHA-256 of FakeAppsScript', () => {
+  const { computeDigest, DigestAlgorithm, Charset } = new FakeAppsScript().Utilities;
+
+  it('gives bytes from -128 to 127, as Apps Script does', () => {
+    // The known SHA-256 value of "abc" starts with ba7816bf.
+    const bytes = computeDigest(DigestAlgorithm.SHA_256, 'abc', Charset.UTF_8);
+    expect(bytes.slice(0, 4)).toEqual([0xba - 256, 0x78, 0x16, 0xbf - 256]);
+    expect(bytes).toHaveLength(32);
+  });
+
+  it('refuses another algorithm or charset', () => {
+    const problem = 'The parameters do not match.';
+    expect(() => computeDigest('MD5', 'abc', Charset.UTF_8)).toThrow(problem);
+    expect(() => computeDigest(DigestAlgorithm.SHA_256, 'abc', undefined)).toThrow(problem);
+  });
+});
+
 describe('FakeJobDatabase', () => {
   const waiting = { collection: 'a/b/c', field: 'status', is: 'waiting', limit: 2 };
 

@@ -1,6 +1,7 @@
 /**
  * Decides whether one more email may be sent now. Every attempt takes a place in the last 24 hours,
- * also when it fails, and `worker/state` holds these places for all copies of the job together.
+ * also when it fails, and `worker/state` holds these places for all copies of the job together. So
+ * choosing another account never raises the limit. A copy that is not chosen may send nothing.
  */
 import type { Clock } from '../../shared/clock.ts';
 import { HIGHEST_LIMIT, isDailyLimit, readDailyLimit } from './daily-limit.ts';
@@ -9,6 +10,7 @@ import { hasSentBefore } from './has-sent-before.ts';
 import type { HeldRecord } from './job-campaign.ts';
 import type { Fields, JobDatabase, StoredRecord } from './job-database.ts';
 import { JobError } from './job-problem.ts';
+import { CHOICE, isChosen, type OwnAccount } from './own-account.ts';
 
 const SETTING = 'settings/sending';
 const STATE = 'worker/state';
@@ -22,11 +24,13 @@ export interface LimitServices {
   database: JobDatabase;
   gmail: Pick<EmailSender, 'emailsLeft'>;
   clock: Clock;
+  /** Undefined when the job could not read its own address. */
+  account: OwnAccount | undefined;
 }
 
 export type StartResult =
   | { status: 'started'; updateTime: string }
-  /** Certainly not saved: the record was changed meanwhile, or there is no place left. */
+  /** Certainly not saved: the record or the chosen account changed, or there is no place left. */
   | { status: 'not-started' };
 
 /**
@@ -35,6 +39,8 @@ export type StartResult =
  */
 export class SendLimit {
   readonly #services: LimitServices;
+  /** Whether the owner had chosen this account when it was read last. */
+  #isChosen = false;
   #limit = 0;
   /** How many emails this account may still send in this run. */
   #gmailLeft = 0;
@@ -54,7 +60,8 @@ export class SendLimit {
 
   isReached(): boolean {
     // Written like this, a strange answer of Gmail also means that nothing is left.
-    return !(this.#gmailLeft >= 1) || this.#recent().length >= this.#limit;
+    const isEmpty = !(this.#gmailLeft >= 1);
+    return !this.#isChosen || isEmpty || this.#recent().length >= this.#limit;
   }
 
   /**
@@ -103,9 +110,13 @@ export class SendLimit {
     }
   }
 
-  /** Brings the limit and the places up to date, and returns the other records. */
+  /** Brings the choice, the limit and the places up to date, and returns the other records. */
   #read(paths: string[]): (StoredRecord | undefined)[] {
-    const [setting, state, ...others] = this.#readRecords([SETTING, STATE, ...paths]);
+    const records = this.#readRecords([SETTING, STATE, CHOICE, ...paths]);
+    const [setting, state, choice, ...others] = records;
+    this.#isChosen = isChosen(choice, this.#services.account);
+    // The limit and the places are then the business of the chosen account, also when damaged.
+    if (!this.#isChosen) return others;
     this.#limit = limitIn(setting);
     const sentAt = this.#timesIn(state);
     if (sentAt) {

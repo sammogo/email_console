@@ -20,6 +20,21 @@ const buildJob = () => {
   return readFileSync(BUILT, 'utf8');
 };
 
+/** Everything that Apps Script gives to the job. */
+const servicesOf = (apps: FakeAppsScript) => {
+  const { UrlFetchApp, ScriptApp, LockService, PropertiesService, MailApp } = apps;
+  const { Session, Utilities } = apps;
+  const services = { UrlFetchApp, ScriptApp, LockService, PropertiesService, MailApp };
+  return { ...services, Session, Utilities };
+};
+const accountId = (address: string) => createHash('sha256').update(address).digest('hex');
+/** EC-043: the owner chose the account of this copy. Without a choice, the job sends nothing. */
+const choiceOf = ({ ownAddress }: FakeAppsScript) => ({
+  path: 'settings/sender',
+  updateTime: undefined,
+  data: { senderId: accountId(ownAddress) },
+});
+
 test('EC-026: AC-7 the built job ends without an error and sends nothing when the queue is empty', () => {
   const apps = new FakeAppsScript();
   apps.token = EMULATOR_TOKEN;
@@ -27,29 +42,31 @@ test('EC-026: AC-7 the built job ends without an error and sends nothing when th
   const answers: { url: string; collection?: string; code: number; found: unknown[] }[] = [];
   apps.UrlFetchApp.fetch = (url, options) => {
     const response = fetchFromEmulator(url, options);
-    const entries = JSON.parse(response.getContentText()) as { document?: unknown }[];
-    const found = entries.filter(({ document }) => document);
+    // A search and reading give a list, and saving gives one object.
+    const entries = [JSON.parse(response.getContentText())].flat() as {
+      document?: unknown;
+      found?: unknown;
+    }[];
+    const found = entries.filter((entry) => entry.document ?? entry.found);
     const { structuredQuery } = JSON.parse(options.payload) as {
-      structuredQuery: { from: { collectionId: string }[] };
+      structuredQuery?: { from: { collectionId: string }[] };
     };
-    const collection = structuredQuery.from[0]?.collectionId;
+    const collection = structuredQuery?.from[0]?.collectionId;
     answers.push({ url, collection, code: response.getResponseCode(), found });
     return response;
   };
-  const { UrlFetchApp, ScriptApp, LockService, PropertiesService, MailApp } = apps;
-  const services = { UrlFetchApp, ScriptApp, LockService, PropertiesService, MailApp };
 
-  expect(loadWorker(buildJob(), services).runQueue()).toEqual({ sent: 0 });
+  expect(loadWorker(buildJob(), servicesOf(apps)).runQueue()).toEqual({ sent: 0 });
 
   // The local Firestore really answered, and it found no request to unsubscribe and no campaign.
-  const nothing = {
-    url: `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents:runQuery`,
-    code: 200,
-    found: [],
-  };
+  const documents = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents`;
+  const nothing = { url: `${documents}:runQuery`, code: 200, found: [] };
   expect(answers).toEqual([
     { ...nothing, collection: 'unsubscribes' },
     { ...nothing, collection: 'campaigns' },
+    // EC-043: then it reports its account, which was not connected before.
+    { ...nothing, url: `${documents}:batchGet`, collection: undefined },
+    { ...nothing, url: `${documents}:commit`, collection: undefined },
   ]);
   expect(apps.emails).toEqual([]);
   expect(apps.isLocked).toBe(false);
@@ -62,7 +79,6 @@ test('EC-027: a campaign that the built job sent is shown as finished, and canno
   apps.token = EMULATOR_TOKEN;
   apps.properties = { ...apps.properties, PROJECT_ID };
   apps.UrlFetchApp.fetch = fetchFromEmulator;
-  const { UrlFetchApp, ScriptApp, LockService, PropertiesService, MailApp } = apps;
   const now = new Date();
   const person = { firstName: 'Ana', lastName: '', linkCode: 'a'.repeat(32) };
   const waiting = { ...person, status: 'waiting', attempts: 0 };
@@ -70,6 +86,7 @@ test('EC-027: a campaign that the built job sent is shown as finished, and canno
   const recipients = `${campaign}/recipients`;
   const create = (path: string, data: Fields) => ({ path, updateTime: undefined, data });
   const saved = new FirestoreRest(apps, PROJECT_ID).save([
+    choiceOf(apps),
     create(campaign, {
       name: 'May sale',
       status: 'running',
@@ -96,8 +113,7 @@ test('EC-027: a campaign that the built job sent is shown as finished, and canno
   ]);
   expect(saved.status).toBe('saved');
 
-  const services = { UrlFetchApp, ScriptApp, LockService, PropertiesService, MailApp };
-  expect(loadWorker(buildJob(), services).runQueue()).toEqual({ sent: 2 });
+  expect(loadWorker(buildJob(), servicesOf(apps)).runQueue()).toEqual({ sent: 2 });
   expect(apps.emails.map(({ to }) => to)).toEqual(['ana@example.com', 'bea@example.com']);
 
   await page.goto('/#/campaigns');
@@ -124,7 +140,6 @@ test('EC-029: the built job obeys the limit that the owner saved, and the rest k
   apps.token = EMULATOR_TOKEN;
   apps.properties = { ...apps.properties, PROJECT_ID };
   apps.UrlFetchApp.fetch = fetchFromEmulator;
-  const { UrlFetchApp, ScriptApp, LockService, PropertiesService, MailApp } = apps;
   const now = new Date();
   const campaign = `campaigns/${'e'.repeat(32)}`;
   const create = (path: string, data: Fields) => ({ path, updateTime: undefined, data });
@@ -134,6 +149,7 @@ test('EC-029: the built job obeys the limit that the owner saved, and the rest k
       ...{ linkCode: 'a'.repeat(32), status: 'waiting', attempts: 0 },
     });
   const saved = new FirestoreRest(apps, PROJECT_ID).save([
+    choiceOf(apps),
     create(campaign, {
       name: 'June sale',
       status: 'running',
@@ -166,8 +182,7 @@ test('EC-029: the built job obeys the limit that the owner saved, and the rest k
   await setting.getByRole('button', { name: 'Save limit', exact: true }).click();
   await expect(setting.getByRole('status')).toHaveText('The daily limit was saved.');
 
-  const services = { UrlFetchApp, ScriptApp, LockService, PropertiesService, MailApp };
-  const { runQueue } = loadWorker(buildJob(), services);
+  const { runQueue } = loadWorker(buildJob(), servicesOf(apps));
   expect(runQueue()).toEqual({ sent: 2 });
   expect(runQueue()).toEqual({ sent: 0 });
   expect(apps.emails.map(({ to }) => to)).toEqual(['ana@example.com', 'bea@example.com']);
@@ -185,7 +200,6 @@ test('EC-028: a customer who unsubscribes after the campaign was confirmed gets 
   apps.token = EMULATOR_TOKEN;
   apps.properties = { ...apps.properties, PROJECT_ID };
   apps.UrlFetchApp.fetch = fetchFromEmulator;
-  const { UrlFetchApp, ScriptApp, LockService, PropertiesService, MailApp } = apps;
   const database = new FirestoreRest(apps, PROJECT_ID);
   const now = new Date();
   const campaign = `campaigns/${'c'.repeat(32)}`;
@@ -194,6 +208,7 @@ test('EC-028: a customer who unsubscribes after the campaign was confirmed gets 
   const codeOf = (name: string) => idOf(name).slice(0, 32);
   const names = ['ana', 'bea', 'cleo'];
   const saved = database.save([
+    choiceOf(apps),
     create(campaign, {
       name: 'July sale',
       status: 'running',
@@ -233,8 +248,7 @@ test('EC-028: a customer who unsubscribes after the campaign was confirmed gets 
   await page.getByRole('button', { name: 'Unsubscribe', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('You are unsubscribed.');
 
-  const services = { UrlFetchApp, ScriptApp, LockService, PropertiesService, MailApp };
-  expect(loadWorker(buildJob(), services).runQueue()).toEqual({ sent: 2 });
+  expect(loadWorker(buildJob(), servicesOf(apps)).runQueue()).toEqual({ sent: 2 });
   const sentTo = apps.emails.map(({ to }) => to).sort();
   expect(sentTo).toEqual(['ana@example.com', 'cleo@example.com']);
   const [bea] = database.read([`${campaign}/recipients/${idOf('bea')}`]);
@@ -253,6 +267,109 @@ test('EC-028: a customer who unsubscribes after the campaign was confirmed gets 
   await expect(labels).toHaveText([/^Unsubscribed on /, /^Bounced on /, blocked]);
   await page.getByRole('button', { name: 'Undo bounced', exact: true }).click();
   await expect(labels).toHaveText([/^Unsubscribed on /, blocked]);
+
+  await page.goto('/#/campaigns');
+  const row = page.getByRole('list', { name: 'Campaigns' }).getByRole('listitem');
+  await expect(row).toContainText('Finished');
+  await expect(row).toContainText('2 sent');
+});
+
+test('EC-043: a connected account appears in Settings by itself, and sends only after the owner chose it', async ({
+  page,
+}) => {
+  const token = 'made-up-secret-token';
+  /** A copy of the job in its own Google account. Its token opens the local Firestore. */
+  const connect = (address: string) => {
+    const apps = new FakeAppsScript();
+    apps.token = token;
+    apps.ownAddress = address;
+    apps.properties = { ...apps.properties, PROJECT_ID };
+    apps.UrlFetchApp.fetch = (url, options) => {
+      expect(options.headers['Authorization']).toBe(`Bearer ${token}`);
+      const headers = { ...options.headers, Authorization: `Bearer ${EMULATOR_TOKEN}` };
+      return fetchFromEmulator(url, { ...options, headers });
+    };
+    return apps;
+  };
+  const shop = connect('Shop@Example.com');
+  const other = connect('other@example.com');
+  const local = new FakeAppsScript();
+  local.token = EMULATOR_TOKEN;
+  local.UrlFetchApp.fetch = fetchFromEmulator;
+  const database = new FirestoreRest(local, PROJECT_ID);
+  const now = new Date();
+  const campaign = `campaigns/${'9'.repeat(32)}`;
+  const create = (path: string, data: Fields) => ({ path, updateTime: undefined, data });
+  const saved = database.save([
+    create(campaign, {
+      name: 'September sale',
+      status: 'running',
+      createdBy: 'owner@example.com',
+      createdAt: now,
+      confirmedBy: 'owner@example.com',
+      confirmedAt: now,
+      attemptId: 'b'.repeat(32),
+      template: {
+        ...{ name: 'News', subject: 'Hello', heading: '', text: 'We have news.' },
+        ...{ buttonLabel: '', buttonUrl: '', updatedAt: now },
+        fallbacks: { firstName: 'there', lastName: '', fullName: 'there' },
+      },
+      details: { name: 'Shop', address: '1 Main Street', email: 'shop@example.com', phone: '' },
+      counts: { total: 2, sent: 0, failed: 0, uncertain: 0, skipped: 0 },
+      pictureCount: 0,
+    }),
+    ...['ana', 'bea'].flatMap((name) => {
+      const person = { firstName: name, lastName: '', linkCode: 'a'.repeat(32) };
+      const waiting = { ...person, status: 'waiting', attempts: 0 };
+      return [
+        create(`${campaign}/recipients/${name}`, { ...waiting, email: `${name}@example.com` }),
+        create(`customers/${name}`, person),
+      ];
+    }),
+  ]);
+  expect(saved.status).toBe('saved');
+
+  await page.goto('/#/settings');
+  await page.getByLabel('Email address').fill('owner@example.com');
+  await page.getByRole('button', { name: 'Sign in for testing' }).click();
+  const section = page.getByRole('region', { name: 'Sending account' });
+  await expect(section).toContainText('No Gmail account is connected');
+
+  const code = buildJob();
+  const fromShop = loadWorker(code, servicesOf(shop));
+  const fromOther = loadWorker(code, servicesOf(other));
+  expect(fromShop.runQueue()).toEqual({ sent: 0 });
+  expect(fromOther.runQueue()).toEqual({ sent: 0 });
+  expect([...shop.emails, ...other.emails]).toEqual([]);
+
+  await page.reload();
+  const accounts = section
+    .getByRole('list', { name: 'Connected Gmail accounts' })
+    .getByRole('listitem');
+  await expect(accounts).toHaveCount(2);
+  await expect(accounts.nth(0)).toContainText('other@example.com');
+  await expect(accounts.nth(1)).toContainText('shop@example.com');
+  await expect(section).toContainText('No sending account is chosen');
+  await expect(section).not.toContainText('Not responding');
+  // Neither the page nor the entry that it reads holds a token.
+  expect(await page.content()).not.toContain(token);
+  const [entry] = database.read([`senders/${accountId('shop@example.com')}`]);
+  expect(Object.keys(entry!.data).sort()).toEqual(['email', 'emailsLeft', 'lastRunAt']);
+  expect(JSON.stringify(entry)).not.toContain(token);
+
+  await section.getByRole('button', { name: 'Choose shop@example.com', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Send from this account?' });
+  await expect(dialog).toContainText('2 emails are still waiting to be sent.');
+  await dialog.getByRole('button', { name: 'Send from this account', exact: true }).click();
+  await expect(accounts.nth(1)).toContainText('Sends your emails');
+  await expect(accounts.nth(0)).not.toContainText('Sends your emails');
+
+  expect(fromOther.runQueue()).toEqual({ sent: 0 });
+  expect(fromShop.runQueue()).toEqual({ sent: 2 });
+  expect(fromShop.runQueue()).toEqual({ sent: 0 });
+  expect(fromOther.runQueue()).toEqual({ sent: 0 });
+  expect(shop.emails.map(({ to }) => to)).toEqual(['ana@example.com', 'bea@example.com']);
+  expect(other.emails).toEqual([]);
 
   await page.goto('/#/campaigns');
   const row = page.getByRole('list', { name: 'Campaigns' }).getByRole('listitem');
@@ -288,8 +405,10 @@ const confirmWithPicture = async (page: Page) => {
     create('settings/business', {
       ...{ name: 'Shop', address: '1 Main Street', email: 'shop@example.com', phone: '' },
     }),
-    create('senders/one', { email: 'sender@example.com', lastRunAt: now, emailsLeft: 100 }),
-    create('settings/sender', { senderId: 'one' }),
+    create(`senders/${accountId(apps.ownAddress)}`, {
+      ...{ email: apps.ownAddress, lastRunAt: now, emailsLeft: 100 },
+    }),
+    choiceOf(apps),
     ...['ana', 'bea'].map((name) => {
       const id = createHash('sha256').update(`${name}@example.com`).digest('hex');
       return create(`customers/${id}`, {
@@ -333,9 +452,7 @@ const confirmWithPicture = async (page: Page) => {
   await expect(facts.nth(0)).toHaveText('Sending');
   await expect(facts.nth(1)).toHaveText('2 waiting of 2');
 
-  const { UrlFetchApp, ScriptApp, LockService, PropertiesService, MailApp, Utilities } = apps;
-  const services = { UrlFetchApp, ScriptApp, LockService, PropertiesService, MailApp, Utilities };
-  const { runQueue } = loadWorker(buildJob(), services);
+  const { runQueue } = loadWorker(buildJob(), servicesOf(apps));
   /** Both customers got the picture exactly as the template had it when she confirmed. */
   const expectPictureInEmails = () => {
     const sentTo = apps.emails.map(({ to }) => to).sort();

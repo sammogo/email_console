@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { build } from 'esbuild';
 import { describe, expect, it } from 'vitest';
 import { loadWorker } from '../../harness/lib/worker-simulator.ts';
@@ -15,7 +16,8 @@ describe('runQueue', () => {
   it('EC-026, AC-1: looks for running campaigns in the project, and sends nothing without one', () => {
     const apps = new FakeAppsScript();
     expect(runQueue(apps)).toEqual({ sent: 0 });
-    expect(apps.requests).toHaveLength(2);
+    // The last two report the account (EC-043).
+    expect(apps.requests).toHaveLength(4);
     // EC-028: first the open requests to unsubscribe.
     expect(JSON.parse(apps.requests[0]!.options.payload)).toEqual({
       structuredQuery: {
@@ -71,9 +73,14 @@ describe('runQueue', () => {
     apps.answer([{ document: { name: root, updateTime, fields: campaign } }]);
     apps.answer([]);
     const state = `${documents}/worker/state`;
+    const choice = `${documents}/settings/sender`;
+    // EC-043: the ID that the panel saves for the address of this copy.
+    const senderId = createHash('sha256').update('shop@example.com').digest('hex');
+    const chosen = { found: { name: choice, updateTime, fields: toRestFields({ senderId }) } };
     apps.answer([
       { found: { name: state, updateTime, fields: toRestFields({ sentAt: [] }) } },
       { missing: `${documents}/settings/sending` },
+      chosen,
     ]);
     const name = `${root}/recipients/ana`;
     apps.answer([{ document: { name, updateTime, fields: toRestFields(ana) } }]);
@@ -84,25 +91,69 @@ describe('runQueue', () => {
       { found: { name: `${documents}/customers/ana`, updateTime, fields } },
       { missing: `${documents}/suppressions/ana` },
       { missing: `${documents}/unsubscribes/code1` },
+      chosen,
     ]);
     apps.answer({ writeResults: [{ updateTime }, { updateTime }] });
     apps.answer({ writeResults: [{ updateTime }, { updateTime }] });
     expect(runQueue(apps, clock)).toEqual({ sent: 1 });
     expect(apps.emails).toMatchObject([{ to: 'ana@example.com', name: 'Shop', subject: 'Hello' }]);
     expect(apps.emails[0]!.body).toContain('https://shop.example.com/unsubscribe#code1');
-    expect(apps.requests).toHaveLength(9);
+    expect(apps.requests).toHaveLength(11);
     const saved = JSON.parse(apps.requests[7]!.options.payload) as { writes: unknown[] };
     expect(saved.writes).toMatchObject([
       {
         update: {
           name,
-          fields: toRestFields({ status: 'sending', attempts: 1, sendingAt: clock.now() }),
+          fields: toRestFields({
+            ...{ status: 'sending', attempts: 1, sendingAt: clock.now() },
+            senderId,
+          }),
         },
         currentDocument: { updateTime },
       },
       // EC-029: her place in the daily limit is saved in the same step.
       { update: { name: state }, currentDocument: { updateTime } },
     ]);
+    expect(apps.isLocked).toBe(false);
+  });
+
+  it('EC-043, AC-1: reports its own address, the time and the emails left, and no token', () => {
+    const apps = new FakeAppsScript();
+    apps.ownAddress = 'Shop@Example.com';
+    apps.emailsLeft = 42;
+    const clock = new FakeClock();
+    expect(runQueue(apps, clock)).toEqual({ sent: 0 });
+    const id = createHash('sha256').update('shop@example.com').digest('hex');
+    const name = `projects/demo-example-shop/databases/(default)/documents/senders/${id}`;
+    const { url, options } = apps.requests.at(-1)!;
+    expect(url).toMatch(/:commit$/);
+    expect(JSON.parse(options.payload)).toEqual({
+      writes: [
+        {
+          update: {
+            name,
+            fields: {
+              email: { stringValue: 'shop@example.com' },
+              lastRunAt: { timestampValue: '2026-01-05T09:00:00.000Z' },
+              emailsLeft: { integerValue: '42' },
+            },
+          },
+          updateMask: { fieldPaths: ['`email`', '`lastRunAt`', '`emailsLeft`'] },
+          currentDocument: { exists: false },
+        },
+      ],
+    });
+    expect(apps.requests.map((one) => one.options.payload).join()).not.toContain(apps.token);
+  });
+
+  it('EC-043, AC-2: says that it cannot read its own address, after looking for requests', () => {
+    const apps = new FakeAppsScript();
+    apps.ownAddress = '';
+    expect(() => runQueue(apps)).toThrow(
+      'This copy of the job could not read the address of its Gmail account, so it sends nothing.',
+    );
+    expect(apps.requests[0]!.options.payload).toContain('"unsubscribes"');
+    expect(apps.requests).toHaveLength(2);
     expect(apps.isLocked).toBe(false);
   });
 
@@ -132,7 +183,7 @@ describe('runQueue', () => {
       });
       expect(runQueue(apps)).toEqual({ sent: 0 });
       expect(calls).toEqual(busy ? ['try for 0 ms'] : ['try for 0 ms', 'release']);
-      expect(apps.requests).toHaveLength(busy ? 0 : 2);
+      expect(apps.requests).toHaveLength(busy ? 0 : 4);
     },
   );
 
@@ -166,7 +217,8 @@ describe('runQueue', () => {
       throw new Error(SECRET);
     };
     expect(() => runQueue(apps)).toThrow('The job stopped because of an unexpected problem.');
-    expect(locks).toEqual([true]);
+    // EC-043: the second one is for the report, which also comes after a crash.
+    expect(locks).toEqual([true, true]);
     expect(apps.isLocked).toBe(false);
   });
 

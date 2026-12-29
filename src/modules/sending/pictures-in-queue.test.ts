@@ -33,6 +33,8 @@ const setUp = () => {
   const gmail = new FakeGmail(clock, 10_000);
   const setLimit = (dailyLimit: number) => store.put('settings/sending', { dailyLimit });
   setLimit(400);
+  const account = { id: 'shop-id', email: 'shop@example.com' };
+  store.put('settings/sender', { senderId: account.id });
   store.put('worker/state', { sentAt: [] });
 
   const putPictures = (id: string, pictures: TemplatePicture[]) =>
@@ -71,7 +73,8 @@ const setUp = () => {
       emailsLeft: () => emailsLeft,
     };
     try {
-      sendQueue({ database, gmail: sender, clock, siteAddress: 'https://shop.example.com' });
+      const siteAddress = 'https://shop.example.com';
+      sendQueue({ database, gmail: sender, clock, siteAddress, account });
     } catch (error) {
       if (!(error instanceof JobError)) throw error;
       problem = error.problem;
@@ -243,7 +246,8 @@ describe('EC-044 AC-6: a picture that cannot be read', () => {
       world.clock.advanceMinutes(10);
       expect(world.run()).toEqual({ searches: 1, problem: 'damaged-pictures' });
     }
-    expect(world.store.writes).toBe(writes);
+    // Only the 3 reports of the account.
+    expect(world.store.writes).toBe(writes + 3);
     expect(world.store.list('campaigns/one/recipients')).toMatchObject([
       { status: 'waiting', attempts: 0 },
       { status: 'waiting', attempts: 0 },

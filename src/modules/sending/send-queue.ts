@@ -10,6 +10,9 @@
  * whether she may still get the email. The first of these two moments counts: whoever unsubscribed
  * before it gets nothing, whichever of her links she used. If she does so between this moment and
  * the handing over, which is always less than a minute, she can still get this one email.
+ *
+ * The same check reads which account the owner chose. Every copy of the job applies requests, ends
+ * old "sending" entries and reports itself, but only the copy of the chosen account sends.
  */
 import type { Clock } from '../../shared/clock.ts';
 import type { TemplatePicture } from '../templates/pictures.ts';
@@ -23,6 +26,7 @@ import { readCampaign, readRecipient, type HeldRecord, type JobCampaign } from '
 import type { JobDatabase, StoredRecord } from './job-database.ts';
 import { JobError, type JobProblem } from './job-problem.ts';
 import { OpenRequests } from './open-requests.ts';
+import { reportAccount, type OwnAccount } from './own-account.ts';
 import { saveOutcome, type Outcome } from './save-outcome.ts';
 import { SendLimit } from './send-limit.ts';
 
@@ -32,6 +36,8 @@ export interface QueueServices {
   /** Every copy of the job runs on Google's servers, so all copies have the same time. */
   clock: Clock;
   siteAddress: string;
+  /** Undefined when the job could not read its own address. Then it sends nothing. */
+  account: OwnAccount | undefined;
 }
 
 const MINUTE = 60_000;
@@ -83,9 +89,11 @@ class QueueRun {
   /** How often Firestore refused a request since "sending" was last saved in this campaign. */
   #refusals = 0;
   #isLimitReached = false;
+  /** The owner chose another account during this run. */
+  #isReplaced = false;
   /** There are too many open requests to know whom they concern. The next run applies more. */
   #isUnclear = false;
-  #problem: JobError | undefined;
+  #problem: Error | undefined;
 
   constructor(services: QueueServices) {
     this.#services = services;
@@ -95,6 +103,16 @@ class QueueRun {
   }
 
   run(): { sent: number } {
+    try {
+      this.#work();
+    } finally {
+      this.#report();
+    }
+    if (this.#problem) throw this.#problem;
+    return { sent: this.#sent };
+  }
+
+  #work(): void {
     // Blocking comes first, and also happens when no campaign is running.
     this.#attempt(() => applyRequests(this.#services.database, this.#services.clock));
     const campaigns = this.#find('campaigns', 'running', MAX_CAMPAIGNS)
@@ -105,8 +123,20 @@ class QueueRun {
     const healthy = campaigns.filter((campaign) => this.#attempt(() => this.#closeOld(campaign)));
     if (healthy.length > 0) this.#limit.open();
     for (const campaign of healthy) this.#attempt(() => this.#sendWaiting(campaign));
-    if (this.#problem) throw this.#problem;
-    return { sent: this.#sent };
+  }
+
+  /**
+   * Comes last, so that the number of emails left is right, and nothing is sent after a problem here.
+   * It never throws, because that would hide the problem that ended the run.
+   */
+  #report(): void {
+    const { account } = this.#services;
+    try {
+      if (!account) throw new JobError('no-own-address');
+      reportAccount(this.#services, account);
+    } catch (error) {
+      this.#problem ??= error as Error;
+    }
   }
 
   /** Makes everybody "uncertain" whose run stopped before it saved the result. */
@@ -149,7 +179,7 @@ class QueueRun {
     recipient: StoredRecord,
     pictures: readonly TemplatePicture[],
   ): boolean {
-    const { database, clock, siteAddress } = this.#services;
+    const { database, clock, siteAddress, account } = this.#services;
     const { template, details } = campaign;
     const person = readRecipient(recipient);
     const built =
@@ -172,13 +202,17 @@ class QueueRun {
       saveOutcome(database, campaign, recipient, { status: 'skipped', reason: 'unsubscribed' });
       return true;
     }
-    const check = this.#attempt(() => checkBeforeEmail(database, recipient, customer));
-    if (!check) return false;
+    const check = this.#attempt(() => checkBeforeEmail(this.#services, recipient, customer));
+    if (check?.status === 'not-chosen') this.#isReplaced = true;
+    // She keeps waiting.
+    if (!check || check.status === 'not-chosen') return false;
     if (check.status === 'blocked') {
       saveOutcome(database, campaign, recipient, { status: 'skipped', reason: check.reason });
       return true;
     }
-    const data = { status: 'sending', attempts: attempts + 1, sendingAt };
+    // The check allows nobody without an own account.
+    const senderId = account!.id;
+    const data = { status: 'sending', attempts: attempts + 1, sendingAt, senderId };
     // Most errors end the run here. If "sending" was saved after all, she becomes "uncertain" later.
     const started = this.#attempt(() => this.#limit.start(recipient, data));
     if (started) this.#refusals = 0;
@@ -231,7 +265,8 @@ class QueueRun {
   #isOver(): boolean {
     const isLate = this.#now() - this.#startedAt >= LAST_START;
     const isFull = this.#isLimitReached || this.#limit.isReached();
-    return isLate || isFull || this.#isUnclear || this.#troubles >= MAX_TROUBLES;
+    const isStopped = this.#isUnclear || this.#isReplaced;
+    return isLate || isFull || isStopped || this.#troubles >= MAX_TROUBLES;
   }
 
   #now(): number {
