@@ -1041,7 +1041,7 @@
     ]
   },
   "EC-032": {
-    "status": "in_progress",
+    "status": "qa",
     "failures": 0,
     "ticketHash": "585dd70669235fc5105ce35ee13ad46ed72e93925849211c12306ec1c7b9478a",
     "history": [
@@ -1054,6 +1054,11 @@
         "at": "2026-12-29T19:32:47.051Z",
         "status": "in_progress",
         "note": "Work started."
+      },
+      {
+        "at": "2026-12-29T20:00:30.639Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code 15ee875dd93f."
       }
     ]
   },

@@ -15,6 +15,7 @@ import {
   type ProgressServices,
 } from '../modules/campaigns/progress.ts';
 import type { Watcher } from '../shared/watcher.ts';
+import { CampaignControls } from './CampaignControls.tsx';
 import { CampaignProgress } from './CampaignProgress.tsx';
 import { ENDINGS } from './outcome-texts.ts';
 import { SendingPause } from './SendingPause.tsx';
@@ -27,6 +28,8 @@ export const STATUS_NAMES: Record<Campaign['status'], string> = {
   draft: 'Draft',
   preparing: 'Being prepared',
   running: 'Sending',
+  paused: 'Paused',
+  cancelled: 'Cancelled',
   finished: 'Finished',
 };
 
@@ -35,9 +38,15 @@ const PROBLEMS: Record<CampaignProblem, string> = {
     'Sending has stopped, because a picture of this campaign is missing or damaged. Nobody gets the email without its pictures, so the remaining customers keep waiting. Ask the person who set up this tool for help.',
 };
 
-/** Such as "3 waiting", or "2 sent" when nobody is waiting any more. */
+/** The same for a paused campaign, which can be old news. Resuming tries again. */
+const PAUSED_PROBLEMS: Record<CampaignProblem, string> = {
+  'damaged-pictures':
+    'A picture of this campaign was missing or damaged when the Email Console last tried to send it. Nobody gets the email without its pictures, so resuming does not help until this is solved. Ask the person who set up this tool for help.',
+};
+
+/** Such as "3 waiting", or "2 sent" when nobody will get it any more. */
 export const progressText = ({ status, counts }: ConfirmedCampaign): string =>
-  status === 'finished'
+  status === 'finished' || status === 'cancelled'
     ? `${counts.sent.toLocaleString('en-US')} sent`
     : `${remaining(counts).toLocaleString('en-US')} waiting`;
 
@@ -143,11 +152,12 @@ function Confirmed({ services, campaign }: ConfirmedProps) {
       {status === 'running' && !isDamaged && (
         <SendingPause services={services} campaign={campaign} />
       )}
-      {problem && status === 'running' && (
+      {problem && (status === 'running' || status === 'paused') && (
         <p role="alert" className="error">
-          {PROBLEMS[problem]}
+          {(status === 'running' ? PROBLEMS : PAUSED_PROBLEMS)[problem]}
         </p>
       )}
+      <CampaignControls store={services.campaigns} campaign={campaign} isDamaged={isDamaged} />
       <dl aria-label="Campaign">
         <dt>Status</dt>
         <dd>{STATUS_NAMES[campaign.status]}</dd>

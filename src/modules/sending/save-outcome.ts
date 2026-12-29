@@ -1,6 +1,6 @@
 /** Saves what became of a recipient, exactly once and always together with the campaign's counts. */
 import { remaining, type CampaignCounts } from '../campaigns/counts.ts';
-import { readExactCounts, type HeldRecord, type JobCampaign } from './job-campaign.ts';
+import { readCounted, type CountedCampaign, type HeldRecord } from './job-campaign.ts';
 import type { JobDatabase, RecordChange } from './job-database.ts';
 import { JobError } from './job-problem.ts';
 import type { OutcomeReasons } from './outcome-reason.ts';
@@ -13,8 +13,6 @@ export type Outcome =
   | { status: 'failed'; reason: OutcomeReasons['failed'] }
   | { status: 'uncertain'; reason: OutcomeReasons['uncertain'] };
 
-type CountedCampaign = Pick<JobCampaign, 'path' | 'updateTime' | 'counts'>;
-
 /** Another run can change the same counts all the time, so the first tries may fail. */
 export const SAVE_TRIES = 10;
 
@@ -23,8 +21,9 @@ export const SAVE_TRIES = 10;
  * this outcome is already saved or another run decided, and nothing more is saved. That is why
  * trying again after a lost answer never counts twice.
  *
- * The step that saves the last outcome also finishes the campaign. So a campaign is finished exactly
- * when nobody is "waiting" or "sending", also when two runs end at the same moment.
+ * The step that saves the last outcome also finishes the campaign, even when it was just paused. So a
+ * campaign is finished exactly when nobody is "waiting" or "sending", also when two runs end at the
+ * same moment. The one exception is a cancelled campaign, which stays cancelled.
  */
 export function saveOutcome(
   database: JobDatabase,
@@ -56,15 +55,15 @@ const countWith = (counts: CampaignCounts, { status }: Outcome): CampaignCounts 
   status === 'waiting' ? counts : { ...counts, [status]: counts[status] + 1 };
 
 function changesFor(
-  { path, updateTime }: CountedCampaign,
+  { path, updateTime, status }: CountedCampaign,
   recipient: HeldRecord,
   outcome: Outcome,
   counts: CampaignCounts,
 ): RecordChange[] {
   const change = { path: recipient.path, updateTime: recipient.updateTime, data: { ...outcome } };
   if (outcome.status === 'waiting') return [change];
-  const isLast = remaining(counts) === 0;
-  const data = { counts: { ...counts }, ...(isLast && { status: 'finished' }) };
+  const isFinished = remaining(counts) === 0 && status !== 'cancelled';
+  const data = { counts: { ...counts }, ...(isFinished && { status: 'finished' }) };
   return [change, { path, updateTime, data }];
 }
 
@@ -76,7 +75,6 @@ function isUnchanged(
 ): boolean {
   const [person, current] = database.read([recipient.path, campaign.path]);
   if (!current) throw new JobError('damaged-campaign');
-  campaign.counts = readExactCounts(current.data['counts']);
-  campaign.updateTime = current.updateTime;
+  Object.assign(campaign, readCounted(current));
   return person?.updateTime === recipient.updateTime;
 }

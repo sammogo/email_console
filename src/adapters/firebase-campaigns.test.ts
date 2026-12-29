@@ -368,8 +368,35 @@ it('EC-024 AC-1: lists all campaigns, also a damaged one', async () => {
     },
   ]);
   expect(getDocsFromServer).toHaveBeenCalledExactlyOnceWith(
-    'campaigns where status in draft,preparing,running,finished',
+    'campaigns where status in draft,preparing,running,paused,cancelled,finished',
   );
+});
+
+it('EC-032: reads the counts of paused campaigns only', async () => {
+  const counts = { total: 10, sent: 1, failed: 1, uncertain: 1, skipped: 1 };
+  vi.mocked(getDocsFromServer).mockResolvedValue({ docs: [{ data: () => ({ counts }) }] } as never);
+  expect(await store.pausedCounts()).toEqual([counts]);
+  expect(getDocsFromServer).toHaveBeenCalledExactlyOnceWith('campaigns where status == paused');
+});
+
+it('EC-032: changes only the status, and only from the given ones', async () => {
+  const cancel = () => store.changeStatus('one', ['running', 'paused'], 'cancelled');
+  for (const status of ['running', 'paused']) {
+    expect(await calls(status, cancel)).toEqual({
+      result: 'cancelled',
+      done: [read, ['update', 'campaigns/one', { status: 'cancelled' }]],
+    });
+  }
+  for (const status of ['cancelled', 'finished', 'draft', undefined]) {
+    expect(await calls(status, cancel)).toEqual({ result: status, done: [read] });
+  }
+});
+
+it.each(['paused', 'cancelled'])('EC-032: gets a campaign that is %s', async (status) => {
+  const counts = { total: 3, sent: 1, failed: 0, uncertain: 0, skipped: 0 };
+  const data = () => ({ status, counts });
+  vi.mocked(getDocFromServer).mockResolvedValue({ id: 'one', data } as never);
+  expect(await store.getCampaign('one')).toMatchObject({ id: 'one', status, counts });
 });
 
 it('EC-031 AC-2: follows a campaign', () => {

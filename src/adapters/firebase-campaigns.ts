@@ -20,6 +20,7 @@ import {
 import {
   RESULTS_PER_READ,
   type Campaign,
+  type ConfirmedCampaign,
   type RecipientResult,
   type ResultStatus,
 } from '../modules/campaigns/campaigns.ts';
@@ -37,7 +38,14 @@ import { setPictures, setTemplate } from './firebase-templates.ts';
 import { saveTogether } from './firebase-transaction.ts';
 import { watchEntry } from './firebase-watch.ts';
 
-const STATUSES: Campaign['status'][] = ['draft', 'preparing', 'running', 'finished'];
+const STATUSES: Campaign['status'][] = [
+  'draft',
+  'preparing',
+  'running',
+  'paused',
+  'cancelled',
+  'finished',
+];
 
 /**
  * `campaigns/{id}` holds a campaign, with its `status` and, once it is confirmed, its `counts` and
@@ -55,8 +63,16 @@ export class FirebaseCampaigns implements CampaignStore, DraftStore, AttemptStor
     this.#database = database;
   }
 
-  async runningCounts(): Promise<CampaignCounts[]> {
-    return (await this.#withStatus('running')).map((entry) => readCounts(entry.data()['counts']));
+  runningCounts(): Promise<CampaignCounts[]> {
+    return this.#countsWith('running');
+  }
+
+  pausedCounts(): Promise<CampaignCounts[]> {
+    return this.#countsWith('paused');
+  }
+
+  async #countsWith(status: Campaign['status']): Promise<CampaignCounts[]> {
+    return (await this.#withStatus(status)).map((entry) => readCounts(entry.data()['counts']));
   }
 
   addDraft({ id, ...fields }: Draft): Promise<void> {
@@ -156,6 +172,20 @@ export class FirebaseCampaigns implements CampaignStore, DraftStore, AttemptStor
       }
       // It is a draft already when another device was faster, or when an answer was lost.
       return status === 'preparing' || status === 'draft';
+    });
+  }
+
+  changeStatus(
+    id: string,
+    from: readonly Campaign['status'][],
+    to: ConfirmedCampaign['status'],
+  ): Promise<Campaign['status'] | undefined> {
+    return saveTogether(this.#database, async (transaction) => {
+      const entry = this.#campaign(id);
+      const status = statusOf(await transaction.get(entry)) as Campaign['status'] | undefined;
+      if (!status || !from.includes(status)) return status;
+      transaction.update(entry, { status: to });
+      return to;
     });
   }
 

@@ -4,6 +4,7 @@ import {
   RESULTS_PER_READ,
   type Campaign,
   type CampaignProblem,
+  type ConfirmedCampaign,
   type RecipientResult,
   type ResultStatus,
 } from '../../modules/campaigns/campaigns.ts';
@@ -48,6 +49,8 @@ export class FakeCampaigns implements CampaignStore, DraftStore, AttemptStore {
   readonly resultReads: number[] = [];
   /** The counts of running campaigns that are not in this list otherwise. */
   running: CampaignCounts[] = [];
+  /** The same for paused campaigns. */
+  paused: CampaignCounts[] = [];
   /** The connection is lost after this many more steps. Each call is one step. */
   stepsLeft = Infinity;
   /** The first step after that is still saved, and only its answer is lost. */
@@ -98,13 +101,35 @@ export class FakeCampaigns implements CampaignStore, DraftStore, AttemptStore {
   }
 
   runningCounts(): Promise<CampaignCounts[]> {
+    return this.#countsWith('running', this.running);
+  }
+
+  pausedCounts(): Promise<CampaignCounts[]> {
+    return this.#countsWith('paused', this.paused);
+  }
+
+  #countsWith(wanted: Campaign['status'], others: CampaignCounts[]): Promise<CampaignCounts[]> {
     return this.#step(() => {
       const own = [...this.#campaigns.values()].flatMap(({ status, frozen }) =>
-        frozen && status === 'running' ? frozen.counts : [],
+        frozen && status === wanted ? frozen.counts : [],
       );
-      const all = [...this.running, ...own];
+      const all = [...others, ...own];
       this.reads += all.length;
       return all;
+    });
+  }
+
+  changeStatus(
+    id: string,
+    from: readonly Campaign['status'][],
+    to: ConfirmedCampaign['status'],
+  ): Promise<Campaign['status'] | undefined> {
+    return this.#step(() => {
+      const saved = this.#campaigns.get(id);
+      if (!saved || !from.includes(saved.status)) return saved?.status;
+      saved.status = to;
+      this.watching.tell();
+      return to;
     });
   }
 
@@ -296,7 +321,7 @@ export class FakeCampaigns implements CampaignStore, DraftStore, AttemptStore {
 
 function toCampaign({ draft, status, attemptId, frozen, problem }: Saved): Campaign {
   const shared = { id: draft.id, name: draft.name, createdAt: draft.createdAt };
-  if (frozen && (status === 'running' || status === 'finished')) {
+  if (frozen && status !== 'draft' && status !== 'preparing') {
     const { counts, template, confirmedBy, confirmedAt } = frozen;
     const { subject } = template;
     const sent = { counts, subject, confirmedBy, confirmedAt, ...(problem && { problem }) };

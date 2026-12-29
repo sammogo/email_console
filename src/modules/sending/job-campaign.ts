@@ -9,9 +9,15 @@ import { JobError } from './job-problem.ts';
 
 export type HeldRecord = Pick<StoredRecord, 'path' | 'updateTime'>;
 
-/** A running campaign. Its time and counts change with every result that is saved. */
-export interface JobCampaign extends HeldRecord {
+/** What changes in a campaign, as this run last read or saved it. */
+export interface CountedCampaign extends HeldRecord {
+  /** The owner can pause or cancel it at any moment. */
+  status: unknown;
   counts: CampaignCounts;
+}
+
+/** A campaign that was running when this run found it. */
+export interface JobCampaign extends CountedCampaign {
   template: EmailParts['template'];
   details: BusinessDetails;
   confirmedAt: Date;
@@ -55,20 +61,29 @@ export function readExactCounts(data: unknown): CampaignCounts {
   return counts;
 }
 
+/** Fails when the counts are damaged. */
+export const readCounted = ({ path, updateTime, data }: StoredRecord): CountedCampaign => ({
+  path,
+  updateTime,
+  status: data['status'],
+  counts: readExactCounts(data['counts']),
+});
+
 /** Fails when the campaign is damaged. Its pictures are read later, and only when they are needed. */
-export function readCampaign({ path, updateTime, data }: StoredRecord): JobCampaign {
+export function readCampaign(record: StoredRecord): JobCampaign {
+  const { data } = record;
   const { confirmedAt, problem = null } = data as Partial<JobCampaign>;
-  const counts = readExactCounts(data['counts']);
+  const counted = readCounted(record);
   if (
     !hasEmail(data) ||
     !(confirmedAt instanceof Date) ||
     // The step that saves the last result also finishes the campaign.
-    remaining(counts) <= 0
+    remaining(counted.counts) <= 0
   ) {
     throw new JobError('damaged-campaign');
   }
   const { template, details, pictureCount } = data;
-  return { path, updateTime, counts, template, details, confirmedAt, pictureCount, problem };
+  return { ...counted, template, details, confirmedAt, pictureCount, problem };
 }
 
 /** Returns nothing when the recipient is damaged. */
