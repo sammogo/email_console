@@ -989,8 +989,8 @@
     ]
   },
   "EC-031": {
-    "status": "qa",
-    "failures": 1,
+    "status": "in_progress",
+    "failures": 2,
     "ticketHash": "fc1fc12862cd9ecb1b2f2d3912f2903ba9d5be55ee53373b2d9bce3b2bd5b725",
     "history": [
       {
@@ -1017,6 +1017,11 @@
         "at": "2026-12-29T17:48:09.829Z",
         "status": "qa",
         "note": "Gates passed (quick) for code 76f26763e2bf."
+      },
+      {
+        "at": "2026-12-29T18:11:43.570Z",
+        "status": "in_progress",
+        "note": "After one failed read of its own report, the job never removes the old limit report during that run"
       }
     ]
   },

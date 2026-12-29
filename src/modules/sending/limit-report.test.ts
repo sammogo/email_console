@@ -379,6 +379,24 @@ describe('EC-031 AC-6: the report of an earlier run, while this one sends', () =
     expect(world.saved()['limitReached']).toBeNull();
   });
 
+  it('is gone at the latest before the second email, when reading it failed only once', () => {
+    const world = setUp(100);
+    // Gmail's own limit, so the page cannot notice by the owner's limit that the report is old.
+    world.run({ send: refuse });
+    world.clock.advanceMinutes(10);
+    let isDone = false;
+    const watch: WatchSteps = ({ kind, paths }) => {
+      if (isDone || kind !== 'read' || paths[0] !== REPORT) return;
+      isDone = true;
+      throw new JobError('no-answer');
+    };
+    const during: boolean[] = [];
+    const send = () => during.push(world.report() !== undefined);
+    expect(world.run({ watch, send })).toEqual({ sent: 6 });
+    expect(isDone).toBe(true);
+    expect(during.slice(1)).toEqual(Array(5).fill(false));
+  });
+
   it('a record that stays damaged stops no email, and is reported at the end', () => {
     const world = setUpRaised();
     let sent = 0;

@@ -373,6 +373,82 @@ test('EC-031: does not say that nothing is being sent while the job sends after 
   await expect(main(page)).not.toContainText('no emails are being sent right now');
 });
 
+for (const [cause, dailyLimit] of [
+  ['the daily limit, which is then raised', 1],
+  ["Gmail's own limit", 100],
+] as const) {
+  test(`EC-031: after ${cause}, a test email that leaves ends the claim that nothing is sent`, async ({
+    page,
+    context,
+  }) => {
+    const template = `templates/${'e'.repeat(32)}`;
+    await chooseAccount();
+    await put('settings/sending', { dailyLimit });
+    await put('settings/business', {
+      ...{ name: 'Shop', address: '1 Main Street', email: 'shop@example.com', phone: '' },
+    });
+    await put(template, {
+      ...{ name: 'Spring news', subject: 'News', heading: '', text: 'We have more news.' },
+      ...{ buttonLabel: '', buttonUrl: '', updatedAt: new Date() },
+      fallbacks: { firstName: 'there', lastName: '', fullName: 'there' },
+    });
+    await putCampaign({ total: 5 });
+    for (const name of ['ana', 'bea', 'cleo', 'dora', 'emma']) await putWaiting(name);
+    await open(page);
+    const { apps, runQueue } = buildJob();
+    const { sendEmail } = apps.MailApp;
+    const { fetch: fetchReally } = apps.UrlFetchApp;
+    let started = 0;
+    apps.MailApp.sendEmail = (options) => {
+      started += 1;
+      if (started > 1) throw new Error('Service invoked too many times for one day: email.');
+      sendEmail(options);
+    };
+    // The first email leaves, and then one of the two limits stops the run.
+    expect(runQueue()).toEqual({ sent: 1 });
+    await expect(main(page)).toContainText(LIMIT_REACHED);
+    await expectNumbers(page, '1 sent', '0 failed', '0 uncertain', '0 skipped', '4 remaining');
+
+    // The campaign stays open while she asks for a test in another tab.
+    await put('settings/sending', { dailyLimit: 100 });
+    const other = await context.newPage();
+    await other.goto(`/#/${template}`);
+    const address = other.getByLabel('Email address');
+    const preview = other.getByRole('button', { name: 'Preview', exact: true });
+    await expect(address.or(preview)).toBeVisible();
+    if (await address.isVisible()) await signIn(other, `/#/${template}`);
+    await preview.click();
+    await other.getByRole('button', { name: 'Send me a test', exact: true }).click();
+    const status = other.getByRole('region', { name: 'Test email' }).getByRole('status');
+    await expect(status).toContainText('It arrives in about 10 minutes.');
+
+    // Google stops the run right after the test left, so nothing else is saved.
+    apps.MailApp.sendEmail = (options) => {
+      sendEmail(options);
+      apps.UrlFetchApp.fetch = () => {
+        throw new Error('This run was stopped.');
+      };
+    };
+    expect(runQueue).toThrow();
+    const sentTo = () => apps.emails.map(({ to }) => to);
+    expect(sentTo().slice(1)).toEqual(['owner@example.com']);
+    await expect(main(page)).not.toContainText('no emails are being sent right now');
+    await expectNumbers(page, '1 sent', '0 failed', '0 uncertain', '0 skipped', '4 remaining');
+    // The report itself is gone, so no other page can show it either.
+    const response = await fetch(`${DOCUMENTS}/senders/${sha256(ACCOUNT)}`, { headers: ADMIN });
+    const { fields } = (await response.json()) as { fields: Record<string, unknown> };
+    expect(fields['limitReached']).toEqual({ nullValue: null });
+
+    // The next run finishes the campaign, and does not send the test again.
+    apps.UrlFetchApp.fetch = fetchReally;
+    apps.MailApp.sendEmail = sendEmail;
+    expect(runQueue()).toEqual({ sent: 4 });
+    expect(sentTo().filter((to) => to === 'owner@example.com')).toHaveLength(1);
+    expect(new Set(sentTo()).size).toBe(6);
+    await expect(main(page)).toContainText('All emails were sent.');
+  });
+}
+
 test('EC-031: a finished campaign with uncertain emails or 0 sent is no complete success', async ({
   page,
 }) => {
