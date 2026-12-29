@@ -34,3 +34,6 @@ CLAUDE.local.md
 
 # Local tools (portable Java)
 .tools/
+
+# Copies of the project for building several tickets at once
+.claude/worktrees/

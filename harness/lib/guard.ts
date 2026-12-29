@@ -11,7 +11,8 @@ export interface ToolCall {
 }
 
 export interface Decision {
-  decision: 'deny' | 'ask';
+  /** Never a question to the project owner, because nobody may be there to answer it. */
+  decision: 'deny';
   reason: string;
 }
 
@@ -91,8 +92,10 @@ function toProjectPath(path: string, root: string): string | undefined {
   const relative = file.toLowerCase().startsWith(folder.toLowerCase())
     ? file.slice(folder.length)
     : file;
-  const isOutside = /^([a-z]:)?\//i.test(relative) || relative.split('/').includes('..');
-  return isOutside ? undefined : relative.replace(/^(\.\/)+/, '');
+  // Several tickets are built at the same time, each in its own copy of the project.
+  const inCopy = relative.replace(/^\.claude\/worktrees\/[\w-]+\//i, '');
+  const isOutside = /^([a-z]:)?\//i.test(inCopy) || inCopy.split('/').includes('..');
+  return isOutside ? undefined : inCopy.replace(/^(\.\/)+/, '');
 }
 
 /** Splits a command line into single commands, treating quoted text as one word. */
@@ -139,7 +142,7 @@ export function guard({ tool, input, role, root }: ToolCall): Decision | undefin
   const owner = OWNER_ONLY.find(
     ({ pattern, agentsOnly }) => (role || !agentsOnly) && pattern.test(command),
   );
-  if (owner) return { decision: role ? 'deny' : 'ask', reason: owner.reason };
+  if (owner) return deny(owner.reason);
   if (!role) return undefined;
 
   if (tool === 'Bash') return checkCommand(command, role);

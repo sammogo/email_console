@@ -71,9 +71,10 @@ describe('actions for the project owner', () => {
     ['gh pr create', 'Only the project owner deploys or publishes.'],
     ['git commit --no-verify -m x', 'The check for private data must not be skipped.'],
     ['git config core.hooksPath x', 'The check for private data must not be skipped.'],
-  ])('%s asks the owner and is denied for agents', (command, reason) => {
-    expect(bash(command)).toEqual({ decision: 'ask', reason });
-    expect(bash(command, 'orchestrator')).toEqual({ decision: 'deny', reason });
+  ])('%s is denied for everyone, without a question', (command, reason) => {
+    const denied = { decision: 'deny', reason };
+    expect(bash(command)).toEqual(denied);
+    expect(bash(command, 'orchestrator')).toEqual(denied);
   });
 
   it.each([
@@ -126,16 +127,16 @@ describe('actions for the project owner', () => {
     'git push origin +main',
     'git push origin :main',
     'git -C . push --force',
-  ])('%s asks the owner, because it can destroy work', (command) => {
+  ])('%s is denied, because it can destroy work', (command) => {
     expect(bash(command)).toEqual({
-      decision: 'ask',
+      decision: 'deny',
       reason: 'This push can replace or delete work on GitHub.',
     });
     expect(bash(command, 'orchestrator')?.decision).toBe('deny');
   });
 
-  it('still asks before a push that skips the checks', () => {
-    expect(bash('git push --no-verify')?.decision).toBe('ask');
+  it('denies a push that skips the checks', () => {
+    expect(bash('git push --no-verify')?.decision).toBe('deny');
   });
 
   it.each([
@@ -307,6 +308,23 @@ describe('files of agents', () => {
   ])('blocks the outside file %s', (file_path) => {
     expect(call('Write', { file_path }, 'developer')?.reason).toBe(
       'The developer role may not change files outside the project.',
+    );
+  });
+
+  it.each([
+    'C:\\Users\\Someone\\Project\\.claude\\worktrees\\EC-019\\src\\a.ts',
+    '.claude/worktrees/EC-019/src/a.ts',
+  ])('allows the same files in a copy of the project: %s', (file_path) => {
+    expect(call('Write', { file_path }, 'developer')).toBeUndefined();
+  });
+
+  it.each([
+    ['.claude/worktrees/EC-019/harness/lib/guard.ts', 'harness/lib/guard.ts'],
+    ['.claude/worktrees/EC-019/.claude/settings.json', '.claude/settings.json'],
+    ['.claude/worktrees/EC-019/../../settings.json', 'files outside the project'],
+  ])('blocks %s in a copy of the project', (file_path, name) => {
+    expect(call('Write', { file_path }, 'developer')?.reason).toBe(
+      `The developer role may not change ${name}.`,
     );
   });
 
