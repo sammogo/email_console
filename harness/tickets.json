@@ -851,7 +851,7 @@
     ]
   },
   "EC-027": {
-    "status": "qa",
+    "status": "done",
     "failures": 1,
     "ticketHash": "935402267c30ea2b230f21da46a01ebeda5492704d9b04ef600f736ca9fa2cb6",
     "history": [
@@ -879,6 +879,11 @@
         "at": "2026-12-29T11:41:42.695Z",
         "status": "qa",
         "note": "Gates passed (quick) for code 366b88ae6b32."
+      },
+      {
+        "at": "2026-12-29T12:12:44.485Z",
+        "status": "done",
+        "note": "QA passed. Gates passed (full) for code 366b88ae6b32."
       }
     ]
   },
