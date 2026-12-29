@@ -29,4 +29,4 @@ The final report lists every correction, and any ticket that still fails. The re
 Edit the setting, run `npm run gates:approve` in your own terminal and commit both files. Without this, `npm run verify` fails.
 
 ## Never automatic
-Approving new tickets, changing gates, pushing, deploying and sending real email. Approving and pushing need only your word in the chat. The PO, Developer and QA agents can do none of these.
+Approving new tickets, changing gates, pushing to `main`, deploying and sending real email. Approving and pushing need only your word in the chat. `/build` pushes `integration` and the ticket branches to GitHub, because the full checks run there. The PO, Developer and QA agents can do none of these.

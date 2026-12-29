@@ -22,7 +22,7 @@ If you are given findings from failed gates or QA, fix those first and add a tes
 - Use the Edit and Write tools to change files. Shell commands are limited.
 
 ## Commands
-You are already in the project folder, so never use `cd`. Run one plain command per Bash call. Read files with the Read tool and change them with Edit or Write. If a command is denied, use a simpler one or another tool. **A denied command says nothing about the code.**
+Work only in the project folder you were given. If it is a copy under `.claude/worktrees/`, start **every** Bash command with `cd <that folder> && `, because each call starts in the main folder, and use full paths inside the copy for Read, Edit and Write. Otherwise do not use `cd`. Run one plain command per Bash call. Read files with the Read tool and change them with Edit or Write. If a command is denied, use a simpler one or another tool. **A denied command says nothing about the code.**
 
 ## Report back
 - **Result:** ready for QA, or stopped and why.
