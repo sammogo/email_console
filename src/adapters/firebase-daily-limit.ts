@@ -1,6 +1,10 @@
-import { doc, getDocFromServer, type Firestore } from 'firebase/firestore';
+import { doc, getDocFromServer, type DocumentSnapshot, type Firestore } from 'firebase/firestore';
 import { readDailyLimit, type DailyLimitStore } from '../modules/sending/daily-limit.ts';
+import type { StopWatching, Watcher } from '../shared/watcher.ts';
 import { saveTogether } from './firebase-transaction.ts';
+import { watchEntry } from './firebase-watch.ts';
+
+const readLimit = (entry: DocumentSnapshot) => readDailyLimit(entry.data()?.['dailyLimit']);
 
 /** `settings/sending` holds the daily limit. The cloud job reads the same field. */
 export class FirebaseDailyLimit implements DailyLimitStore {
@@ -11,7 +15,11 @@ export class FirebaseDailyLimit implements DailyLimitStore {
   }
 
   async get(): Promise<number> {
-    return readDailyLimit((await getDocFromServer(this.#entry())).data()?.['dailyLimit']);
+    return readLimit(await getDocFromServer(this.#entry()));
+  }
+
+  watch(watcher: Watcher<number>): StopWatching {
+    return watchEntry(this.#entry(), watcher, readLimit);
   }
 
   save(dailyLimit: number): Promise<void> {

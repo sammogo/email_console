@@ -1,5 +1,7 @@
 import type { Sender, SenderStore } from '../../modules/sending/sending-account.ts';
+import type { StopWatching, Watcher } from '../../shared/watcher.ts';
 import { fakeError } from './fake-error.ts';
+import { FakeWatching } from './fake-watching.ts';
 
 /** Keeps the connected accounts and the choice in memory, and can imitate a lost connection. */
 export class FakeSenders implements SenderStore {
@@ -8,6 +10,7 @@ export class FakeSenders implements SenderStore {
   reads = 0;
   entries: Sender[] = [];
   chosen: string | undefined;
+  readonly watching = new FakeWatching();
 
   async list(): Promise<Sender[]> {
     await this.#connect();
@@ -19,6 +22,19 @@ export class FakeSenders implements SenderStore {
     await this.#connect();
     this.reads += 1;
     return this.chosen;
+  }
+
+  watchChosenId(watcher: Watcher<string | undefined>): StopWatching {
+    return this.#watch(() => this.chosen, watcher);
+  }
+
+  watchSender(id: string, watcher: Watcher<Sender | undefined>): StopWatching {
+    return this.#watch(() => this.entries.find((entry) => entry.id === id), watcher);
+  }
+
+  #watch<T>(read: () => T, watcher: Watcher<T>): StopWatching {
+    const onRead = () => (this.reads += 1);
+    return this.watching.watch({ read, onRead, isOffline: () => this.offline }, watcher);
   }
 
   async choose(id: string): Promise<void> {

@@ -42,8 +42,8 @@ export class SendLimit {
   /** Whether the owner had chosen this account when it was read last. */
   #isChosen = false;
   #limit = 0;
-  /** How many emails this account may still send in this run. */
-  #gmailLeft = 0;
+  /** How many emails this account may still send in this run. Not a number until Gmail said so. */
+  #gmailLeft = NaN;
   /** When the emails of the last 24 hours were sent at the latest. The newest is at the end. */
   #sentAt: Date[] = [];
   #updateTime: string | undefined;
@@ -62,6 +62,21 @@ export class SendLimit {
     // Written like this, a strange answer of Gmail also means that nothing is left.
     const isEmpty = !(this.#gmailLeft >= 1);
     return !this.#isChosen || isEmpty || this.#recent().length >= this.#limit;
+  }
+
+  /**
+   * When an email can be sent again at the latest. Undefined unless a limit was certainly reached,
+   * so also when this account is not chosen or something could not be read. Pass true when Gmail
+   * refused an email because of its own limit.
+   */
+  reachedUntil(isRefused: boolean): Date | undefined {
+    if (!this.#isChosen) return undefined;
+    const recent = this.#recent().map((at) => at.getTime());
+    // The place that must become free before the number of places is below the limit.
+    const place = recent.sort((a, b) => a - b)[recent.length - this.#limit];
+    if (place !== undefined) return new Date(place + DAY);
+    // Gmail does not tell when it continues, but its limit is also for 24 hours.
+    return isRefused || this.#gmailLeft < 1 ? new Date(this.#now() + DAY) : undefined;
   }
 
   /**

@@ -1,4 +1,13 @@
 import type { Clock } from '../../shared/clock.ts';
+import type { StopWatching, Watcher } from '../../shared/watcher.ts';
+
+/** The last run stopped because the emails of one day are used up. */
+export interface LimitReached {
+  /** By then at the latest, an email can be sent again. */
+  until: Date;
+  /** The campaigns that still have emails to send, in the order of sending. */
+  queue: { campaignId: string; emails: number }[];
+}
 
 /** A connected Gmail account, as its copy of the cloud job reported it. */
 export interface Sender {
@@ -10,6 +19,8 @@ export interface Sender {
   lastRunAt: Date | undefined;
   /** Missing when the entry is damaged. */
   emailsLeft: number | undefined;
+  /** Missing when the last run did not reach a limit, and when it is damaged. */
+  limitReached?: LimitReached;
 }
 
 export interface SenderStore {
@@ -17,6 +28,9 @@ export interface SenderStore {
   list(): Promise<Sender[]>;
   /** The chosen account, which may not be connected any more. */
   chosenId(): Promise<string | undefined>;
+  watchChosenId(watcher: Watcher<string | undefined>): StopWatching;
+  /** Gives undefined when this account is not connected. */
+  watchSender(id: string, watcher: Watcher<Sender | undefined>): StopWatching;
   /** Replaces the choice. When two devices choose, the last one wins. */
   choose(id: string): Promise<void>;
 }
@@ -61,10 +75,24 @@ export interface ChooseResult {
 const RESPONDS_WITHIN = 60 * 60_000;
 const HIDDEN_AFTER = 30 * 24 * 60 * 60_000;
 
-/** Checks the fields of a saved entry, with the date as Date. */
+/** Returns nothing when it is damaged, because half of it could promise a wrong date. */
+function readLimitReached(saved: unknown): LimitReached | undefined {
+  const { until, queue } = (saved ?? {}) as Partial<Record<keyof LimitReached, unknown>>;
+  const isWhole =
+    until instanceof Date &&
+    Array.isArray(queue) &&
+    (queue as (Record<string, unknown> | null)[]).every(
+      (one) => typeof one?.['campaignId'] === 'string' && Number.isSafeInteger(one['emails']),
+    );
+  return isWhole ? { until, queue: queue as LimitReached['queue'] } : undefined;
+}
+
+/** Checks the fields of a saved entry, with the dates as Date. */
 export function readSender(id: string, data: Record<string, unknown>): Sender {
   const { email, lastRunAt, emailsLeft } = data;
+  const limitReached = readLimitReached(data['limitReached']);
   return {
+    ...(limitReached && { limitReached }),
     id,
     email: typeof email === 'string' ? email : '',
     lastRunAt: lastRunAt instanceof Date ? lastRunAt : undefined,

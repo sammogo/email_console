@@ -361,6 +361,50 @@ describe('EC-043: the chosen account', () => {
   });
 });
 
+describe('EC-031 AC-6: until when a limit is reached', () => {
+  /** Sent this many minutes after the start of the test. */
+  const sent = (...minutes: number[]) => minutes.flatMap((minute) => times(1, minute));
+
+  it.each<[string, number, Date[], number | undefined]>([
+    ['there is a place left', 3, sent(-30, -20), undefined],
+    ['all places are taken', 3, sent(-30, -20, -10), DAY - 30],
+    ['two copies saved them in another order', 3, sent(-10, -30, -20), DAY - 30],
+    ['an old one is free again', 3, sent(-DAY, -30, -20, -10), DAY - 30],
+    ['the limit was lowered', 1, sent(-30, -20, -10), DAY - 10],
+  ])('is right when %s', (_name, limit, sentAt, expected) => {
+    const world = setUp(limit, sentAt);
+    const until = expected === undefined ? undefined : world.at(expected);
+    expect(world.open().reachedUntil(false)).toEqual(until);
+  });
+
+  it('is at most 24 hours when Gmail sends no more', () => {
+    const world = setUp(3, sent(-30));
+    expect(world.open(() => 0).reachedUntil(false)).toEqual(world.at(DAY));
+    const run = world.open(() => 1);
+    expect(run.reachedUntil(false)).toBeUndefined();
+    // Gmail refused an email, although it said something else before.
+    expect(run.reachedUntil(true)).toEqual(world.at(DAY));
+    run.start(world.record(ANA), {});
+    expect(run.reachedUntil(false)).toEqual(world.at(DAY));
+  });
+
+  it('is unknown when this account is not chosen, or before everything was read', () => {
+    const world = setUp(1, sent(-30));
+    expect(world.connect().reachedUntil(false)).toBeUndefined();
+    world.choose('other-id');
+    expect(world.open().reachedUntil(true)).toBeUndefined();
+    const damaged = setUp('damaged', sent(-30));
+    const run = damaged.connect();
+    expect(problemOf(() => run.open())).toBe('damaged-limit');
+    expect(run.reachedUntil(false)).toBeUndefined();
+    const silent = setUp(3, []).connect(() => {
+      throw new JobError('no-email-count');
+    });
+    expect(problemOf(() => silent.open())).toBe('no-email-count');
+    expect(silent.reachedUntil(false)).toBeUndefined();
+  });
+});
+
 describe('EC-029: a missing or damaged state', () => {
   const addCampaign = ({ store }: World, status: string, counts: unknown = newCounts(2)) =>
     store.put('campaigns/one', { status, counts });

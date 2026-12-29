@@ -60,7 +60,8 @@ export function ReviewPage({ services, account, id }: Props) {
     retry();
   };
   if (status === 'done' && !outcome.value.review) {
-    return <ShownCampaign campaign={outcome.value.campaign} onCheck={refresh} />;
+    const { campaign } = outcome.value;
+    return <ShownCampaign services={services} campaign={campaign} onCheck={refresh} />;
   }
   return (
     <>

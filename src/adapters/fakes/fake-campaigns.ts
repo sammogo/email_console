@@ -1,5 +1,12 @@
 import type { Clock } from '../../shared/clock.ts';
-import type { Campaign, CampaignProblem } from '../../modules/campaigns/campaigns.ts';
+import type { StopWatching, Watcher } from '../../shared/watcher.ts';
+import {
+  RESULTS_PER_READ,
+  type Campaign,
+  type CampaignProblem,
+  type RecipientResult,
+  type ResultStatus,
+} from '../../modules/campaigns/campaigns.ts';
 import type { AttemptStore, FrozenContent, Recipient } from '../../modules/campaigns/confirm.ts';
 import type { CampaignCounts, CampaignStore } from '../../modules/campaigns/counts.ts';
 import type { Draft, DraftContent, DraftStore } from '../../modules/campaigns/drafts.ts';
@@ -8,6 +15,7 @@ import type { Template, TemplateStore } from '../../modules/templates/templates.
 import { FakeClock } from './fake-clock.ts';
 import { fakeError } from './fake-error.ts';
 import { FakeTemplates } from './fake-templates.ts';
+import { FakeWatching } from './fake-watching.ts';
 
 type SavedRecipient = Recipient & { attemptId: string };
 
@@ -33,6 +41,11 @@ export class FakeCampaigns implements CampaignStore, DraftStore, AttemptStore {
   offline = false;
   /** Counts the documents that were read, without the lists of recipients. */
   reads = 0;
+  readonly watching = new FakeWatching();
+  /** What listResults() finds in every campaign. */
+  results: Partial<Record<ResultStatus, RecipientResult[]>> = {};
+  /** How many recipients each call of listResults() read. */
+  readonly resultReads: number[] = [];
   /** The counts of running campaigns that are not in this list otherwise. */
   running: CampaignCounts[] = [];
   /** The connection is lost after this many more steps. Each call is one step. */
@@ -70,6 +83,11 @@ export class FakeCampaigns implements CampaignStore, DraftStore, AttemptStore {
   /** Does what the cloud job does when it cannot send a confirmed campaign. */
   stopSending(id: string, problem: CampaignProblem): void {
     this.#campaigns.get(id)!.problem = problem;
+  }
+
+  /** Does what the cloud job does with every other result of a confirmed campaign. */
+  saveCounts(id: string, counts: CampaignCounts): void {
+    this.#campaigns.get(id)!.frozen!.counts = counts;
   }
 
   /** Does what the cloud job does with the last result of a confirmed campaign. */
@@ -153,6 +171,26 @@ export class FakeCampaigns implements CampaignStore, DraftStore, AttemptStore {
       this.reads += 1;
       const saved = this.#campaigns.get(id);
       return saved && toCampaign(saved);
+    });
+  }
+
+  watchCampaign(id: string, watcher: Watcher<Campaign | undefined>): StopWatching {
+    const read = () => {
+      const saved = this.#campaigns.get(id);
+      return saved && toCampaign(saved);
+    };
+    const onRead = () => (this.reads += 1);
+    return this.watching.watch({ read, onRead, isOffline: () => this.offline }, watcher);
+  }
+
+  listResults(_id: string, status: ResultStatus, after = ''): Promise<RecipientResult[]> {
+    return this.#step(() => {
+      const page = (this.results[status] ?? [])
+        .filter((one) => one.id > after)
+        .sort((a, b) => a.id.localeCompare(b.id))
+        .slice(0, RESULTS_PER_READ);
+      this.resultReads.push(page.length);
+      return page;
     });
   }
 

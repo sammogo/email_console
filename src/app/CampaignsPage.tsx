@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { isConfirmed, loadCampaigns, type Campaign } from '../modules/campaigns/campaigns.ts';
 import { deleteDraft, type AttemptStore } from '../modules/campaigns/confirm.ts';
 import { campaignName, type DraftStore } from '../modules/campaigns/drafts.ts';
+import { endingOf } from '../modules/campaigns/progress.ts';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
 import { EmptyState } from './parts.tsx';
 import { progressText, STATUS_NAMES } from './ShownCampaign.tsx';
@@ -50,7 +51,15 @@ function CampaignList({ store, loaded }: { store: Store; loaded: Campaign[] }) {
               <a href={`#/campaigns/${campaign.id}`}>
                 <div>{campaignName(campaign)}</div>
                 <div>{STATUS_NAMES[campaign.status]}</div>
-                {isConfirmed(campaign) && <div>{progressText(campaign)}</div>}
+                {isConfirmed(campaign) && (
+                  <div>
+                    {progressText(campaign)}
+                    {/* "Finished" alone would look like a complete success. */}
+                    {campaign.status === 'finished' &&
+                      endingOf(campaign.counts) !== 'all-sent' &&
+                      ` of ${campaign.counts.total.toLocaleString('en-US')}`}
+                  </div>
+                )}
               </a>
               {campaign.status === 'draft' && (
                 <div className="buttons">

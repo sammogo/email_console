@@ -151,6 +151,27 @@ it('EC-042: reads a complete entry, also with 0 emails left', () => {
   expect(readSender('ana', data)).toEqual({ id: 'ana', ...data });
 });
 
+it('EC-031 AC-6: reads when a limit was reached, but not a damaged part of it', () => {
+  const queue = [{ campaignId: 'one', emails: 3 }];
+  const read = (limitReached: unknown) => readSender('ana', { limitReached }).limitReached;
+  expect(read({ until: now, queue })).toEqual({ until: now, queue });
+  expect(read({ until: now, queue: [] })).toEqual({ until: now, queue: [] });
+  for (const damaged of [
+    undefined,
+    null,
+    'yes',
+    { queue },
+    { until: 'tomorrow', queue },
+    { until: now },
+    { until: now, queue: 'one' },
+    { until: now, queue: [null] },
+    { until: now, queue: [...queue, { campaignId: 2, emails: 3 }] },
+    { until: now, queue: [{ campaignId: 'one', emails: '3' }] },
+  ]) {
+    expect(read(damaged)).toBeUndefined();
+  }
+});
+
 it.each([
   ['nothing', {}],
   ['strange values', { email: 1, lastRunAt: '2026-01-05', emailsLeft: '20' }],

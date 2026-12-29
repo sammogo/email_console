@@ -1,7 +1,8 @@
 import { useCallback, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { openDraft, type StatusStore } from '../modules/campaigns/campaigns.ts';
+import { openDraft } from '../modules/campaigns/campaigns.ts';
 import { createTemplateForDraft, type DraftStore } from '../modules/campaigns/drafts.ts';
+import type { ProgressServices } from '../modules/campaigns/progress.ts';
 import type { changeTemplate } from '../modules/templates/templates.ts';
 import {
   campaignAddress,
@@ -16,7 +17,7 @@ import { useTask } from './use-task.ts';
 import { Waiting } from './Waiting.tsx';
 
 interface Props extends CampaignTemplate {
-  services: EditorServices & { campaigns: DraftStore & StatusStore };
+  services: EditorServices & ProgressServices & { campaigns: DraftStore };
 }
 
 /** Makes a new template for a saved campaign draft, and then returns to that draft. */
@@ -58,7 +59,8 @@ export function CampaignTemplatePage({ services, campaignId, start }: Props) {
   }
   if (outcome.status !== 'done') return <Waiting outcome={outcome} retry={retry} />;
   if (!outcome.value.opened) {
-    return <ShownCampaign campaign={outcome.value.campaign} onCheck={retry} />;
+    const { campaign } = outcome.value;
+    return <ShownCampaign services={services} campaign={campaign} onCheck={retry} />;
   }
   const campaign = campaignAddress(campaignId);
   return start ? (

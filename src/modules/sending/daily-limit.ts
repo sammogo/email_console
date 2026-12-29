@@ -1,3 +1,5 @@
+import type { StopWatching, Watcher } from '../../shared/watcher.ts';
+
 /** What Google documents for a free account. */
 export const DEFAULT_LIMIT = 100;
 export const HIGHEST_LIMIT = 400;
@@ -5,6 +7,8 @@ export const HIGHEST_LIMIT = 400;
 export interface DailyLimitStore {
   /** A missing or damaged limit is 100, but a failed read is an error and never 100. */
   get(): Promise<number>;
+  /** Gives the same number as get(), and each change. */
+  watch(watcher: Watcher<number>): StopWatching;
   /** When two devices save, the last one wins. */
   save(limit: number): Promise<void>;
 }

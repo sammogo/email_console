@@ -2,10 +2,14 @@ import {
   collection,
   deleteField,
   doc,
+  documentId,
   getDocFromServer,
   getDocsFromServer,
+  limit,
+  orderBy,
   query,
   serverTimestamp,
+  startAfter,
   where,
   type DocumentReference,
   type DocumentSnapshot,
@@ -13,7 +17,12 @@ import {
   type Timestamp,
   type Transaction,
 } from 'firebase/firestore';
-import type { Campaign } from '../modules/campaigns/campaigns.ts';
+import {
+  RESULTS_PER_READ,
+  type Campaign,
+  type RecipientResult,
+  type ResultStatus,
+} from '../modules/campaigns/campaigns.ts';
 import type { AttemptStore, FrozenContent, Recipient } from '../modules/campaigns/confirm.ts';
 import {
   readCounts,
@@ -23,8 +32,10 @@ import {
 import type { Draft, DraftContent, DraftStore } from '../modules/campaigns/drafts.ts';
 import type { TemplatePicture } from '../modules/templates/pictures.ts';
 import type { Template } from '../modules/templates/templates.ts';
+import type { StopWatching, Watcher } from '../shared/watcher.ts';
 import { setPictures, setTemplate } from './firebase-templates.ts';
 import { saveTogether } from './firebase-transaction.ts';
+import { watchEntry } from './firebase-watch.ts';
 
 const STATUSES: Campaign['status'][] = ['draft', 'preparing', 'running', 'finished'];
 
@@ -98,8 +109,31 @@ export class FirebaseCampaigns implements CampaignStore, DraftStore, AttemptStor
   }
 
   async getCampaign(id: string): Promise<Campaign | undefined> {
-    const entry = await getDocFromServer(this.#campaign(id));
-    return STATUSES.includes(statusOf(entry) as Campaign['status']) ? toCampaign(entry) : undefined;
+    return toKnownCampaign(await getDocFromServer(this.#campaign(id)));
+  }
+
+  watchCampaign(id: string, watcher: Watcher<Campaign | undefined>): StopWatching {
+    return watchEntry(this.#campaign(id), watcher, toKnownCampaign);
+  }
+
+  async listResults(id: string, status: ResultStatus, after?: string): Promise<RecipientResult[]> {
+    const page = query(
+      this.#recipients(id),
+      where('status', '==', status),
+      orderBy(documentId()),
+      ...(after === undefined ? [] : [startAfter(after)]),
+      limit(RESULTS_PER_READ),
+    );
+    return (await getDocsFromServer(page)).docs.map((entry) => {
+      const { email, firstName, lastName, reason } = entry.data();
+      return {
+        id: entry.id,
+        email: toText(email),
+        firstName: toText(firstName),
+        lastName: toText(lastName),
+        reason: typeof reason === 'string' ? reason : undefined,
+      };
+    });
   }
 
   async listCampaigns(): Promise<Campaign[]> {
@@ -217,6 +251,8 @@ export class FirebaseCampaigns implements CampaignStore, DraftStore, AttemptStor
 }
 
 const statusOf = (entry: DocumentSnapshot): unknown => entry.data()?.['status'];
+const toKnownCampaign = (entry: DocumentSnapshot): Campaign | undefined =>
+  STATUSES.includes(statusOf(entry) as Campaign['status']) ? toCampaign(entry) : undefined;
 const isDraft = (entry: DocumentSnapshot) => statusOf(entry) === 'draft';
 const isCurrent = (entry: DocumentSnapshot, attemptId: string) =>
   statusOf(entry) === 'preparing' && entry.data()?.['attemptId'] === attemptId;

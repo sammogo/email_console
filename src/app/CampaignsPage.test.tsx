@@ -103,10 +103,16 @@ it('EC-027: lists a finished campaign, which cannot be deleted', async () => {
     confirmedBy: 'owner@example.com',
   });
   campaigns.endSending('Spring', counts);
+  const { unmount } = render(<CampaignsPage services={services} />);
+  await screen.findByRole('list', { name: 'Campaigns' });
+  // EC-031: it does not look like a complete success.
+  expect(rows()).toEqual([['SpringFinished1,398 sent of 1,400', '#/campaigns/Spring']]);
+  expect(screen.queryByRole('button')).toBeNull();
+  unmount();
+  campaigns.endSending('Spring', { ...counts, sent: 1400, failed: 0, uncertain: 0 });
   render(<CampaignsPage services={services} />);
   await screen.findByRole('list', { name: 'Campaigns' });
-  expect(rows()).toEqual([['SpringFinished1,398 sent', '#/campaigns/Spring']]);
-  expect(screen.queryByRole('button')).toBeNull();
+  expect(rows()).toEqual([['SpringFinished1,400 sent', '#/campaigns/Spring']]);
 });
 
 it('EC-021 AC-6: deletes only the chosen draft, after confirming', async () => {

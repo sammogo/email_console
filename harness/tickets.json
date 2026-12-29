@@ -969,7 +969,7 @@
     ]
   },
   "EC-031": {
-    "status": "in_progress",
+    "status": "qa",
     "failures": 0,
     "ticketHash": "fc1fc12862cd9ecb1b2f2d3912f2903ba9d5be55ee53373b2d9bce3b2bd5b725",
     "history": [
@@ -982,6 +982,11 @@
         "at": "2026-12-29T15:44:34.786Z",
         "status": "in_progress",
         "note": "Work started."
+      },
+      {
+        "at": "2026-12-29T16:33:55.913Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code 804b6e261132."
       }
     ]
   },

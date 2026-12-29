@@ -4,7 +4,8 @@
  */
 import type { Clock } from '../../shared/clock.ts';
 import type { EmailSender } from './email-sender.ts';
-import type { JobDatabase, StoredRecord } from './job-database.ts';
+import type { Fields, JobDatabase, StoredRecord } from './job-database.ts';
+import type { LimitReached } from './sending-account.ts';
 
 export interface OwnAccount {
   /** The same ID that the panel uses for this address. */
@@ -28,15 +29,22 @@ export interface ReportServices {
   clock: Clock;
 }
 
-/** Saves what readSender() reads in the panel. */
+/**
+ * Saves what readSender() reads in the panel. `limitReached` is missing when this run did not stop
+ * because of a limit. The panel may not read `worker/state`, so this is how the owner learns it.
+ */
 export function reportAccount(
   { database, gmail, clock }: ReportServices,
   { id, email }: OwnAccount,
+  limitReached?: LimitReached,
 ): void {
   const path = `senders/${id}`;
   const emailsLeft = gmail.emailsLeft();
   const [before] = database.read([path]);
-  const data = { email, lastRunAt: clock.now(), emailsLeft };
+  const data: Fields = { email, lastRunAt: clock.now(), emailsLeft };
+  if (limitReached) data['limitReached'] = { ...limitReached };
+  // The database cannot remove a field, so null replaces the one of an earlier run.
+  else if (before?.data['limitReached']) data['limitReached'] = null;
   // When this is refused, another copy of the same account reported at this moment.
   database.save([{ path, updateTime: before?.updateTime, data }]);
 }

@@ -15,6 +15,7 @@
  * old "sending" entries and reports itself, but only the copy of the chosen account sends.
  */
 import type { Clock } from '../../shared/clock.ts';
+import { remaining } from '../campaigns/counts.ts';
 import type { TemplatePicture } from '../templates/pictures.ts';
 import { applyRequests } from './apply-requests.ts';
 import { buildEmail } from './build-email.ts';
@@ -29,6 +30,7 @@ import { OpenRequests } from './open-requests.ts';
 import { reportAccount, type OwnAccount } from './own-account.ts';
 import { saveOutcome, type Outcome } from './save-outcome.ts';
 import { SendLimit } from './send-limit.ts';
+import type { LimitReached } from './sending-account.ts';
 
 export interface QueueServices {
   database: JobDatabase;
@@ -84,6 +86,8 @@ class QueueRun {
   readonly #startedAt: number;
   readonly #limit: SendLimit;
   readonly #requests: OpenRequests;
+  /** All that are running, in the order of sending. Their counts change with every result. */
+  #campaigns: JobCampaign[] = [];
   #sent = 0;
   #troubles = 0;
   /** How often Firestore refused a request since "sending" was last saved in this campaign. */
@@ -118,6 +122,7 @@ class QueueRun {
     const campaigns = this.#find('campaigns', 'running', MAX_CAMPAIGNS)
       .flatMap((record) => this.#attempt(() => readCampaign(record)) ?? [])
       .sort((a, b) => a.confirmedAt.getTime() - b.confirmedAt.getTime());
+    this.#campaigns = campaigns;
     // This comes first for all campaigns, because sending can end the run at any time. When it fails
     // for a campaign, the results of new emails could not be saved either, so none are sent.
     const healthy = campaigns.filter((campaign) => this.#attempt(() => this.#closeOld(campaign)));
@@ -133,10 +138,23 @@ class QueueRun {
     const { account } = this.#services;
     try {
       if (!account) throw new JobError('no-own-address');
-      reportAccount(this.#services, account);
+      reportAccount(this.#services, account, this.#limitReached());
     } catch (error) {
       this.#problem ??= error as Error;
     }
+  }
+
+  /** For the owner, who can then see when her campaigns continue. */
+  #limitReached(): LimitReached | undefined {
+    const until = this.#limit.reachedUntil(this.#isLimitReached);
+    const queue = this.#campaigns
+      // Those with a problem use up nothing of the limit.
+      .filter(({ counts, problem }) => remaining(counts) > 0 && problem === null)
+      .map(({ path, counts }) => ({
+        campaignId: path.slice(path.lastIndexOf('/') + 1),
+        emails: remaining(counts),
+      }));
+    return until && queue.length > 0 ? { until, queue } : undefined;
   }
 
   /** Makes everybody "uncertain" whose run stopped before it saved the result. */

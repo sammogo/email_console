@@ -1,6 +1,7 @@
 import {
   getDocFromServer,
   getDocsFromServer,
+  onSnapshot,
   runTransaction,
   type Firestore,
 } from 'firebase/firestore';
@@ -20,6 +21,11 @@ vi.mock('firebase/firestore', () => ({
   serverTimestamp: () => 'time of the database',
   where: (...condition: string[]) => condition.join(' '),
   query: (...parts: string[]) => parts.join(' where '),
+  documentId: () => 'ID',
+  orderBy: (field: string) => `sorted by ${field}`,
+  startAfter: (id: string) => `after ${id}`,
+  limit: (count: number) => `at most ${count}`,
+  onSnapshot: vi.fn(),
   getDocFromServer: vi.fn(),
   getDocsFromServer: vi.fn(),
   runTransaction: vi.fn(),
@@ -364,6 +370,42 @@ it('EC-024 AC-1: lists all campaigns, also a damaged one', async () => {
   expect(getDocsFromServer).toHaveBeenCalledExactlyOnceWith(
     'campaigns where status in draft,preparing,running,finished',
   );
+});
+
+it('EC-031 AC-2: follows a campaign', () => {
+  const onValue = vi.fn();
+  store.watchCampaign('one', { onValue, onError: vi.fn() });
+  const [path, , next] = vi.mocked(onSnapshot).mock.lastCall as unknown as [
+    string,
+    object,
+    (snapshot: unknown) => void,
+  ];
+  expect(path).toBe('campaigns/one');
+  const metadata = { fromCache: false };
+  next({ ...(entry('draft') as object), metadata });
+  next({ ...(entry('another status') as object), metadata });
+  expect(onValue.mock.calls).toEqual([
+    [{ ...shared, status: 'draft' }, true],
+    [undefined, true],
+  ]);
+});
+
+it('EC-031 AC-3, AC-7: reads at most 50 recipients with one result, without an index', async () => {
+  const saved = { email: 'ana@example.com', firstName: 'Ana', lastName: 'Example' };
+  vi.mocked(getDocsFromServer).mockResolvedValue({
+    docs: [
+      { id: 'ana', data: () => ({ ...saved, reason: 'bounced', linkCode: 'secret' }) },
+      { id: 'bea', data: () => ({ email: 1, reason: 2 }) },
+    ],
+  } as never);
+  expect(await store.listResults('one', 'skipped')).toEqual([
+    { id: 'ana', ...saved, reason: 'bounced' },
+    { id: 'bea', email: '', firstName: '', lastName: '', reason: undefined },
+  ]);
+  const first = 'campaigns/one/recipients where status == skipped where sorted by ID';
+  expect(getDocsFromServer).toHaveBeenLastCalledWith(`${first} where at most 50`);
+  await store.listResults('one', 'skipped', 'bea');
+  expect(getDocsFromServer).toHaveBeenLastCalledWith(`${first} where after bea where at most 50`);
 });
 
 it('EC-027: gets a finished campaign with its counts', async () => {
