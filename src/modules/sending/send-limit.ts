@@ -1,0 +1,172 @@
+/**
+ * Decides whether one more email may be sent now. Every attempt takes a place in the last 24 hours,
+ * also when it fails, and `worker/state` holds these places for all copies of the job together.
+ */
+import type { Clock } from '../../shared/clock.ts';
+import { HIGHEST_LIMIT, isDailyLimit, readDailyLimit } from './daily-limit.ts';
+import type { EmailSender } from './email-sender.ts';
+import { hasSentBefore } from './has-sent-before.ts';
+import type { HeldRecord } from './job-campaign.ts';
+import type { Fields, JobDatabase, StoredRecord } from './job-database.ts';
+import { JobError } from './job-problem.ts';
+
+const SETTING = 'settings/sending';
+const STATE = 'worker/state';
+const DAY = 24 * 60 * 60_000;
+/** Google stops a run after 6 minutes, so an email that was started now cannot leave later. */
+const LONGEST_RUN = 6 * 60_000;
+/** Another copy of the job can take places at the same moment. */
+export const START_TRIES = 5;
+
+export interface LimitServices {
+  database: JobDatabase;
+  gmail: Pick<EmailSender, 'emailsLeft'>;
+  clock: Clock;
+}
+
+export type StartResult =
+  | { status: 'started'; updateTime: string }
+  /** Certainly not saved: the record was changed meanwhile, or there is no place left. */
+  | { status: 'not-started' };
+
+/**
+ * Call open() once in a run, and for each email: isReached(), start(), and after handing it over
+ * either settle() or giveBack().
+ */
+export class SendLimit {
+  readonly #services: LimitServices;
+  #limit = 0;
+  /** How many emails this account may still send in this run. */
+  #gmailLeft = 0;
+  /** When the emails of the last 24 hours were sent at the latest. The newest is at the end. */
+  #sentAt: Date[] = [];
+  #updateTime: string | undefined;
+
+  constructor(services: LimitServices) {
+    this.#services = services;
+  }
+
+  /** Reads everything that limits this run. Any problem here means that nothing may be sent. */
+  open(): void {
+    this.#read([]);
+    if (this.#recent().length < this.#limit) this.#gmailLeft = this.#services.gmail.emailsLeft();
+  }
+
+  isReached(): boolean {
+    // Written like this, a strange answer of Gmail also means that nothing is left.
+    return !(this.#gmailLeft >= 1) || this.#recent().length >= this.#limit;
+  }
+
+  /**
+   * Takes a place and saves `data` in one step. Only after "started" may the email be sent. An error
+   * can leave a place taken that nobody uses, but never the reverse. This can take several tries, so
+   * the caller must know how old its own checks are.
+   */
+  start({ path, updateTime }: HeldRecord, data: Fields): StartResult {
+    for (let tries = 0; tries < START_TRIES; tries++) {
+      // Usually only the places were changed, and then she keeps her turn.
+      const isChanged = tries > 0 && this.#read([path])[0]?.updateTime !== updateTime;
+      if (isChanged || this.isReached()) return { status: 'not-started' };
+      // The time of this try, so that the place is never free too early.
+      const sentAt = [...this.#recent(), new Date(this.#now() + LONGEST_RUN)];
+      const result = this.#services.database.save([
+        { path, updateTime, data },
+        { path: STATE, updateTime: this.#updateTime, data: { sentAt } },
+      ]);
+      if (result.status === 'saved') {
+        this.#sentAt = sentAt;
+        this.#updateTime = result.updateTimes[1];
+        this.#gmailLeft -= 1;
+        return { status: 'started', updateTime: result.updateTimes[0]! };
+      }
+    }
+    throw new JobError('places-not-saved');
+  }
+
+  /**
+   * The email that was started last has left by now. This is saved together with the next one. When
+   * there is none, its place only becomes free a few minutes later than necessary.
+   */
+  settle(): void {
+    this.#sentAt = [...this.#sentAt.slice(0, -1), this.#services.clock.now()];
+  }
+
+  /** The email that was started last was certainly not sent, so its place is free again. */
+  giveBack(): void {
+    const sentAt = this.#sentAt.slice(0, -1);
+    const change = { path: STATE, updateTime: this.#updateTime, data: { sentAt } };
+    const result = this.#services.database.save([change]);
+    // Otherwise another copy took a place meanwhile. One place too many in use does no harm.
+    if (result.status === 'saved') {
+      this.#sentAt = sentAt;
+      this.#updateTime = result.updateTimes[0];
+    }
+  }
+
+  /** Brings the limit and the places up to date, and returns the other records. */
+  #read(paths: string[]): (StoredRecord | undefined)[] {
+    const [setting, state, ...others] = this.#readRecords([SETTING, STATE, ...paths]);
+    this.#limit = limitIn(setting);
+    const sentAt = this.#timesIn(state);
+    if (sentAt) {
+      this.#sentAt = sentAt;
+      this.#updateTime = state!.updateTime;
+    } else {
+      this.#startAgain(state);
+    }
+    return others;
+  }
+
+  /** A record that cannot be read concerns all recipients here, so it must end the run. */
+  #readRecords(paths: string[]): (StoredRecord | undefined)[] {
+    try {
+      return this.#services.database.read(paths);
+    } catch (error) {
+      const isDamaged = error instanceof JobError && error.problem === 'damaged-record';
+      throw isDamaged ? new JobError('damaged-limit') : error;
+    }
+  }
+
+  /** Nothing when the state is missing or damaged. */
+  #timesIn(state: StoredRecord | undefined): Date[] | undefined {
+    const sentAt = state?.data['sentAt'];
+    // A time far in the future would take a place for ever.
+    const latest = this.#now() + DAY;
+    const isTime = (at: unknown) => at instanceof Date && at.getTime() <= latest;
+    return Array.isArray(sentAt) && sentAt.every(isTime) ? (sentAt as Date[]) : undefined;
+  }
+
+  /**
+   * Saves a new state. Unless nothing was ever sent, nobody knows how many emails left in the last
+   * 24 hours. Finding out could use up the free reads, so all places are taken for that time.
+   */
+  #startAgain(state: StoredRecord | undefined): void {
+    const { database } = this.#services;
+    const isFirst = !state && !hasSentBefore(database);
+    const latest = new Date(this.#now() + LONGEST_RUN);
+    const sentAt = isFirst ? [] : Array.from({ length: HIGHEST_LIMIT }, () => latest);
+    const result = database.save([
+      { path: STATE, updateTime: state?.updateTime, data: { sentAt } },
+    ]);
+    if (result.status === 'changed') throw new JobError('places-not-saved');
+    if (!isFirst) throw new JobError('lost-places');
+    this.#sentAt = sentAt;
+    this.#updateTime = result.updateTimes[0];
+  }
+
+  #recent(): Date[] {
+    const now = this.#now();
+    return this.#sentAt.filter((at) => now - at.getTime() < DAY);
+  }
+
+  #now(): number {
+    return this.#services.clock.now().getTime();
+  }
+}
+
+/** A damaged limit can have been a low one, so the default could be too high. */
+function limitIn(setting: StoredRecord | undefined): number {
+  const saved = setting?.data['dailyLimit'];
+  if (saved !== undefined && !isDailyLimit(saved)) throw new JobError('damaged-limit');
+  return readDailyLimit(saved);
+}

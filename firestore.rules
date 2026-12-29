@@ -362,6 +362,12 @@ service cloud.firestore {
       allow delete: if isApproved() && !('unsubscribedAt' in resource.data);
     }
 
+    // What the copies of the cloud job share, such as the times of the last emails. No browser may
+    // see or change it, and the cloud job does not use these rules.
+    match /worker/{id} {
+      allow read, write: if false;
+    }
+
     // Everything is closed by default. Tickets open only what they need.
     match /{document=**} {
       allow read, write: if false;

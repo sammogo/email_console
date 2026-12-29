@@ -142,8 +142,10 @@ describe('FakeGmail', () => {
     gmail.send(email);
     gmail.send(email);
     clock.advanceMinutes(24 * 60 - 1);
+    expect(gmail.emailsLeft()).toBe(0);
     expect(() => gmail.send(email)).toThrow(DailyLimitError);
     clock.advanceMinutes(1);
+    expect(gmail.emailsLeft()).toBe(2);
     gmail.send(email);
     expect(gmail.sent).toHaveLength(3);
   });

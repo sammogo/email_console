@@ -888,8 +888,8 @@
     ]
   },
   "EC-028": {
-    "status": "in_progress",
-    "failures": 0,
+    "status": "qa",
+    "failures": 1,
     "ticketHash": "8a193a1e01e30129fcbffeed6c818aa375bc9f4509a58602cc847b4101da6ba3",
     "history": [
       {
@@ -901,11 +901,21 @@
         "at": "2026-12-29T12:13:51.113Z",
         "status": "in_progress",
         "note": "Work started."
+      },
+      {
+        "at": "2026-12-29T12:55:54.277Z",
+        "status": "in_progress",
+        "note": "The Developer left a report file outside its role (.vitest/json/output.json). The code itself passed the quick checks"
+      },
+      {
+        "at": "2026-12-29T12:55:55.259Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code 4535b02535f0."
       }
     ]
   },
   "EC-029": {
-    "status": "approved",
+    "status": "qa",
     "failures": 0,
     "ticketHash": "b11aa04a8b665c15ab4cfe0bae76d0035a5e82f2c7ad462e353d7337cbb00a5c",
     "history": [
@@ -913,6 +923,16 @@
         "at": "2026-12-28T17:35:52.018Z",
         "status": "approved",
         "note": "Approved by the project owner."
+      },
+      {
+        "at": "2026-12-29T12:13:53.107Z",
+        "status": "in_progress",
+        "note": "Work started."
+      },
+      {
+        "at": "2026-12-29T12:35:49.565Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code 567d69ba2a3d."
       }
     ]
   },

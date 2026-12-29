@@ -43,6 +43,7 @@ const CLOSED: Record<string, string> = {
   unsubscribeLinks: CODE,
   movedAddresses: ID,
   suppressions: ID,
+  worker: 'state',
 };
 
 let environment: RulesTestEnvironment;
