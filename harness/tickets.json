@@ -495,7 +495,7 @@
     ]
   },
   "EC-019": {
-    "status": "qa",
+    "status": "done",
     "failures": 1,
     "ticketHash": "7352cf14c0935e9a59c7309699625ae8e867601821a212da87286d7540153bd6",
     "history": [
@@ -523,6 +523,11 @@
         "at": "2026-12-29T04:11:03.945Z",
         "status": "qa",
         "note": "Gates passed (quick) for code 95cf7c402e05."
+      },
+      {
+        "at": "2026-12-29T04:24:18.583Z",
+        "status": "done",
+        "note": "QA passed. Gates passed (full) for code 95cf7c402e05."
       }
     ]
   },
