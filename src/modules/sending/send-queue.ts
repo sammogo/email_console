@@ -27,7 +27,7 @@ import { readCampaign, readRecipient, type HeldRecord, type JobCampaign } from '
 import type { JobDatabase, StoredRecord } from './job-database.ts';
 import { JobError, type JobProblem } from './job-problem.ts';
 import { OpenRequests } from './open-requests.ts';
-import { reportAccount, type OwnAccount } from './own-account.ts';
+import { OwnReport, type OwnAccount } from './own-account.ts';
 import { saveOutcome, type Outcome } from './save-outcome.ts';
 import { SendLimit } from './send-limit.ts';
 import type { LimitReached } from './sending-account.ts';
@@ -86,6 +86,7 @@ class QueueRun {
   readonly #startedAt: number;
   readonly #limit: SendLimit;
   readonly #requests: OpenRequests;
+  readonly #ownReport: OwnReport;
   /** All that are running, in the order of sending. Their counts change with every result. */
   #campaigns: JobCampaign[] = [];
   #sent = 0;
@@ -104,6 +105,7 @@ class QueueRun {
     this.#startedAt = this.#now();
     this.#limit = new SendLimit(services);
     this.#requests = new OpenRequests(services);
+    this.#ownReport = new OwnReport(services);
   }
 
   run(): { sent: number } {
@@ -127,6 +129,7 @@ class QueueRun {
     // for a campaign, the results of new emails could not be saved either, so none are sent.
     const healthy = campaigns.filter((campaign) => this.#attempt(() => this.#closeOld(campaign)));
     if (healthy.length > 0) this.#limit.open();
+    if (!this.#limit.isReached()) this.#ownReport.look();
     for (const campaign of healthy) this.#attempt(() => this.#sendWaiting(campaign));
   }
 
@@ -135,10 +138,8 @@ class QueueRun {
    * It never throws, because that would hide the problem that ended the run.
    */
   #report(): void {
-    const { account } = this.#services;
     try {
-      if (!account) throw new JobError('no-own-address');
-      reportAccount(this.#services, account, this.#limitReached());
+      this.#ownReport.save(this.#limitReached());
     } catch (error) {
       this.#problem ??= error as Error;
     }
@@ -154,7 +155,8 @@ class QueueRun {
         campaignId: path.slice(path.lastIndexOf('/') + 1),
         emails: remaining(counts),
       }));
-    return until && queue.length > 0 ? { until, queue } : undefined;
+    const { dailyLimit } = this.#limit;
+    return until && queue.length > 0 ? { until, dailyLimit, queue } : undefined;
   }
 
   /** Makes everybody "uncertain" whose run stopped before it saved the result. */
@@ -232,7 +234,7 @@ class QueueRun {
     const senderId = account!.id;
     const data = { status: 'sending', attempts: attempts + 1, sendingAt, senderId };
     // Most errors end the run here. If "sending" was saved after all, she becomes "uncertain" later.
-    const started = this.#attempt(() => this.#limit.start(recipient, data));
+    const started = this.#attempt(() => this.#limit.start(recipient, data, this.#ownReport));
     if (started) this.#refusals = 0;
     // Without this, another run may be sending to her right now.
     if (started?.status !== 'started') return false;

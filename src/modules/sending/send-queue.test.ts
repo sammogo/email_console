@@ -1234,7 +1234,9 @@ describe('EC-029: the daily limit', () => {
     // 250 emails with their checks, and 432 runs of which most find the limit reached. Free are
     // 150,000 and 60,000.
     expect(world.store.reads).toBeLessThan(5000);
-    expect(world.store.writes).toBe(4 * 250 + 432);
+    // EC-031: on days 2 and 3, places become free during 2 runs. Each first removes the old limit
+    // from the report of the account.
+    expect(world.store.writes).toBe(4 * 250 + 432 + 4);
   });
 
   it('AC-2: continues exactly 24 hours after the first email', () => {

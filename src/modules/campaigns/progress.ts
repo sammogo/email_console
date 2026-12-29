@@ -19,13 +19,17 @@ export type SendingPause =
       kind: 'limit-reached';
       /** By then at the latest, sending continues. */
       until: Date;
+      /** When the job last ran and reported this. */
+      reportedAt: Date;
+      /** The daily limit at that time, if it is known. */
+      dailyLimit: number | undefined;
       /** How many emails of other campaigns are sent before this one. */
       waitingFirst: number;
     };
 
 /** `sender` is the chosen account, if it is connected. Returns nothing when nothing is known. */
 export function checkPause(
-  campaign: Pick<ConfirmedCampaign, 'id' | 'problem'>,
+  campaign: Pick<ConfirmedCampaign, 'id' | 'problem' | 'counts'>,
   { chosenId, sender }: { chosenId: string | undefined; sender: Sender | undefined },
   now: Date,
 ): SendingPause | undefined {
@@ -37,10 +41,20 @@ export function checkPause(
   // A campaign with a problem does not continue by itself.
   if (!limit || limit.until <= now || campaign.problem) return undefined;
   const place = limit.queue.findIndex(({ campaignId }) => campaignId === campaign.id);
+  const reported = limit.queue[place];
+  // Its numbers changed after the report, so a run is sending again.
+  if (reported && reported.emails !== remaining(campaign.counts)) return undefined;
   // It was confirmed after the last run when it is not there, so all others come first.
   const before = place < 0 ? limit.queue : limit.queue.slice(0, place);
   const waitingFirst = before.reduce((sum, { emails }) => sum + emails, 0);
-  return { kind: 'limit-reached', until: limit.until, waitingFirst };
+  return {
+    kind: 'limit-reached',
+    until: limit.until,
+    // An account without this time is not responding.
+    reportedAt: check.sender.lastRunAt!,
+    dailyLimit: limit.dailyLimit,
+    waitingFirst,
+  };
 }
 
 /**
@@ -48,7 +62,10 @@ export function checkPause(
  * emails to send.
  */
 export const finishAfterPause = (
-  { until, waitingFirst }: Extract<SendingPause, { kind: 'limit-reached' }>,
+  {
+    until,
+    waitingFirst,
+  }: Pick<Extract<SendingPause, { kind: 'limit-reached' }>, 'until' | 'waitingFirst'>,
   counts: CampaignCounts,
   dailyLimit: number,
 ): Date =>

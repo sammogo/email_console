@@ -58,6 +58,9 @@ function CampaignList({ store, loaded }: { store: Store; loaded: Campaign[] }) {
                     {campaign.status === 'finished' &&
                       endingOf(campaign.counts) !== 'all-sent' &&
                       ` of ${campaign.counts.total.toLocaleString('en-US')}`}
+                    {campaign.status === 'finished' &&
+                      campaign.counts.uncertain > 0 &&
+                      `, ${campaign.counts.uncertain.toLocaleString('en-US')} uncertain`}
                   </div>
                 )}
               </a>

@@ -1,15 +1,22 @@
 /** What the job tells the owner about a limit, in whole runs. The panel reads it with readSender(). */
 import { describe, expect, it } from 'vitest';
 import { FakeClock } from '../../adapters/fakes/fake-clock.ts';
-import { FakeJobDatabase } from '../../adapters/fakes/fake-job-database.ts';
+import { FakeJobDatabase, type WatchSteps } from '../../adapters/fakes/fake-job-database.ts';
 import { newCounts } from '../campaigns/counts.ts';
 import { EMPTY_TEMPLATE } from '../templates/templates.ts';
-import { DailyLimitError } from './email-sender.ts';
+import { DailyLimitError, type EmailMessage } from './email-sender.ts';
 import { JobError } from './job-problem.ts';
 import { sendQueue } from './send-queue.ts';
 import { readSender } from './sending-account.ts';
 
 const DAY = 24 * 60;
+
+interface RunOptions {
+  id?: string;
+  send?: (message: EmailMessage) => void;
+  emailsLeft?: () => number;
+  watch?: WatchSteps;
+}
 
 /** Two campaigns with 3 recipients each. "second" was confirmed later, but is found first. */
 const setUp = (dailyLimit: unknown) => {
@@ -38,9 +45,14 @@ const setUp = (dailyLimit: unknown) => {
   add('zinnia');
   clock.advanceMinutes(1);
   add('aster');
-  const run = ({ id = 'shop-id', send = () => {}, emailsLeft = () => 1000 } = {}) =>
+  const run = ({
+    id = 'shop-id',
+    send = () => {},
+    emailsLeft = () => 1000,
+    watch = () => {},
+  }: RunOptions = {}) =>
     sendQueue({
-      database: store,
+      database: store.connect(watch),
       gmail: { send, emailsLeft },
       clock,
       siteAddress: 'https://shop.example.com',
@@ -61,11 +73,11 @@ describe('EC-031 AC-6: the report of the daily limit', () => {
       { campaignId: 'zinnia', emails: 1 },
       { campaignId: 'aster', emails: 3 },
     ];
-    expect(report()).toEqual({ until, queue });
+    expect(report()).toEqual({ until, dailyLimit: 2, queue });
     clock.advanceMinutes(10);
     expect(run()).toEqual({ sent: 0 });
     // The time does not move with each run.
-    expect(report()).toEqual({ until, queue });
+    expect(report()).toEqual({ until, dailyLimit: 2, queue });
     // The last email of a run counts up to 6 minutes longer.
     clock.advanceMinutes(DAY - 10 + 6);
     expect(run()).toEqual({ sent: 2 });
@@ -91,6 +103,7 @@ describe('EC-031 AC-6: the report of the daily limit', () => {
     expect(run({ send })).toEqual({ sent: 0 });
     expect(report()).toEqual({
       until: inMinutes(DAY),
+      dailyLimit: 100,
       queue: [
         { campaignId: 'zinnia', emails: 3 },
         { campaignId: 'aster', emails: 3 },
@@ -114,6 +127,22 @@ describe('EC-031 AC-6: the report of the daily limit', () => {
     expect(report()!.queue).toEqual([{ campaignId: 'aster', emails: 1 }]);
   });
 
+  it('includes a campaign whose picture is repaired in the same run', () => {
+    const { add, run, report, store } = setUp(2);
+    const zinnia = { pictureCount: 1, confirmedAt: new Date(0), problem: 'damaged-pictures' };
+    add('zinnia', zinnia);
+    store.put('campaigns/zinnia/pictures/1', {
+      ...{ data: new Uint8Array([255, 1]), type: 'image/jpeg', width: 1000, height: 750 },
+      ...{ alt: 'A rose', position: 'above' },
+    });
+    expect(run()).toEqual({ sent: 2 });
+    expect(store.data('campaigns/zinnia')).toMatchObject({ problem: null });
+    expect(report()!.queue).toEqual([
+      { campaignId: 'zinnia', emails: 1 },
+      { campaignId: 'aster', emails: 3 },
+    ]);
+  });
+
   it('says nothing from an account that is not chosen, or with a damaged limit', () => {
     const other = setUp(2);
     other.run();
@@ -122,5 +151,179 @@ describe('EC-031 AC-6: the report of the daily limit', () => {
     const damaged = setUp('2');
     expect(() => damaged.run()).toThrow(new JobError('damaged-limit'));
     expect(damaged.saved()).not.toHaveProperty('limitReached');
+  });
+});
+
+describe('EC-031 AC-6: the report of an earlier run, while this one sends', () => {
+  const REPORT = 'senders/shop-id';
+  const refuse = () => {
+    throw new DailyLimitError();
+  };
+  /** The limit was reached with one email, and the owner raised it. */
+  const setUpRaised = () => {
+    const world = setUp(1);
+    world.run();
+    expect(world.report()!.dailyLimit).toBe(1);
+    world.store.put('settings/sending', { dailyLimit: 100 });
+    world.clock.advanceMinutes(10);
+    return world;
+  };
+
+  it('is gone before the first email leaves, after the limit was raised', () => {
+    const { run, report, saved } = setUpRaised();
+    const during: unknown[] = [];
+    expect(run({ send: () => during.push(report()) })).toEqual({ sent: 5 });
+    expect(during).toEqual(Array(5).fill(undefined));
+    expect(saved()['limitReached']).toBeNull();
+  });
+
+  it('is gone before the first email leaves, after Gmail refused one, and comes back', () => {
+    const { run, report, clock, inMinutes } = setUp(100);
+    run({ send: refuse });
+    clock.advanceMinutes(10);
+    const during: unknown[] = [];
+    const send = () => {
+      during.push(report());
+      if (during.length === 3) refuse();
+    };
+    expect(run({ send })).toEqual({ sent: 2 });
+    expect(during).toEqual([undefined, undefined, undefined]);
+    expect(report()!.until).toEqual(inMinutes(DAY));
+  });
+
+  it('stays while no email can leave', () => {
+    const { run, report, clock } = setUp(100);
+    run({ emailsLeft: () => 0 });
+    clock.advanceMinutes(10);
+    const steps: string[] = [];
+    run({ emailsLeft: () => 0, watch: ({ kind, paths }) => steps.push(`${kind} ${paths[0]}`) });
+    expect(steps.filter((step) => step.endsWith(REPORT))).toHaveLength(4);
+    expect(report()).toBeDefined();
+  });
+
+  it('costs one more read and one more write, and nothing in a normal run', () => {
+    const cost = (world: ReturnType<typeof setUp>) => {
+      const { reads, writes } = world.store;
+      expect(world.run()).toEqual({ sent: 5 });
+      return [world.store.reads - reads, world.store.writes - writes];
+    };
+    const normal = setUpRaised();
+    normal.store.put(REPORT, { ...normal.saved(), limitReached: null });
+    const [reads, writes] = cost(normal);
+    expect(cost(setUpRaised())).toEqual([reads! + 1, writes! + 1]);
+  });
+
+  it('never stands while an email leaves, wherever Google stops the run', () => {
+    let places = 0;
+    setUpRaised().run({ watch: () => (places += 1) });
+    expect(places).toBeGreaterThan(30);
+    for (let place = 0; place < places; place++) {
+      const world = setUpRaised();
+      const during: unknown[] = [];
+      let count = 0;
+      const watch = () => {
+        if (count++ >= place) throw new Error('This run was stopped.');
+      };
+      const send = () => during.push(world.report());
+      expect(() => world.run({ watch, send })).toThrow('This run was stopped.');
+      expect(during).toEqual(during.map(() => undefined));
+      // Nothing left, or the old report is gone.
+      expect(during.length === 0 || world.report() === undefined).toBe(true);
+    }
+  });
+
+  it.each(['before', 'after'])('a failing read %s an answer stops no email', (when) => {
+    const world = setUpRaised();
+    const sent: string[] = [];
+    let isDone = false;
+    const watch: WatchSteps = ({ kind, paths }, moment) => {
+      if (isDone || kind !== 'read' || paths[0] !== REPORT || moment !== when) return;
+      isDone = true;
+      throw new JobError('damaged-record');
+    };
+    // The problem is gone at the end of the run, so nobody has to know about it.
+    expect(world.run({ watch, send: ({ to }) => sent.push(to) })).toEqual({ sent: 5 });
+    expect(isDone).toBe(true);
+    expect(new Set(sent.map((to, index) => `${to} ${index < 2}`)).size).toBe(5);
+    expect(world.saved()['limitReached']).toBeNull();
+  });
+
+  it('a record that stays damaged stops no email, and is reported at the end', () => {
+    const world = setUpRaised();
+    let sent = 0;
+    const watch: WatchSteps = ({ kind, paths }) => {
+      if (kind === 'read' && paths[0] === REPORT) throw new JobError('damaged-record');
+    };
+    expect(() => world.run({ watch, send: () => (sent += 1) })).toThrow(
+      new JobError('damaged-record'),
+    );
+    expect(sent).toBe(5);
+  });
+
+  /** Another copy of the same account changes the record before each of the first saves. */
+  const disturb = (world: ReturnType<typeof setUp>, times: number) => {
+    const attempts: boolean[] = [];
+    const watch: WatchSteps = ({ kind, paths }, moment) => {
+      if (kind !== 'save' || moment !== 'before' || !paths[0]!.includes('/recipients/')) return;
+      if (paths[1] !== 'worker/state' || attempts.length >= times) return;
+      attempts.push(paths.includes(REPORT));
+      world.store.put(REPORT, world.saved());
+      world.store.put('worker/state', world.store.data('worker/state')!);
+    };
+    return { attempts, watch };
+  };
+
+  it('is removed in a later try when the record changed meanwhile', () => {
+    const world = setUpRaised();
+    const { attempts, watch } = disturb(world, 3);
+    const during: unknown[] = [];
+    expect(world.run({ watch, send: () => during.push(world.report()) })).toEqual({ sent: 5 });
+    expect(attempts).toEqual([true, true, true]);
+    expect(during).toEqual(Array(5).fill(undefined));
+  });
+
+  it('does not stop an email when it cannot be removed, and is removed with the next one', () => {
+    const world = setUpRaised();
+    const watch: WatchSteps = ({ kind, paths }, moment) => {
+      if (kind !== 'save' || moment !== 'before' || !paths.includes(REPORT)) return;
+      if (paths.length === 3 && during.length === 0) world.store.put(REPORT, world.saved());
+    };
+    const during: boolean[] = [];
+    const send = () => during.push(world.report() !== undefined);
+    expect(world.run({ watch, send })).toEqual({ sent: 5 });
+    expect(during).toEqual([true, false, false, false, false]);
+  });
+
+  it('a lost answer ends the run, and the next one never sends that email again', () => {
+    const world = setUpRaised();
+    let isDone = false;
+    const watch: WatchSteps = ({ kind, paths }, moment) => {
+      if (isDone || kind !== 'save' || moment !== 'after' || !paths.includes(REPORT)) return;
+      isDone = true;
+      throw new JobError('maybe-saved');
+    };
+    let sent = 0;
+    const send = () => (sent += 1);
+    expect(() => world.run({ watch, send })).toThrow(new JobError('maybe-saved'));
+    expect(sent).toBe(0);
+    expect(world.report()).toBeUndefined();
+    world.clock.advanceMinutes(11);
+    expect(world.run({ send })).toEqual({ sent: 4 });
+    expect(sent).toBe(4);
+  });
+
+  it('reports the end of the run also when another copy reported meanwhile', () => {
+    const world = setUp(100);
+    let sent = 0;
+    const send = () => {
+      sent += 1;
+      if (sent === 1) world.store.put(REPORT, { email: 'shop@example.com', limitReached: 'old' });
+      if (sent === 2) world.clock.advanceMinutes(1);
+    };
+    expect(world.run({ send })).toEqual({ sent: 6 });
+    expect(world.saved()).toEqual({
+      ...{ email: 'shop@example.com', lastRunAt: world.clock.now(), emailsLeft: 1000 },
+      limitReached: null,
+    });
   });
 });

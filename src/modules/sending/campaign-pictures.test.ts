@@ -78,6 +78,17 @@ describe('EC-044: picturesOf', () => {
     expect(store.data(PATH)).toEqual({ name: 'Spring', problem: null });
     // The results of the emails are saved with this time.
     expect(campaign.updateTime).toBe(store.read([PATH])[0]!.updateTime);
+    expect(campaign.problem).toBeNull();
+  });
+
+  it('EC-031: the campaign of this run knows the problem only when it was saved', () => {
+    const { campaign, get } = setUp([], 1);
+    expect(get).toThrow(problem('damaged-pictures'));
+    expect(campaign.problem).toBe('damaged-pictures');
+    const other = setUp([], 1);
+    other.store.put(PATH, { name: 'Changed' });
+    expect(other.get).toThrow(problem('damaged-pictures'));
+    expect(other.campaign.problem).toBeNull();
   });
 
   it('leaves the problem to the next run when another run changed the campaign', () => {

@@ -74,30 +74,48 @@ function ShownPause({ services, campaign, chosenId, sender }: ShownPauseProps) {
       </p>
     );
   }
+  return <LimitPause store={services.dailyLimit} campaign={campaign} pause={pause} />;
+}
+
+interface LimitProps {
+  store: DailyLimitStore;
+  campaign: ConfirmedCampaign;
+  pause: Extract<Pause, { kind: 'limit-reached' }>;
+}
+
+/**
+ * Reads the limit only now, because nothing else needs it. When the owner has changed it since the
+ * report, the job may be sending again before it reports the next time.
+ */
+function LimitPause({ store, campaign, pause }: LimitProps) {
+  const { outcome, retry } = useWatch(
+    useCallback((watcher: Watcher<number>) => store.watch(watcher), [store]),
+  );
+  if (outcome.status === 'loading') return <Waiting outcome={outcome} retry={retry} />;
+  const { reportedAt, dailyLimit } = pause;
+  if (outcome.status === 'done' && dailyLimit !== undefined && dailyLimit !== outcome.value) {
+    return null;
+  }
   return (
     <div className="warning">
       <p role="status">
         The daily limit is reached, so no emails are being sent right now. Sending continues by
         itself within 24 hours.
       </p>
-      <Finish store={services.dailyLimit} campaign={campaign} pause={pause} />
+      <p>
+        Reported by the sending account on{' '}
+        {reportedAt.toLocaleString('en-US', { dateStyle: 'long', timeStyle: 'short' })}.
+      </p>
+      {outcome.status === 'done' ? (
+        <Finish campaign={campaign} pause={pause} limit={outcome.value} />
+      ) : (
+        <Waiting outcome={outcome} retry={retry} />
+      )}
     </div>
   );
 }
 
-interface FinishProps {
-  store: DailyLimitStore;
-  campaign: ConfirmedCampaign;
-  pause: Extract<Pause, { kind: 'limit-reached' }>;
-}
-
-/** Reads the limit only now, because the date is the only thing that needs it. */
-function Finish({ store, campaign, pause }: FinishProps) {
-  const { outcome, retry } = useWatch(
-    useCallback((watcher: Watcher<number>) => store.watch(watcher), [store]),
-  );
-  if (outcome.status !== 'done') return <Waiting outcome={outcome} retry={retry} />;
-  const limit = outcome.value;
+function Finish({ campaign, pause, limit }: Omit<LimitProps, 'store'> & { limit: number }) {
   const { waitingFirst } = pause;
   const finish = finishAfterPause(pause, campaign.counts, limit);
   return (

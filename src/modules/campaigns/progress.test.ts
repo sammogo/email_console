@@ -23,12 +23,19 @@ const QUEUE = [
 ];
 const limited = (until: Date, queue: LimitReached['queue'] = QUEUE) =>
   sender({ limitReached: { until, queue } });
-const pauseOf = (chosen: Sender | undefined, campaign: { id: string; problem?: never } | object) =>
-  checkPause({ id: 'one', ...campaign }, { chosenId: 'shop', sender: chosen }, now);
+/** A campaign with as many emails left as the job reported. */
+const pauseOf = (
+  chosen: Sender | undefined,
+  { id = 'one', ...change }: Partial<ConfirmedCampaign>,
+) => {
+  const counts = newCounts(QUEUE.find(({ campaignId }) => campaignId === id)?.emails ?? 9);
+  return checkPause({ id, counts, ...change }, { chosenId: 'shop', sender: chosen }, now);
+};
 
 describe('EC-031 AC-5: when sending has stopped', () => {
   it('says so without a chosen account', () => {
-    expect(checkPause({ id: 'one' }, { chosenId: undefined, sender: undefined }, now)).toEqual({
+    const campaign = { id: 'one', counts: newCounts(1) };
+    expect(checkPause(campaign, { chosenId: undefined, sender: undefined }, now)).toEqual({
       kind: 'stopped',
       reason: 'No sending account is chosen, so nothing can be sent.',
       nextStep: 'Choose the account that sends your emails under "Sending account" in Settings.',
@@ -62,7 +69,24 @@ describe('EC-031 AC-6: when the daily limit is reached', () => {
     // It was confirmed after the last run.
     ['newest', 207],
   ])('counts the emails before the campaign "%s"', (id, waitingFirst) => {
-    expect(pauseOf(limited(until), { id })).toEqual({ kind: 'limit-reached', until, waitingFirst });
+    expect(pauseOf(limited(until), { id })).toEqual({
+      ...{ kind: 'limit-reached', until, reportedAt: now, waitingFirst },
+      dailyLimit: undefined,
+    });
+  });
+
+  it('passes on when it was reported, and with which limit', () => {
+    const lastRunAt = inMinutes(-9);
+    const limitReached = { until, dailyLimit: 20, queue: QUEUE };
+    expect(pauseOf(sender({ lastRunAt, limitReached }), {})).toMatchObject({
+      reportedAt: lastRunAt,
+      dailyLimit: 20,
+    });
+  });
+
+  it('is an old report as soon as the campaign has other numbers', () => {
+    expect(pauseOf(limited(until), { counts: newCounts(150) })).toBeDefined();
+    expect(pauseOf(limited(until), { counts: { ...newCounts(150), sent: 1 } })).toBeUndefined();
   });
 
   it('ends exactly at that time, and does not concern a campaign with a problem', () => {

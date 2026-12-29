@@ -67,5 +67,8 @@ function saveProblem(
   const { path, updateTime } = campaign;
   const result = database.save([{ path, updateTime, data: { problem } }]);
   // Otherwise another run changed the campaign meanwhile, and the next run tries again.
-  if (result.status === 'saved') campaign.updateTime = result.updateTimes[0]!;
+  if (result.status === 'saved') {
+    campaign.updateTime = result.updateTimes[0]!;
+    campaign.problem = problem;
+  }
 }

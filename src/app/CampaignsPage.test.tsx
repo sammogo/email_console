@@ -106,9 +106,16 @@ it('EC-027: lists a finished campaign, which cannot be deleted', async () => {
   const { unmount } = render(<CampaignsPage services={services} />);
   await screen.findByRole('list', { name: 'Campaigns' });
   // EC-031: it does not look like a complete success.
-  expect(rows()).toEqual([['SpringFinished1,398 sent of 1,400', '#/campaigns/Spring']]);
+  expect(rows()).toEqual([
+    ['SpringFinished1,398 sent of 1,400, 1 uncertain', '#/campaigns/Spring'],
+  ]);
   expect(screen.queryByRole('button')).toBeNull();
   unmount();
+  campaigns.endSending('Spring', { ...counts, sent: 1399, uncertain: 0 });
+  const second = render(<CampaignsPage services={services} />);
+  await screen.findByRole('list', { name: 'Campaigns' });
+  expect(rows()).toEqual([['SpringFinished1,399 sent of 1,400', '#/campaigns/Spring']]);
+  second.unmount();
   campaigns.endSending('Spring', { ...counts, sent: 1400, failed: 0, uncertain: 0 });
   render(<CampaignsPage services={services} />);
   await screen.findByRole('list', { name: 'Campaigns' });

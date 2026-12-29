@@ -1,10 +1,13 @@
 import type { Clock } from '../../shared/clock.ts';
 import type { StopWatching, Watcher } from '../../shared/watcher.ts';
+import { isDailyLimit } from './daily-limit.ts';
 
 /** The last run stopped because the emails of one day are used up. */
 export interface LimitReached {
   /** By then at the latest, an email can be sent again. */
   until: Date;
+  /** The limit of the owner in that run. After she changes it, this report is out of date. */
+  dailyLimit?: number;
   /** The campaigns that still have emails to send, in the order of sending. */
   queue: { campaignId: string; emails: number }[];
 }
@@ -77,14 +80,21 @@ const HIDDEN_AFTER = 30 * 24 * 60 * 60_000;
 
 /** Returns nothing when it is damaged, because half of it could promise a wrong date. */
 function readLimitReached(saved: unknown): LimitReached | undefined {
-  const { until, queue } = (saved ?? {}) as Partial<Record<keyof LimitReached, unknown>>;
+  const { until, dailyLimit, queue } = (saved ?? {}) as Partial<
+    Record<keyof LimitReached, unknown>
+  >;
   const isWhole =
     until instanceof Date &&
     Array.isArray(queue) &&
     (queue as (Record<string, unknown> | null)[]).every(
       (one) => typeof one?.['campaignId'] === 'string' && Number.isSafeInteger(one['emails']),
     );
-  return isWhole ? { until, queue: queue as LimitReached['queue'] } : undefined;
+  if (!isWhole) return undefined;
+  return {
+    ...(isDailyLimit(dailyLimit) && { dailyLimit }),
+    until,
+    queue: queue as LimitReached['queue'],
+  };
 }
 
 /** Checks the fields of a saved entry, with the dates as Date. */

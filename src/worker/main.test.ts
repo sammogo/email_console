@@ -82,6 +82,8 @@ describe('runQueue', () => {
       { missing: `${documents}/settings/sending` },
       chosen,
     ]);
+    // EC-031: this account has no report yet.
+    apps.answer([{ missing: `${documents}/senders/${senderId}` }]);
     const name = `${root}/recipients/ana`;
     apps.answer([{ document: { name, updateTime, fields: toRestFields(ana) } }]);
     // EC-028: no request is open.
@@ -99,7 +101,7 @@ describe('runQueue', () => {
     expect(apps.emails).toMatchObject([{ to: 'ana@example.com', name: 'Shop', subject: 'Hello' }]);
     expect(apps.emails[0]!.body).toContain('https://shop.example.com/unsubscribe#code1');
     expect(apps.requests).toHaveLength(11);
-    const saved = JSON.parse(apps.requests[7]!.options.payload) as { writes: unknown[] };
+    const saved = JSON.parse(apps.requests[8]!.options.payload) as { writes: unknown[] };
     expect(saved.writes).toMatchObject([
       {
         update: {

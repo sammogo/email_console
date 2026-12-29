@@ -156,6 +156,8 @@ it('EC-031 AC-6: reads when a limit was reached, but not a damaged part of it', 
   const read = (limitReached: unknown) => readSender('ana', { limitReached }).limitReached;
   expect(read({ until: now, queue })).toEqual({ until: now, queue });
   expect(read({ until: now, queue: [] })).toEqual({ until: now, queue: [] });
+  expect(read({ until: now, dailyLimit: 5, queue })).toEqual({ until: now, dailyLimit: 5, queue });
+  expect(read({ until: now, dailyLimit: '5', queue })).toEqual({ until: now, queue });
   for (const damaged of [
     undefined,
     null,

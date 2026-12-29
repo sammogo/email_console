@@ -410,6 +410,9 @@ describe('EC-031 AC-6: when the daily limit is reached', () => {
     expect(screen.getByRole('status').textContent).toBe(
       'The daily limit is reached, so no emails are being sent right now. Sending continues by itself within 24 hours.',
     );
+    const reported = screen.getByText(/^Reported by the sending account on January 5, 2026/);
+    const time = services.clock.now().toLocaleTimeString('en-US', { timeStyle: 'short' });
+    expect(reported.textContent).toContain(time);
     expect(screen.getByText(/^Expected finish/).textContent).toBe(
       'Expected finish: Wednesday, January 7, 2026. This is an estimate, with at most 100 emails per day.',
     );
@@ -420,6 +423,35 @@ describe('EC-031 AC-6: when the daily limit is reached', () => {
     await tell(services, 'dailyLimit');
     expect(screen.getByText(/^Expected finish/).textContent).toContain('Tuesday, January 6, 2026');
     expect(alerts()).toEqual([]);
+  });
+
+  it('claims nothing after she changed the limit, until the job reports again', async () => {
+    const services = await setUp({ ...newCounts(250), sent: 100 });
+    reachLimit(services);
+    const { limitReached } = services.senders.entries[0]!;
+    limitReached!.dailyLimit = 100;
+    await open(services);
+    expect(screen.getByText(LIMIT)).toBeTruthy();
+    services.dailyLimit.saved = 200;
+    await tell(services, 'dailyLimit');
+    expect(screen.queryByText(LIMIT)).toBeNull();
+    expect(screen.queryByText(/^Expected finish/)).toBeNull();
+    expect(alerts()).toEqual([]);
+    services.senders.entries[0]!.limitReached = { ...limitReached!, dailyLimit: 200 };
+    await tell(services, 'senders');
+    expect(screen.getByText(LIMIT)).toBeTruthy();
+    expect(screen.getByText(/^Expected finish/).textContent).toContain('at most 200 emails');
+  });
+
+  it('claims nothing when emails were sent after the report', async () => {
+    const services = await setUp({ ...newCounts(250), sent: 100 });
+    reachLimit(services);
+    await open(services);
+    expect(screen.getByText(LIMIT)).toBeTruthy();
+    services.campaigns.saveCounts(ID, { ...newCounts(250), sent: 101 });
+    await tell(services, 'campaigns');
+    expect(numbers()[0]).toBe('101 sent');
+    expect(screen.queryByText(LIMIT)).toBeNull();
   });
 
   it.each([

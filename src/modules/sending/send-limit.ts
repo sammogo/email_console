@@ -10,7 +10,7 @@ import { hasSentBefore } from './has-sent-before.ts';
 import type { HeldRecord } from './job-campaign.ts';
 import type { Fields, JobDatabase, StoredRecord } from './job-database.ts';
 import { JobError } from './job-problem.ts';
-import { CHOICE, isChosen, type OwnAccount } from './own-account.ts';
+import { CHOICE, isChosen, type OwnAccount, type OwnReport } from './own-account.ts';
 
 const SETTING = 'settings/sending';
 const STATE = 'worker/state';
@@ -64,6 +64,11 @@ export class SendLimit {
     return !this.#isChosen || isEmpty || this.#recent().length >= this.#limit;
   }
 
+  /** The limit of the owner, as it was read last. */
+  get dailyLimit(): number {
+    return this.#limit;
+  }
+
   /**
    * When an email can be sent again at the latest. Undefined unless a limit was certainly reached,
    * so also when this account is not chosen or something could not be read. Pass true when Gmail
@@ -83,19 +88,29 @@ export class SendLimit {
    * Takes a place and saves `data` in one step. Only after "started" may the email be sent. An error
    * can leave a place taken that nobody uses, but never the reverse. This can take several tries, so
    * the caller must know how old its own checks are.
+   *
+   * The same step removes an old limit from `report`, so the owner never reads that nothing is sent
+   * while an email leaves. Only the last try goes without it, because sending is more important.
    */
-  start({ path, updateTime }: HeldRecord, data: Fields): StartResult {
+  start({ path, updateTime }: HeldRecord, data: Fields, report?: OwnReport): StartResult {
     for (let tries = 0; tries < START_TRIES; tries++) {
       // Usually only the places were changed, and then she keeps her turn.
       const isChanged = tries > 0 && this.#read([path])[0]?.updateTime !== updateTime;
       if (isChanged || this.isReached()) return { status: 'not-started' };
+      let withdrawal = report?.withdrawal() ?? [];
+      if (tries > 0 && withdrawal.length > 0) {
+        report!.look();
+        withdrawal = tries < START_TRIES - 1 ? report!.withdrawal() : [];
+      }
       // The time of this try, so that the place is never free too early.
       const sentAt = [...this.#recent(), new Date(this.#now() + LONGEST_RUN)];
       const result = this.#services.database.save([
         { path, updateTime, data },
         { path: STATE, updateTime: this.#updateTime, data: { sentAt } },
+        ...withdrawal,
       ]);
       if (result.status === 'saved') {
+        if (withdrawal.length > 0) report!.forget();
         this.#sentAt = sentAt;
         this.#updateTime = result.updateTimes[1];
         this.#gmailLeft -= 1;
