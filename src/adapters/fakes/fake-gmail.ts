@@ -30,14 +30,21 @@ export class FakeGmail implements EmailSender {
     this.#problems.push('crash');
   }
 
-  send(message: EmailMessage): void {
+  /**
+   * Tests that only count emails may leave out the sender name and plain text. Real code uses
+   * `EmailSender`, which still asks for both.
+   */
+  send(
+    message: Omit<EmailMessage, 'senderName' | 'text'> &
+      Partial<Pick<EmailMessage, 'senderName' | 'text'>>,
+  ): void {
     const at = this.#clock.now();
     const today = this.sent.filter((email) => at.getTime() - email.at.getTime() < DAY);
     if (today.length >= this.#dailyLimit) throw new DailyLimitError('Daily limit reached.');
 
     const problem = this.#problems.shift();
     if (problem === 'temporary') throw new TemporarySendError('Try again later.');
-    this.sent.push({ ...message, at });
+    this.sent.push({ senderName: '', text: '', ...message, at });
     if (problem === 'crash') throw new Error('The program stopped after sending.');
   }
 }

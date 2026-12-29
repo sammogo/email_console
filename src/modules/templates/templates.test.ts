@@ -119,6 +119,8 @@ describe('EC-016 AC-5: checking a template', () => {
     'https://https://example.com',
     'https://exa mple.com',
     'https://example.com:port',
+    'https://example.com:99999',
+    'https://user:password@example.com',
     'https://example.com/"onclick',
     "https://example.com/'x",
     'https://example.com/<b>',
@@ -127,12 +129,19 @@ describe('EC-016 AC-5: checking a template', () => {
     expect(checkTemplate({ ...spring, buttonUrl })).toEqual([{ kind: 'invalid-address' }]);
   });
 
-  it.each(['https://example.com', 'https://shop.example.com:8443/a-b?c=1&d=%20#e'])(
-    'accepts the button address "%s"',
-    (buttonUrl) => {
-      expect(checkTemplate({ ...spring, buttonUrl })).toEqual([]);
-    },
-  );
+  it.each([
+    'https://example.com',
+    'https://example.com/',
+    'https://shop.example.com:8443/a-b?c=1&d=%20#e',
+    'https://example.com:443',
+    'https://example.com?item=1',
+    'https://example.com#sale',
+    'https://example.com/a:b@c,(d)[1]',
+    'https://example.com/?next=https://shop.example.com:8443/',
+    'https://bücher.example.com/ä',
+  ])('accepts the button address "%s"', (buttonUrl) => {
+    expect(checkTemplate({ ...spring, buttonUrl })).toEqual([]);
+  });
 
   it('refuses a button label without an address, and an address without a label', () => {
     expect(checkTemplate({ ...spring, buttonUrl: ' ' })).toEqual([{ kind: 'no-button-address' }]);

@@ -1,8 +1,12 @@
 /** What the sending logic needs from an email service. */
 export interface EmailMessage {
   to: string;
+  /** Shown to the customer instead of only the sending address. */
+  senderName: string;
   subject: string;
   html: string;
+  /** The same email for programs that do not show HTML. */
+  text: string;
 }
 
 export interface EmailSender {

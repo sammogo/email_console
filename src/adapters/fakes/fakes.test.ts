@@ -3,7 +3,13 @@ import { DailyLimitError, TemporarySendError } from '../../modules/sending/email
 import { FakeClock } from './fake-clock.ts';
 import { FakeGmail } from './fake-gmail.ts';
 
-const email = { to: 'ana@example.com', subject: 'Hello', html: '<p>Hi Ana</p>' };
+const email = {
+  to: 'ana@example.com',
+  senderName: 'Example Shop',
+  subject: 'Hello',
+  html: '<p>Hi Ana</p>',
+  text: 'Hi Ana',
+};
 
 describe('FakeClock', () => {
   it('moves only when told to', () => {
@@ -15,11 +21,19 @@ describe('FakeClock', () => {
 });
 
 describe('FakeGmail', () => {
-  it('records emails', () => {
+  it('records a complete email as it is', () => {
     const clock = new FakeClock();
     const gmail = new FakeGmail(clock);
     gmail.send(email);
     expect(gmail.sent).toEqual([{ ...email, at: clock.now() }]);
+  });
+
+  it('records empty texts for a missing sender name and plain text', () => {
+    const clock = new FakeClock();
+    const gmail = new FakeGmail(clock);
+    const short = { to: 'ana@example.com', subject: 'Hello', html: '<p>Hi Ana</p>' };
+    gmail.send(short);
+    expect(gmail.sent).toEqual([{ ...short, senderName: '', text: '', at: clock.now() }]);
   });
 
   it('stops at the daily limit until 24 hours have passed', () => {

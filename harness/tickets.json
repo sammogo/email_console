@@ -451,14 +451,34 @@
     ]
   },
   "EC-017": {
-    "status": "approved",
-    "failures": 0,
+    "status": "done",
+    "failures": 1,
     "ticketHash": "9879c494ffdbc1ba4ec3b60629048b2fed429246a08fb0775e09fccaed24b7e2",
     "history": [
       {
         "at": "2026-12-28T17:35:52.018Z",
         "status": "approved",
         "note": "Approved by the project owner."
+      },
+      {
+        "at": "2026-12-29T00:32:40.679Z",
+        "status": "in_progress",
+        "note": "Work started."
+      },
+      {
+        "at": "2026-12-29T01:58:29.406Z",
+        "status": "in_progress",
+        "note": "npm run verify fails on Types: harness/lib/worker-simulator.test.ts sends an email to FakeGmail without senderName and text. No build role may change harness files, so FakeGmail must accept it."
+      },
+      {
+        "at": "2026-12-29T01:59:29.262Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code 87cb52ca3b75."
+      },
+      {
+        "at": "2026-12-29T02:12:20.967Z",
+        "status": "done",
+        "note": "QA passed. Gates passed (full) for code f06e6e55edc4."
       }
     ]
   },
