@@ -18,10 +18,11 @@ export function fakeServices(access = new FakeAccess(['owner@example.com'])) {
   const suppressions = new FakeSuppressions();
   const groups = new FakeGroups();
   const templates = new FakeTemplates();
+  const clock = new FakeClock();
   return {
     access,
     business: new FakeBusiness(),
-    campaigns: new FakeCampaigns(templates),
+    campaigns: new FakeCampaigns(templates, clock),
     customers: new FakeCustomers(suppressions, groups),
     dailyLimit: new FakeDailyLimit(),
     groups,
@@ -29,7 +30,7 @@ export function fakeServices(access = new FakeAccess(['owner@example.com'])) {
     suppressions,
     templates,
     pictures: new FakePictures(),
-    clock: new FakeClock(),
+    clock,
     sha256: (text: string) => Promise.resolve(createHash('sha256').update(text).digest('hex')),
     randomBytes: (count: number) => {
       calls += 1;

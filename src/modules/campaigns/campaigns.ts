@@ -1,0 +1,102 @@
+/** Campaigns with their status, also after they are confirmed. */
+import type { CampaignCounts } from './counts.ts';
+
+interface AnyCampaign {
+  id: string;
+  /** Can be empty. */
+  name: string;
+  createdAt: Date;
+}
+
+/** A campaign that was confirmed. Nobody can change its email or recipients any more. */
+export interface ConfirmedCampaign extends AnyCampaign {
+  status: 'running';
+  /** The attempt that saved it. */
+  attemptId: string;
+  counts: CampaignCounts;
+  /** As it was confirmed, so names are not filled in. */
+  subject: string;
+  confirmedBy: string;
+  confirmedAt: Date;
+}
+
+export type Campaign =
+  | (AnyCampaign & { status: 'draft' })
+  /** Its recipients are being saved. The cloud job does not look at it yet. */
+  | (AnyCampaign & { status: 'preparing'; attemptId: string })
+  | ConfirmedCampaign;
+
+/** She can look at it, but not change it. */
+export type LockedCampaign = Exclude<Campaign, { status: 'draft' }>;
+
+export interface StatusStore {
+  getCampaign(id: string): Promise<Campaign | undefined>;
+  /** Reads all campaigns, in any order. */
+  listCampaigns(): Promise<Campaign[]>;
+  /**
+   * Makes a draft again of a campaign that was being prepared without progress for 5 minutes. The
+   * database decides this with its own clock, and refuses it earlier. Returns false, and changes
+   * nothing, when the campaign is not being prepared any more.
+   */
+  releaseStopped(id: string): Promise<boolean>;
+}
+
+/** How a campaign is now. Returns nothing when it was deleted since it was read. */
+async function releaseIfStopped(
+  store: StatusStore,
+  campaign: Campaign,
+): Promise<Campaign | undefined> {
+  if (campaign.status !== 'preparing') return campaign;
+  const { id, name, createdAt } = campaign;
+  // A failure is normal before 5 minutes have passed. The free limit for saving can also be used up
+  // while reading still works, and then the owner must be able to see her campaigns.
+  const isDraft = await store.releaseStopped(id).catch(() => false);
+  if (isDraft) return { id, name, createdAt, status: 'draft' };
+  // Another device can have confirmed or deleted it since it was read.
+  return store.getCampaign(id);
+}
+
+/** Reads a campaign. When its preparation stopped, it is a draft again. */
+export async function loadCampaign(store: StatusStore, id: string): Promise<Campaign | undefined> {
+  const campaign = await store.getCampaign(id);
+  return campaign && releaseIfStopped(store, campaign);
+}
+
+/** What was read of a draft, or the campaign when it is not a draft. */
+export type OpenedDraft<T> =
+  | { opened: T; campaign?: undefined }
+  /** `campaign` is missing only when the last read found no campaign at all. */
+  | { opened?: undefined; campaign: LockedCampaign | undefined };
+
+/** How often openDraft() looks for a draft that changes its status all the time. */
+const OPEN_TRIES = 3;
+
+/**
+ * Opens a draft with `read`, which returns nothing when it finds no draft. That alone never means
+ * that the campaign was deleted, because another device can have confirmed it. So the campaign
+ * itself is read after that. When it is a draft (again), `read` gets another try. Fails when it is
+ * still not clear after a few tries.
+ */
+export async function openDraft<T extends object>(
+  store: StatusStore,
+  id: string,
+  read: () => Promise<T | undefined>,
+): Promise<OpenedDraft<T>> {
+  for (let tries = 0; tries < OPEN_TRIES; tries++) {
+    const opened = await read();
+    if (opened) return { opened };
+    const campaign = await loadCampaign(store, id);
+    if (campaign?.status !== 'draft') return { campaign };
+  }
+  throw new Error('The status of the campaign keeps changing.');
+}
+
+/** Reads all campaigns. Those whose preparation stopped are drafts again. */
+export async function loadCampaigns(store: StatusStore): Promise<Campaign[]> {
+  const campaigns = await store.listCampaigns();
+  const current = await Promise.all(
+    // One campaign that cannot be read again must not hide the others.
+    campaigns.map((campaign) => releaseIfStopped(store, campaign).catch(() => campaign)),
+  );
+  return current.filter((campaign) => campaign !== undefined);
+}

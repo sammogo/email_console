@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeError } from '../adapters/fakes/fake-error.ts';
 import { fakeServices } from '../adapters/fakes/fake-services.ts';
+import { newCounts } from '../modules/campaigns/counts.ts';
 import { createDraft, EMPTY_DRAFT, type DraftContent } from '../modules/campaigns/drafts.ts';
 import { STARTER_TEMPLATES } from '../modules/templates/starter-templates.ts';
 import { createTemplate, EMPTY_TEMPLATE } from '../modules/templates/templates.ts';
@@ -312,6 +313,41 @@ describe('EC-047: opening the address', () => {
     open(hash, fakeServices());
     expect(await screen.findByText('This campaign draft does not exist.')).toBeTruthy();
     expect(screen.queryByRole('textbox')).toBeNull();
+  });
+
+  it.each([CHOICE, EMPTY])(
+    'EC-024: shows a campaign that is no longer a draft (%s)',
+    async (hash) => {
+      const services = await setUp();
+      await services.campaigns.startAttempt(DRAFT, 'a', () => true);
+      open(hash, services);
+      expect(await screen.findByText(/^Being prepared/)).toBeTruthy();
+      expect(screen.queryByText('This campaign draft does not exist.')).toBeNull();
+      expect(screen.queryByRole('textbox')).toBeNull();
+      // The preparation stopped, so the page works again.
+      services.clock.advanceMinutes(5);
+      await press('Check again');
+      await waitFor(() => expect(screen.queryByText(/^Being prepared/)).toBeNull());
+      if (hash === EMPTY) expect(await field('Template name')).toBeTruthy();
+      else expect(await screen.findByRole('link', { name: 'Back to the campaign' })).toBeTruthy();
+    },
+  );
+
+  it.each([CHOICE, EMPTY])('EC-024: shows a campaign that is being sent (%s)', async (hash) => {
+    const services = await setUp();
+    await services.campaigns.startAttempt(DRAFT, 'a', () => true);
+    await services.campaigns.finishAttempt(DRAFT, 'a', {
+      template: { ...hello, updatedAt: services.clock.now() },
+      details: { name: 'Example Shop', address: '', email: '', phone: '' },
+      counts: newCounts(2),
+      confirmedBy: OWNER,
+    });
+    open(hash, services);
+    expect(await screen.findByText('2 waiting of 2')).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('May sale');
+    expect(screen.queryByText('This campaign draft does not exist.')).toBeNull();
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Back to the campaign' })).toBeNull();
   });
 
   it('can try again without a connection', async () => {

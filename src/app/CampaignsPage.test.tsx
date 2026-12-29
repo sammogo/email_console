@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { fakeServices } from '../adapters/fakes/fake-services.ts';
 import { createDraft, EMPTY_DRAFT } from '../modules/campaigns/drafts.ts';
+import { EMPTY_TEMPLATE } from '../modules/templates/templates.ts';
 import { CampaignsPage } from './CampaignsPage.tsx';
 
 beforeEach(() => {
@@ -60,6 +61,34 @@ it('EC-021 AC-1: lists the drafts, newest first, also one without a name', async
   expect(services.campaigns.reads).toBe(3);
 });
 
+it('EC-024 AC-1, AC-3: shows the status and the waiting emails, and deletes only drafts', async () => {
+  const services = await setUp('Spring', 'Summer', 'Autumn');
+  const { campaigns, clock } = services;
+  for (const name of ['Summer', 'Autumn']) await campaigns.startAttempt(name, 'a', () => true);
+  await campaigns.finishAttempt('Autumn', 'a', {
+    template: { ...EMPTY_TEMPLATE, updatedAt: clock.now() },
+    details: { name: '', address: '', email: '', phone: '' },
+    counts: { total: 1400, sent: 0, failed: 0, uncertain: 0, skipped: 0 },
+    confirmedBy: 'owner@example.com',
+  });
+  const { unmount } = render(<CampaignsPage services={services} />);
+  await screen.findByRole('list', { name: 'Campaigns' });
+  expect(rows()).toEqual([
+    ['AutumnSending1,400 waiting', '#/campaigns/Autumn'],
+    ['SummerBeing prepared', '#/campaigns/Summer'],
+    ['SpringDraft', '#/campaigns/Spring'],
+  ]);
+  const buttons = () => screen.getAllByRole('button').map((one) => one.getAttribute('aria-label'));
+  expect(buttons()).toEqual(['Delete Spring']);
+  unmount();
+
+  clock.advanceMinutes(5);
+  render(<CampaignsPage services={services} />);
+  await screen.findByRole('list', { name: 'Campaigns' });
+  expect(rows()[1]).toEqual(['SummerDraft', '#/campaigns/Summer']);
+  expect(buttons()).toEqual(['Delete Summer', 'Delete Spring']);
+});
+
 it('EC-021 AC-6: deletes only the chosen draft, after confirming', async () => {
   const services = await open('Spring', '');
   await press('Delete Untitled campaign');
@@ -75,6 +104,27 @@ it('EC-021 AC-6: deletes only the chosen draft, after confirming', async () => {
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(rows()).toEqual([['SpringDraft', '#/campaigns/Spring']]);
   expect((await services.campaigns.listDrafts()).map(({ id }) => id)).toEqual(['Spring']);
+});
+
+it('EC-024 AC-6: says that a campaign is no longer a draft, and shows its status', async () => {
+  const services = await open('Spring', 'Summer');
+  await services.campaigns.startAttempt('Spring', 'a', () => true);
+  await press('Delete Spring');
+  await confirm('Delete');
+  expect(screen.queryByRole('dialog')).toBeNull();
+  const alert = screen.getByRole('alert');
+  expect(alert.textContent).toBe(
+    'Spring was not deleted, because it is no longer a draft. Its status is now “Being prepared”.',
+  );
+  expect(document.activeElement).toBe(alert);
+  expect(rows()).toEqual([
+    ['SummerDraft', '#/campaigns/Summer'],
+    ['SpringBeing prepared', '#/campaigns/Spring'],
+  ]);
+  expect(screen.queryByRole('button', { name: 'Delete Spring' })).toBeNull();
+  // The message does not stay when she does something else.
+  await press('Delete Summer');
+  expect(screen.queryByRole('alert')).toBeNull();
 });
 
 it('EC-021 AC-6: keeps the draft when deleting fails', async () => {

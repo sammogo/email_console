@@ -30,8 +30,8 @@ export interface ReviewServices
 }
 
 /**
- * Everything that the owner saw, as it was read. Confirming must save exactly this and read none of
- * it again, because it could be different by then.
+ * Everything that the owner saw, as it was read. Confirming saves exactly this. It reads everything
+ * again only to compare it, and saves nothing when something is different by then.
  */
 export interface Review {
   /** When the reading began, so everything here is at least as new. */

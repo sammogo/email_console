@@ -2,8 +2,10 @@
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fakeError } from '../adapters/fakes/fake-error.ts';
 import { fakeServices } from '../adapters/fakes/fake-services.ts';
 import type { BusinessDetails } from '../modules/campaigns/business-details.ts';
+import { confirmCampaign, openReview } from '../modules/campaigns/confirm.ts';
 import { EMPTY_DRAFT, type DraftContent } from '../modules/campaigns/drafts.ts';
 import type { Audience } from '../modules/campaigns/recipients.ts';
 import type { Customer } from '../modules/contacts/customers.ts';
@@ -175,7 +177,7 @@ describe('EC-023 AC-1: the review', () => {
     expect(area.style.width).toBe('600px');
   });
 
-  it('says that nothing was sent, and that confirming does not work yet', async () => {
+  it('says that nothing was sent, and what confirming means', async () => {
     const services = await setUp();
     await open(services);
     expect(screen.getByRole('status').textContent).toBe(
@@ -185,12 +187,8 @@ describe('EC-023 AC-1: the review', () => {
       button('Confirm and send').getAttribute('aria-describedby')!,
     )!;
     expect(note.textContent).toBe(
-      '“Confirm and send” does not work yet and sends nothing. This part is still being built.',
+      'After you confirm, the email and its recipients stay as they are now. You cannot change them any more.',
     );
-    const before = await services.campaigns.getDraft(ID);
-    await press('Confirm and send');
-    expect(await services.campaigns.getDraft(ID)).toEqual(before);
-    expect(window.location.hash).toBe(REVIEW);
   });
 
   it('leads back to the campaign, and says when the draft does not exist', async () => {
@@ -486,6 +484,285 @@ describe('EC-023 AC-5: an old review', () => {
     );
     await open(services);
     expect((await screen.findByRole('alert')).textContent).toMatch(OLD);
+  });
+});
+
+describe('EC-024: confirming', () => {
+  const alert = async () => (await screen.findByRole('alert')).textContent;
+  const showLink = () => screen.getByRole('link', { name: 'Show the campaign' });
+  /** Loses the connection after this many steps that save something. */
+  const stopAfter = (services: Fakes, saves: number) => {
+    const { campaigns } = services;
+    const start = campaigns.startAttempt.bind(campaigns);
+    vi.spyOn(campaigns, 'startAttempt').mockImplementationOnce((...values) => {
+      campaigns.stepsLeft = saves;
+      return start(...values);
+    });
+  };
+
+  it('AC-1: shows "Sending" and "3 waiting" on the page of the campaign', async () => {
+    const services = await setUp();
+    await add(services, 'bea');
+    await add(services, 'cleo');
+    await open(services);
+    await press('Confirm and send');
+    await waitFor(() => expect(window.location.hash).toBe(CAMPAIGN));
+    expect(await screen.findByText('Sending')).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Campaign');
+    expect(texts(screen.getAllByRole('definition'))).toEqual([
+      'Sending',
+      '3 waiting of 3',
+      'Hello {{firstName}}',
+      expect.stringMatching(/^Monday, January 5, 2026 at .* by owner@example.com$/),
+    ]);
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(services.campaigns.recipients(ID).map(({ id }) => id)).toEqual(['ana', 'bea', 'cleo']);
+  });
+
+  it('AC-5: a double press confirms once, and both buttons wait meanwhile', async () => {
+    const services = await setUp();
+    await open(services);
+    const slow = Promise.withResolvers<BusinessDetails>();
+    vi.spyOn(services.business, 'get').mockReturnValueOnce(slow.promise);
+    const start = vi.spyOn(services.campaigns, 'startAttempt');
+    await userEvent.dblClick(button('Confirm and send'));
+    expect(screen.getByRole('status').textContent).toMatch(/^Saving the email and its recipients/);
+    expect(confirm()).toEqual([false, 'true']);
+    expect(button('Refresh review').getAttribute('aria-disabled')).toBe('true');
+    await press('Refresh review');
+    expect(screen.getByRole('status').textContent).toMatch(/^Saving/);
+    slow.resolve(DETAILS);
+    expect(await screen.findByText('1 waiting of 1')).toBeTruthy();
+    expect(start).toHaveBeenCalledOnce();
+  });
+
+  it('does not pull her back when she left meanwhile', async () => {
+    const services = await setUp();
+    const { unmount } = await open(services);
+    const slow = Promise.withResolvers<BusinessDetails>();
+    vi.spyOn(services.business, 'get').mockReturnValueOnce(slow.promise);
+    await press('Confirm and send');
+    unmount();
+    window.history.replaceState(null, '', '/#/groups');
+    slow.resolve(DETAILS);
+    await waitFor(async () =>
+      expect(await services.campaigns.getCampaign(ID)).toMatchObject({ status: 'running' }),
+    );
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(window.location.hash).toBe('#/groups');
+  });
+
+  it('explains what changed, and leads to the new review', async () => {
+    const services = await setUp();
+    await open(services);
+    await services.business.save({ ...DETAILS, name: 'New Shop' });
+    await add(services, 'bea');
+    await press('Confirm and send');
+    expect(await alert()).toBe(
+      'Nothing was saved or sent, because this changed after your review:The business detailsThe recipientsPress “Refresh review” to see the campaign as it is now.',
+    );
+    // It must not say at the same time that everything is fine.
+    expect(screen.getByRole('status').textContent).toBe('');
+    expect(await services.campaigns.getDraft(ID)).toBeDefined();
+    await press('Refresh review');
+    await waitFor(() => expect(facts()[0]).toBe('2 recipients'));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('refuses a review that became too old before the page noticed', async () => {
+    const services = await setUp();
+    await open(services);
+    services.clock.advanceMinutes(16);
+    await press('Confirm and send');
+    expect(await screen.findByText(/because this review is out of date/)).toBeTruthy();
+    expect(await services.campaigns.getDraft(ID)).toBeDefined();
+  });
+
+  it('does nothing when the page shows that the review is too old', async () => {
+    const services = await setUp();
+    await open(services);
+    services.clock.advanceMinutes(16);
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await press('Confirm and send');
+    expect(await alert()).toMatch(OLD);
+    expect(screen.queryByText(/because this review is out of date/)).toBeNull();
+  });
+
+  it('AC-5: says when it was confirmed on another device', async () => {
+    const services = await setUp();
+    await open(services);
+    const { review } = await openReview(services, ID);
+    await confirmCampaign(services, review!, 'helper@example.com');
+    await press('Confirm and send');
+    expect(await alert()).toBe(
+      'This campaign was already confirmed, perhaps on another device. It is sent only once. Show the campaign',
+    );
+    expect(showLink().getAttribute('href')).toBe(CAMPAIGN);
+  });
+
+  it('says when it was deleted on another device', async () => {
+    const services = await setUp();
+    await open(services);
+    await services.campaigns.removeDraft(ID);
+    await press('Confirm and send');
+    expect(await alert()).toBe(
+      'Nothing was sent, because this campaign was deleted on another device.',
+    );
+  });
+
+  it('says when preparing was interrupted for too long', async () => {
+    const services = await setUp();
+    await open(services);
+    vi.spyOn(services.campaigns, 'finishAttempt').mockImplementationOnce(async () => {
+      services.clock.advanceMinutes(5);
+      await services.campaigns.releaseStopped(ID);
+      return false;
+    });
+    await press('Confirm and send');
+    expect(await alert()).toMatch(/interrupted for too long, so it is a draft again/);
+    expect(screen.queryByRole('link', { name: 'Show the campaign' })).toBeNull();
+  });
+
+  it.each([
+    ['startAttempt', 'unavailable', /^Nothing was sent, .* still a draft\. .* confirm it again\.$/],
+    ['startAttempt', 'resource-exhausted', /^Nothing was sent, .* confirm it again tomorrow\.$/],
+    ['changeRecipients', 'unavailable', /^Nothing is sent\. .* draft again after 5 minutes\./],
+    ['changeRecipients', 'resource-exhausted', /^Nothing is sent\. .* draft again tomorrow\./],
+    ['finishAttempt', 'unavailable', /can still arrive late\. .* draft again after 5 minutes\.$/],
+    ['finishAttempt', 'resource-exhausted', /can still arrive late\. .* draft again tomorrow\.$/],
+  ] as const)('explains a failed %s (%s)', async (step, code, expected) => {
+    const services = await setUp();
+    await open(services);
+    vi.spyOn(services.campaigns, step).mockRejectedValueOnce(fakeError(code));
+    await press('Confirm and send');
+    const isLimit = code === 'resource-exhausted';
+    expect(await alert()).toContain(isLimit ? 'free limit is used up' : 'internet connection');
+    const explanation = screen.getByRole('alert').nextElementSibling!.textContent;
+    expect(explanation).toMatch(expected);
+    if (isLimit) expect(explanation).not.toContain('5 minutes');
+    // A late last step could still confirm it, so there is no promise, but a way to check.
+    if (step === 'finishAttempt') {
+      expect(document.body.textContent).not.toMatch(/nothing (is|was|has been) sent/i);
+      expect(showLink().getAttribute('href')).toBe(CAMPAIGN);
+    }
+  });
+
+  it('shows next to the button that it is saving, and reads it out only once', async () => {
+    const services = await setUp();
+    await open(services);
+    const slow = Promise.withResolvers<BusinessDetails>();
+    vi.spyOn(services.business, 'get').mockReturnValueOnce(slow.promise);
+    await press('Confirm and send');
+    const shown = button('Confirm and send').parentElement!.nextElementSibling!;
+    expect(shown.textContent).toMatch(/^Saving .* Please keep this page open\.$/);
+    expect(shown.getAttribute('aria-hidden')).toBe('true');
+    expect(screen.getByRole('status').textContent).toBe(shown.textContent);
+    slow.resolve(DETAILS);
+    expect(await screen.findByText('1 waiting of 1')).toBeTruthy();
+  });
+
+  it('AC-3: can be reviewed and confirmed again 5 minutes after it stopped', async () => {
+    const services = await setUp();
+    await open(services);
+    stopAfter(services, 2);
+    await press('Confirm and send');
+    await alert();
+    services.campaigns.stepsLeft = Infinity;
+    expect(await services.campaigns.runningCounts()).toEqual([]);
+
+    await press('Confirm and send');
+    await waitFor(async () => expect(await alert()).toMatch(/^This campaign is already being/));
+    await press('Refresh review');
+    expect(await screen.findByText(/^Being prepared/)).toBeTruthy();
+    services.clock.advanceMinutes(5);
+    await press('Check again');
+    await waitFor(() => expect(confirm()).toEqual(READY));
+    await press('Confirm and send');
+    expect(await screen.findByText('1 waiting of 1')).toBeTruthy();
+  });
+
+  it.each([
+    ['unavailable', /^The status of this campaign could not be read, so it may already be/],
+    ['resource-exhausted', /^Today's free limit is used up\. The status of this campaign could/],
+  ])('does not guess when the status cannot be read either (%s)', async (code, expected) => {
+    const services = await setUp();
+    await open(services);
+    services.campaigns.problem = fakeError(code);
+    services.campaigns.losesAnswer = true;
+    stopAfter(services, 3);
+    await press('Confirm and send');
+    expect(await alert()).toMatch(expected);
+    expect(screen.getByRole('status').textContent).toBe('');
+    expect(showLink().getAttribute('href')).toBe(CAMPAIGN);
+  });
+
+  describe('when another device confirmed meanwhile, and the connection is lost', () => {
+    const confirmElsewhere = async (services: Fakes) => {
+      const { review } = await openReview(services, ID);
+      const result = await confirmCampaign(services, review!, 'helper@example.com');
+      expect(result).toEqual({ status: 'confirmed' });
+    };
+    const expectNothingFalse = async (services: Fakes) => {
+      await alert();
+      services.campaigns.stepsLeft = Infinity;
+      expect(await services.campaigns.getCampaign(ID)).toMatchObject({ status: 'running' });
+      expect(document.body.textContent).not.toMatch(
+        /nothing (is|was|has been) sent|is not confirmed/i,
+      );
+    };
+
+    it('does not say that nothing is sent when the other one was faster', async () => {
+      const services = await setUp();
+      await open(services);
+      const { campaigns } = services;
+      const start = campaigns.startAttempt.bind(campaigns);
+      vi.spyOn(campaigns, 'startAttempt').mockImplementationOnce(async (...values) => {
+        await confirmElsewhere(services);
+        // This step still gets its answer, but reading the status afterwards fails.
+        campaigns.stepsLeft = 1;
+        return start(...values);
+      });
+      await press('Confirm and send');
+      await expectNothingFalse(services);
+    });
+
+    it('does not say that nothing is sent when this device slept for 5 minutes', async () => {
+      const services = await setUp();
+      await open(services);
+      const { campaigns } = services;
+      vi.spyOn(campaigns, 'changeRecipients').mockImplementationOnce(async () => {
+        services.clock.advanceMinutes(5);
+        await confirmElsewhere(services);
+        throw campaigns.problem;
+      });
+      await press('Confirm and send');
+      await expectNothingFalse(services);
+    });
+  });
+
+  it('explains when the campaign cannot be checked again, and forgets that afterwards', async () => {
+    const services = await setUp();
+    await open(services);
+    services.suppressions.offline = true;
+    await press('Confirm and send');
+    expect(await alert()).toContain('internet connection');
+    // Another device may have confirmed it since the review was read.
+    expect(screen.getByRole('status').textContent).toBe('');
+    services.suppressions.offline = false;
+    await press('Refresh review');
+    await waitFor(() => expect(confirm()).toEqual(READY));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('shows a confirmed campaign instead of its review', async () => {
+    const services = await setUp();
+    const { review } = await openReview(services, ID);
+    await confirmCampaign(services, review!, 'owner@example.com');
+    show(services);
+    expect(await screen.findByText('1 waiting of 1')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Confirm and send' })).toBeNull();
   });
 });
 

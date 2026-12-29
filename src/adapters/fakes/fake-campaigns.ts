@@ -1,73 +1,235 @@
+import type { Clock } from '../../shared/clock.ts';
+import type { Campaign } from '../../modules/campaigns/campaigns.ts';
+import type { AttemptStore, FrozenContent, Recipient } from '../../modules/campaigns/confirm.ts';
 import type { CampaignCounts, CampaignStore } from '../../modules/campaigns/counts.ts';
 import type { Draft, DraftContent, DraftStore } from '../../modules/campaigns/drafts.ts';
 import type { TemplatePicture } from '../../modules/templates/pictures.ts';
 import type { Template, TemplateStore } from '../../modules/templates/templates.ts';
+import { FakeClock } from './fake-clock.ts';
 import { fakeError } from './fake-error.ts';
 import { FakeTemplates } from './fake-templates.ts';
 
-/** Keeps drafts and the counts of running campaigns in memory, and can imitate a lost connection. */
-export class FakeCampaigns implements CampaignStore, DraftStore {
+type SavedRecipient = Recipient & { attemptId: string };
+
+/** A campaign as the database holds it. */
+interface Saved {
+  draft: Draft;
+  status: Campaign['status'];
+  attemptId: string;
+  progressAt: Date;
+  frozen?: FrozenContent & { confirmedAt: Date };
+  recipients: Map<string, SavedRecipient>;
+}
+
+const STOPPED_AFTER = 5 * 60_000;
+
+/**
+ * Keeps campaigns in memory, and refuses what the database rules refuse. It can imitate a lost
+ * connection, also after any number of steps.
+ */
+export class FakeCampaigns implements CampaignStore, DraftStore, AttemptStore {
   offline = false;
-  /** Counts the documents that were read. */
+  /** Counts the documents that were read, without the lists of recipients. */
   reads = 0;
+  /** The counts of running campaigns that are not in this list otherwise. */
   running: CampaignCounts[] = [];
-  readonly #drafts = new Map<string, Draft>();
+  /** The connection is lost after this many more steps. Each call is one step. */
+  stepsLeft = Infinity;
+  /** The first step after that is still saved, and only its answer is lost. */
+  losesAnswer = false;
+  /** The error of a lost connection, or of another problem. */
+  problem = fakeError('unavailable', 'No connection.');
+  readonly #campaigns = new Map<string, Saved>();
   readonly #templates: TemplateStore;
+  readonly #clock: Clock;
 
   /** `templates` receives the templates that are added for a draft. */
-  constructor(templates: TemplateStore = new FakeTemplates()) {
+  constructor(templates: TemplateStore = new FakeTemplates(), clock: Clock = new FakeClock()) {
     this.#templates = templates;
+    this.#clock = clock;
   }
 
-  async runningCounts(): Promise<CampaignCounts[]> {
-    await this.#connect();
-    this.reads += this.running.length;
-    return [...this.running];
+  /** What is saved for a confirmed campaign. */
+  frozen(id: string): Saved['frozen'] {
+    return this.#campaigns.get(id)?.frozen;
   }
 
-  async addDraft(draft: Draft): Promise<void> {
-    await this.#connect();
-    const { createdBy, createdAt } = this.#drafts.get(draft.id) ?? draft;
-    this.#drafts.set(draft.id, { ...draft, createdBy, createdAt });
+  /** Everybody in the list of a campaign, sorted by ID. */
+  recipients(id: string): SavedRecipient[] {
+    const saved = [...(this.#campaigns.get(id)?.recipients.values() ?? [])];
+    return saved.sort((a, b) => a.id.localeCompare(b.id));
   }
 
-  async getDraft(id: string): Promise<Draft | undefined> {
-    await this.#connect();
-    this.reads += 1;
-    return this.#drafts.get(id);
+  runningCounts(): Promise<CampaignCounts[]> {
+    return this.#step(() => {
+      const own = [...this.#campaigns.values()].flatMap(({ frozen }) => frozen?.counts ?? []);
+      const all = [...this.running, ...own];
+      this.reads += all.length;
+      return all;
+    });
   }
 
-  async listDrafts(): Promise<Draft[]> {
-    await this.#connect();
-    this.reads += this.#drafts.size;
-    return [...this.#drafts.values()];
+  addDraft(draft: Draft): Promise<void> {
+    return this.#step(() => {
+      const saved = this.#campaigns.get(draft.id);
+      if (saved && saved.status !== 'draft') throw fakeError('permission-denied');
+      const { createdBy, createdAt } = saved?.draft ?? draft;
+      this.#campaigns.set(draft.id, {
+        attemptId: '',
+        progressAt: new Date(0),
+        recipients: new Map(),
+        ...saved,
+        status: 'draft',
+        draft: { ...draft, createdBy, createdAt },
+      });
+    });
   }
 
-  async replaceDraft(id: string, content: DraftContent): Promise<boolean> {
-    await this.#connect();
-    const draft = this.#drafts.get(id);
-    if (!draft) return false;
-    this.#drafts.set(id, { ...draft, ...content });
-    return true;
+  getDraft(id: string): Promise<Draft | undefined> {
+    return this.#step(() => {
+      this.reads += 1;
+      return this.#draft(id)?.draft;
+    });
   }
 
-  async addTemplate(id: string, template: Template, pictures: TemplatePicture[]): Promise<boolean> {
-    await this.#connect();
-    await this.#templates.add(template, pictures);
-    const draft = this.#drafts.get(id);
-    if (!draft) return false;
-    this.#drafts.set(id, { ...draft, templateId: template.id });
-    return true;
+  listDrafts(): Promise<Draft[]> {
+    return this.#step(() => {
+      const drafts = [...this.#campaigns.values()].filter(({ status }) => status === 'draft');
+      this.reads += drafts.length;
+      return drafts.map(({ draft }) => draft);
+    });
   }
 
-  async removeDraft(id: string): Promise<void> {
-    await this.#connect();
-    this.#drafts.delete(id);
+  replaceDraft(id: string, content: DraftContent): Promise<boolean> {
+    return this.#step(() => {
+      const saved = this.#draft(id);
+      if (!saved) return false;
+      saved.draft = { ...saved.draft, ...content };
+      return true;
+    });
   }
 
-  #connect(): Promise<void> {
-    return this.offline
-      ? Promise.reject(fakeError('unavailable', 'No connection.'))
-      : Promise.resolve();
+  addTemplate(id: string, template: Template, pictures: TemplatePicture[]): Promise<boolean> {
+    return this.#step(async () => {
+      await this.#templates.add(template, pictures);
+      const saved = this.#draft(id);
+      if (!saved) return false;
+      saved.draft = { ...saved.draft, templateId: template.id };
+      return true;
+    });
   }
+
+  removeDraft(id: string): Promise<void> {
+    return this.#step(() => {
+      if (this.#campaigns.has(id) && !this.#draft(id)) throw fakeError('permission-denied');
+      this.#campaigns.delete(id);
+    });
+  }
+
+  getCampaign(id: string): Promise<Campaign | undefined> {
+    return this.#step(() => {
+      this.reads += 1;
+      const saved = this.#campaigns.get(id);
+      return saved && toCampaign(saved);
+    });
+  }
+
+  listCampaigns(): Promise<Campaign[]> {
+    return this.#step(() => {
+      this.reads += this.#campaigns.size;
+      return [...this.#campaigns.values()].map(toCampaign);
+    });
+  }
+
+  releaseStopped(id: string): Promise<boolean> {
+    return this.#step(() => {
+      const saved = this.#campaigns.get(id);
+      if (saved?.status === 'preparing') {
+        const quietFor = this.#clock.now().getTime() - saved.progressAt.getTime();
+        if (quietFor < STOPPED_AFTER) throw fakeError('permission-denied');
+        saved.status = 'draft';
+      }
+      return saved?.status === 'draft';
+    });
+  }
+
+  startAttempt(id: string, attemptId: string, isUnchanged: (draft: Draft) => boolean) {
+    return this.#step(() => {
+      const saved = this.#draft(id);
+      if (!saved) return 'not-a-draft';
+      if (!isUnchanged(saved.draft)) return 'changed';
+      Object.assign(saved, { status: 'preparing', attemptId, progressAt: this.#clock.now() });
+      return 'started';
+    });
+  }
+
+  listRecipientIds(id: string): Promise<string[]> {
+    return this.#step(() => this.recipients(id).map((recipient) => recipient.id));
+  }
+
+  changeRecipients(
+    id: string,
+    attemptId: string,
+    { save, remove }: { save: Recipient[]; remove: string[] },
+  ): Promise<boolean> {
+    return this.#step(() => {
+      if (save.length + remove.length + 1 > 500) throw fakeError('invalid-argument');
+      const saved = this.#attempt(id, attemptId);
+      if (!saved) return false;
+      for (const one of remove) saved.recipients.delete(one);
+      for (const one of save) saved.recipients.set(one.id, { ...one, attemptId });
+      saved.progressAt = this.#clock.now();
+      return true;
+    });
+  }
+
+  finishAttempt(id: string, attemptId: string, content: FrozenContent): Promise<boolean> {
+    return this.#step(() => {
+      const saved = this.#attempt(id, attemptId);
+      if (!saved) return false;
+      saved.status = 'running';
+      // A copy, as in a real database, so that nothing outside can change it.
+      saved.frozen = { ...structuredClone(content), confirmedAt: this.#clock.now() };
+      return true;
+    });
+  }
+
+  removeLeftovers(id: string, customerIds: string[]): Promise<void> {
+    return this.#step(() => {
+      const saved = this.#draft(id);
+      for (const one of customerIds) saved?.recipients.delete(one);
+    });
+  }
+
+  #draft(id: string): Saved | undefined {
+    const saved = this.#campaigns.get(id);
+    return saved?.status === 'draft' ? saved : undefined;
+  }
+
+  #attempt(id: string, attemptId: string): Saved | undefined {
+    const saved = this.#campaigns.get(id);
+    return saved?.status === 'preparing' && saved.attemptId === attemptId ? saved : undefined;
+  }
+
+  async #step<T>(work: () => T | Promise<T>): Promise<T> {
+    // As with a real database, other work can happen before the step.
+    await Promise.resolve();
+    if (this.offline || this.stepsLeft < 0) throw this.problem;
+    this.stepsLeft -= 1;
+    const isLost = this.stepsLeft < 0;
+    if (isLost && !this.losesAnswer) throw this.problem;
+    const result = await work();
+    if (isLost) throw this.problem;
+    return result;
+  }
+}
+
+function toCampaign({ draft, status, attemptId, frozen }: Saved): Campaign {
+  const shared = { id: draft.id, name: draft.name, createdAt: draft.createdAt };
+  if (frozen) {
+    const { counts, template, confirmedBy, confirmedAt } = frozen;
+    const { subject } = template;
+    return { ...shared, status: 'running', attemptId, counts, subject, confirmedBy, confirmedAt };
+  }
+  return status === 'preparing' ? { ...shared, status, attemptId } : { ...shared, status: 'draft' };
 }

@@ -1,47 +1,66 @@
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
+import { confirmCampaign, openReview, type ConfirmServices } from '../modules/campaigns/confirm.ts';
 import { campaignName } from '../modules/campaigns/drafts.ts';
 import {
   checkReview,
   isReviewOld,
-  loadReview,
   type Review,
   type ReviewCheck,
-  type ReviewServices,
 } from '../modules/campaigns/review.ts';
 import type { Customer } from '../modules/contacts/customers.ts';
 import { EXAMPLE_CUSTOMER, previewEmail } from '../modules/sending/preview-email.ts';
 import type { TemplateWithPictures } from '../modules/templates/templates.ts';
 import type { Clock } from '../shared/clock.ts';
+import { campaignAddress } from './campaign-template-address.ts';
+import { ConfirmOutcome, type NotConfirmed } from './ConfirmOutcome.tsx';
 import { PAGE_SIZE } from './customer-pages.ts';
 import { nameAndAddress } from './EmailPreview.tsx';
 import { MissingCustomers } from './MissingCustomers.tsx';
 import { ErrorMessage } from './parts.tsx';
 import { ReviewCauses } from './ReviewCauses.tsx';
+import { ShownCampaign } from './ShownCampaign.tsx';
 import { PHONE_WIDTH, senderLine, ShownEmail, WidthChoice } from './ShownEmail.tsx';
 import { byReason } from './skip-reasons.ts';
+import { useAction } from './use-action.ts';
+import { useIsOpen } from './use-is-open.ts';
 import { useTask } from './use-task.ts';
 
-const CAMPAIGNS = '#/campaigns';
 /** How often the page looks at the clock. One long timer would stand still while a phone sleeps. */
 const LOOK_EVERY = 5_000;
+const SAVING = 'Saving the email and its recipients… Please keep this page open.';
 
 const countOf = (count: number, one: string) =>
   `${count.toLocaleString('en-US')} ${count === 1 ? one : `${one}s`}`;
 
-/** Shows everything about a saved draft before it is sent. */
-export function ReviewPage({ services, id }: { services: ReviewServices; id: string }) {
-  const { outcome, retry } = useTask(useCallback(() => loadReview(services, id), [services, id]));
+interface Props {
+  services: ConfirmServices;
+  /** The address of the signed-in owner. */
+  account: string;
+  id: string;
+}
+
+/** Shows everything about a saved draft before it is sent, and confirms it. */
+export function ReviewPage({ services, account, id }: Props) {
+  const { outcome, retry } = useTask(useCallback(() => openReview(services, id), [services, id]));
   const { status } = outcome;
-  if (status === 'done' && !outcome.value) {
-    return (
-      <>
-        <p>This campaign draft does not exist.</p>
-        <p>
-          <a href={CAMPAIGNS}>Back to Campaigns</a>
-        </p>
-      </>
-    );
+  const [result, setResult] = useState<NotConfirmed>();
+  const isOpen = useIsOpen();
+  const confirm = useAction(async (review: Review) => {
+    setResult(undefined);
+    const next = await confirmCampaign(services, review, account);
+    if (next.status !== 'confirmed') setResult(next);
+    // For good, so that the Back button does not return to a review of a confirmed campaign.
+    else if (isOpen.current) window.location.replace(campaignAddress(id));
+  });
+  const isWaiting = status === 'loading' || confirm.busy;
+  const refresh = () => {
+    setResult(undefined);
+    confirm.forgetError();
+    retry();
+  };
+  if (status === 'done' && !outcome.value.review) {
+    return <ShownCampaign campaign={outcome.value.campaign} onCheck={refresh} />;
   }
   return (
     <>
@@ -50,24 +69,37 @@ export function ReviewPage({ services, id }: { services: ReviewServices; id: str
         {status === 'loading' && (
           <p>Checking the campaign and its recipients… With many customers, this takes a while.</p>
         )}
-        {status === 'done' && <p>Nothing has been sent. Please check everything on this page.</p>}
+        {confirm.busy && <p>{SAVING}</p>}
+        {/* After a failure, another device may have confirmed the campaign. */}
+        {status === 'done' && !confirm.busy && !result && confirm.error === undefined && (
+          <p>Nothing has been sent. Please check everything on this page.</p>
+        )}
       </div>
       {status === 'failed' && <ErrorMessage error={outcome.error} />}
-      {status === 'done' && <ShowReview review={outcome.value!} clock={services.clock} />}
+      {status === 'done' && (
+        <ShowReview
+          review={outcome.value.review!}
+          clock={services.clock}
+          isConfirming={confirm.busy}
+          onConfirm={(review) => void confirm.run(review)}
+        />
+      )}
+      {result && <ConfirmOutcome result={result} id={id} />}
+      {confirm.error !== undefined && <ErrorMessage error={confirm.error} />}
       {/* The same button before and after refreshing, so that it keeps the keyboard focus. */}
       <div className="buttons">
         <button
           type="button"
-          aria-disabled={status === 'loading'}
+          aria-disabled={isWaiting}
           onClick={() => {
-            if (status !== 'loading') retry();
+            if (!isWaiting) refresh();
           }}
         >
           {status === 'failed' ? 'Try again' : 'Refresh review'}
         </button>
       </div>
       <p>
-        <a href={`${CAMPAIGNS}/${id}`}>Back to the campaign</a>
+        <a href={campaignAddress(id)}>Back to the campaign</a>
       </p>
     </>
   );
@@ -96,7 +128,14 @@ function useNow(review: Review, clock: Clock): Date {
   return now;
 }
 
-function ShowReview({ review, clock }: { review: Review; clock: Clock }) {
+interface ShowReviewProps {
+  review: Review;
+  clock: Clock;
+  isConfirming: boolean;
+  onConfirm: (review: Review) => void;
+}
+
+function ShowReview({ review, clock, isConfirming, onConfirm }: ShowReviewProps) {
   const now = useNow(review, clock);
   const check = useMemo(() => checkReview(review, now), [review, now]);
   const { draft, template, details, workedOut, sending } = review;
@@ -142,19 +181,25 @@ function ShowReview({ review, clock }: { review: Review; clock: Clock }) {
         </p>
       )}
       <p id={note}>
-        “Confirm and send” does not work yet and sends nothing. This part is still being built.
+        After you confirm, the email and its recipients stay as they are now. You cannot change them
+        any more.
       </p>
       <div className="buttons">
         <button
           type="button"
           // The review can become too old while this has the focus, so that only blocks it.
           disabled={check.causes.length > 0}
-          aria-disabled={!check.mayConfirm}
+          aria-disabled={!check.mayConfirm || isConfirming}
           aria-describedby={note}
+          onClick={() => {
+            if (check.mayConfirm) onConfirm(review);
+          }}
         >
           Confirm and send
         </button>
       </div>
+      {/* On a phone, the message at the top is out of sight. Screen readers read only that one. */}
+      {isConfirming && <p aria-hidden="true">{SAVING}</p>}
     </>
   );
 }

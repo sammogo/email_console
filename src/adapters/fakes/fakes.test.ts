@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { EMPTY_DRAFT } from '../../modules/campaigns/drafts.ts';
 import { DailyLimitError, TemporarySendError } from '../../modules/sending/email-sender.ts';
+import { FakeCampaigns } from './fake-campaigns.ts';
 import { FakeClock } from './fake-clock.ts';
 import { FakeGmail } from './fake-gmail.ts';
 
@@ -17,6 +19,24 @@ describe('FakeClock', () => {
     expect(clock.now().toISOString()).toBe('2026-01-05T09:00:00.000Z');
     clock.advanceMinutes(90);
     expect(clock.now().toISOString()).toBe('2026-01-05T10:30:00.000Z');
+  });
+});
+
+describe('FakeCampaigns', () => {
+  it('EC-024: refuses what the database refuses', async () => {
+    const campaigns = new FakeCampaigns();
+    const created = { createdBy: 'owner@example.com', createdAt: new Date(0) };
+    const draft = { ...EMPTY_DRAFT, ...created, id: 'one' };
+    expect(campaigns.recipients('one')).toEqual([]);
+    await campaigns.addDraft(draft);
+    expect(await campaigns.startAttempt('one', 'a', () => true)).toBe('started');
+    await expect(campaigns.addDraft(draft)).rejects.toThrow();
+    // Together with the campaign, these are 501 writes.
+    const remove = Array.from({ length: 500 }, (_, index) => `${index}`);
+    const change = (ids: string[]) =>
+      campaigns.changeRecipients('one', 'a', { save: [], remove: ids });
+    await expect(change(remove)).rejects.toThrow();
+    expect(await change(remove.slice(1))).toBe(true);
   });
 });
 

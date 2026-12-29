@@ -1,51 +1,71 @@
-import { useCallback, useState } from 'react';
-import { campaignName, type Draft, type DraftStore } from '../modules/campaigns/drafts.ts';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { loadCampaigns, type Campaign } from '../modules/campaigns/campaigns.ts';
+import { deleteDraft, type AttemptStore } from '../modules/campaigns/confirm.ts';
+import { campaignName, type DraftStore } from '../modules/campaigns/drafts.ts';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
 import { EmptyState } from './parts.tsx';
+import { STATUS_NAMES, waitingText } from './ShownCampaign.tsx';
 import { useTask } from './use-task.ts';
 import { Waiting } from './Waiting.tsx';
 
-export function CampaignsPage({
-  services: { campaigns },
-}: {
-  services: { campaigns: DraftStore };
-}) {
-  const { outcome, retry } = useTask(useCallback(() => campaigns.listDrafts(), [campaigns]));
+type Store = DraftStore & AttemptStore;
+
+export function CampaignsPage({ services: { campaigns } }: { services: { campaigns: Store } }) {
+  const { outcome, retry } = useTask(useCallback(() => loadCampaigns(campaigns), [campaigns]));
   if (outcome.status !== 'done') return <Waiting outcome={outcome} retry={retry} />;
   return <CampaignList store={campaigns} loaded={outcome.value} />;
 }
 
-const newestFirst = (a: Draft, b: Draft) => b.createdAt.getTime() - a.createdAt.getTime();
+const newestFirst = (a: Campaign, b: Campaign) => b.createdAt.getTime() - a.createdAt.getTime();
 
-function CampaignList({ store, loaded }: { store: DraftStore; loaded: Draft[] }) {
-  const [drafts, setDrafts] = useState(() => loaded.toSorted(newestFirst));
-  const [deleting, setDeleting] = useState<Draft>();
+function CampaignList({ store, loaded }: { store: Store; loaded: Campaign[] }) {
+  const [campaigns, setCampaigns] = useState(() => loaded.toSorted(newestFirst));
+  const [deleting, setDeleting] = useState<Campaign>();
+  /** It was not deleted, because it is no longer a draft. */
+  const [kept, setKept] = useState<Campaign>();
+  const message = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    // The button that opened the dialog is gone, so nothing has the focus any more.
+    if (!deleting && document.activeElement === document.body) message.current?.focus();
+  }, [deleting]);
   return (
     <>
+      {kept && (
+        <p role="alert" className="error" ref={message} tabIndex={-1}>
+          {campaignName(kept)} was not deleted, because it is no longer a draft. Its status is now “
+          {STATUS_NAMES[kept.status]}”.
+        </p>
+      )}
       <p>
         <a href="#/campaigns/new">New campaign</a>
       </p>
-      {drafts.length === 0 ? (
+      {campaigns.length === 0 ? (
         <EmptyState>
           There are no campaigns yet. Create the first one with the link above.
         </EmptyState>
       ) : (
         <ul className="list" aria-label="Campaigns">
-          {drafts.map((draft) => (
-            <li key={draft.id}>
-              <a href={`#/campaigns/${draft.id}`}>
-                <div>{campaignName(draft)}</div>
-                <div>Draft</div>
+          {campaigns.map((campaign) => (
+            <li key={campaign.id}>
+              <a href={`#/campaigns/${campaign.id}`}>
+                <div>{campaignName(campaign)}</div>
+                <div>{STATUS_NAMES[campaign.status]}</div>
+                {campaign.status === 'running' && <div>{waitingText(campaign)}</div>}
               </a>
-              <div className="buttons">
-                <button
-                  type="button"
-                  aria-label={`Delete ${campaignName(draft)}`}
-                  onClick={() => setDeleting(draft)}
-                >
-                  Delete
-                </button>
-              </div>
+              {campaign.status === 'draft' && (
+                <div className="buttons">
+                  <button
+                    type="button"
+                    aria-label={`Delete ${campaignName(campaign)}`}
+                    onClick={() => {
+                      setKept(undefined);
+                      setDeleting(campaign);
+                    }}
+                  >
+                    Delete
+                  </button>
+                </div>
+              )}
             </li>
           ))}
         </ul>
@@ -55,8 +75,11 @@ function CampaignList({ store, loaded }: { store: DraftStore; loaded: Draft[] })
           title="Delete campaign?"
           confirmLabel="Delete"
           action={async () => {
-            await store.removeDraft(deleting.id);
-            setDrafts(drafts.filter(({ id }) => id !== deleting.id));
+            const current = await deleteDraft(store, deleting.id);
+            setKept(current);
+            setCampaigns(
+              campaigns.flatMap((one) => (one.id === deleting.id ? (current ?? []) : one)),
+            );
           }}
           onClose={() => setDeleting(undefined)}
         >

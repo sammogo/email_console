@@ -311,10 +311,11 @@ test('EC-023 AC-1: "Review" shows the email with its picture, the sender, the nu
   await expect(warnings(page)).toHaveCount(0);
   await expectNoSidewaysScroll(page);
 
-  // The button is not connected yet, so it must not change anything.
+  // Only looking at the review, also again, must not change or confirm anything.
   const before = await storedCampaigns();
-  await confirmButton(page).click();
-  await page.waitForTimeout(500);
+  expect(before.find(({ name }) => name.endsWith(ID))!.fields['status']).toEqual(text('draft'));
+  await refresh(page);
+  await expectReady(page);
   expect(await storedCampaigns()).toEqual(before);
   await expectScreen(page, REVIEW, 'Review campaign');
 });
