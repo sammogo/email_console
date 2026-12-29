@@ -280,8 +280,8 @@ describe('EC-043 AC-2: an account that may not send', () => {
     const world = new World();
     const { reads } = world.store;
     world.run(NEW);
-    // No request, the campaign, nobody who is "sending", the 3 settings and the report.
-    expect(world.store.reads - reads).toBe(7);
+    // No request, the campaign, nobody who is "sending", no test, the 3 settings and the report.
+    expect(world.store.reads - reads).toBe(8);
   });
 });
 

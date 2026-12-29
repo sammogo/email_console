@@ -24,10 +24,10 @@ export function picturesOf(database: JobDatabase, campaign: PicturedCampaign): T
   return pictures;
 }
 
-/** Returns nothing unless all of them are there and whole. */
-function readPictures(
+/** Returns nothing unless all of them are there and whole. A test email has pictures too. */
+export function readPictures(
   database: JobDatabase,
-  { path, pictureCount }: PicturedCampaign,
+  { path, pictureCount }: Pick<PicturedCampaign, 'path' | 'pictureCount'>,
 ): TemplatePicture[] | undefined {
   const collection = `${path}/pictures`;
   // A search, because it also answers when one of them has a value that the job does not know.

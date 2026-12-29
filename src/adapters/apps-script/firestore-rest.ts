@@ -82,12 +82,13 @@ export class FirestoreRest implements JobDatabase {
     });
   }
 
-  save(changes: RecordChange[]): SaveResult {
-    const writes = changes.map(({ path, updateTime, data }) => ({
+  save(changes: RecordChange[], removed: string[] = []): SaveResult {
+    const updates = changes.map(({ path, updateTime, data }) => ({
       update: { name: this.#nameOf(path), fields: toRestFields(data) },
       updateMask: { fieldPaths: Object.keys(data).map(quoted) },
       currentDocument: updateTime === undefined ? { exists: false } : { updateTime },
     }));
+    const writes = [...updates, ...removed.map((path) => ({ delete: this.#nameOf(path) }))];
     const answer = this.#post(':commit', { writes });
     if (CHANGED.includes(answer.error)) return { status: 'changed' };
     const problem = problemOf(answer);
@@ -95,8 +96,10 @@ export class FirestoreRest implements JobDatabase {
     // From here on, Firestore may have saved the changes, even if its answer is damaged.
     const results = (answer.body as { writeResults?: { updateTime?: unknown }[] } | undefined)
       ?.writeResults;
-    const updateTimes = Array.isArray(results) ? results.map((result) => result?.updateTime) : [];
-    if (problem || updateTimes.length !== changes.length || !updateTimes.every(isText)) {
+    const all = Array.isArray(results) ? results.map((result) => result?.updateTime) : [];
+    // The deleted records come last, and have no time.
+    const updateTimes = all.slice(0, changes.length);
+    if (problem || all.length !== writes.length || !updateTimes.every(isText)) {
       throw new JobError('maybe-saved');
     }
     return { status: 'saved', updateTimes };

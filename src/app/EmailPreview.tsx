@@ -8,22 +8,27 @@ import {
   type SenderServices,
   type SendingCheck,
 } from '../modules/sending/sending-account.ts';
+import type { TestEmailServices } from '../modules/sending/test-email.ts';
 import type { TemplatePicture } from '../modules/templates/pictures.ts';
 import type { TemplateContent } from '../modules/templates/templates.ts';
 import { MissingParts } from './MissingParts.tsx';
 import { SearchCustomers } from './SearchCustomers.tsx';
+import { SendTest } from './SendTest.tsx';
 import { PHONE_WIDTH, senderLine, ShownEmail, WidthChoice } from './ShownEmail.tsx';
 import { explain } from './TemplateProblems.tsx';
 import { useTask } from './use-task.ts';
 import { Waiting } from './Waiting.tsx';
 
 export type PreviewServices = BusinessServices &
-  SenderServices & { customers: CustomerStore; siteAddress: string };
+  SenderServices &
+  TestEmailServices & { customers: CustomerStore };
 
 const SETTINGS = '#/settings';
 
 interface Props {
   services: PreviewServices;
+  /** The address of the signed-in owner. Only she can get a test. */
+  account: string;
   /** Can be unsaved and incomplete. */
   template: Omit<TemplateContent, 'name'>;
   /** Can be unsaved too. */
@@ -31,8 +36,8 @@ interface Props {
 }
 
 /** Shows the finished email for a customer that the owner chooses. It works on any screen. */
-export function EmailPreview({ services, template, pictures }: Props) {
-  const { business, customers, senders, clock, siteAddress } = services;
+export function EmailPreview({ services, account, template, pictures }: Props) {
+  const { business, customers, senders, clock } = services;
   const load = useCallback(async () => {
     const [details, { check }] = await Promise.all([
       business.get(),
@@ -78,13 +83,13 @@ export function EmailPreview({ services, template, pictures }: Props) {
         <EmailForCustomer
           // Starts again for each choice, so a late answer for an earlier one is ignored.
           key={choice.number}
-          store={customers}
+          services={services}
+          account={account}
           id={choice.id}
           template={template}
           pictures={pictures}
           details={outcome.value.details}
           check={outcome.value.check}
-          siteAddress={siteAddress}
           width={width}
         />
       </section>
@@ -95,28 +100,25 @@ export function EmailPreview({ services, template, pictures }: Props) {
 export const nameAndAddress = (customer: Pick<Customer, 'email' | 'firstName' | 'lastName'>) =>
   `${fullName(customer)} ${customer.email}`.trim();
 
-interface EmailForCustomerProps {
-  store: CustomerStore;
+interface EmailForCustomerProps extends Props {
   /** Without it, the newest customer is shown, which reads only one. */
   id: string | undefined;
-  template: Props['template'];
-  pictures: Props['pictures'];
   details: BusinessDetails;
   check: SendingCheck;
-  siteAddress: string;
   width: number;
 }
 
 function EmailForCustomer({
-  store,
+  services,
+  account,
   id,
   template,
   pictures,
   details,
   check,
-  siteAddress,
   width,
 }: EmailForCustomerProps) {
+  const { customers: store, siteAddress } = services;
   const load = useCallback(
     async () =>
       id === undefined ? ((await store.list(1))[0] ?? EXAMPLE_CUSTOMER) : await store.get(id),
@@ -152,6 +154,14 @@ function EmailForCustomer({
           </ul>
         </section>
       )}
+      <SendTest
+        services={services}
+        account={account}
+        template={template}
+        pictures={pictures}
+        customer={customer}
+        explainEmail={(problem) => <Explanation problem={problem} />}
+      />
       <ShownEmail
         email={email}
         from={<From name={email.senderName} check={check} />}

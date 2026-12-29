@@ -70,6 +70,11 @@ export class OwnReport {
     return [{ path, updateTime, data: { limitReached: null } }];
   }
 
+  /** Call this after a withdrawal was refused, because the record may have changed. */
+  lookAgain(): void {
+    if (this.withdrawal().length > 0) this.look();
+  }
+
   /** Call this after the withdrawal was saved. */
   forget(): void {
     this.#known = undefined;

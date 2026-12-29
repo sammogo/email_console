@@ -957,19 +957,39 @@
     ]
   },
   "EC-030": {
-    "status": "approved",
-    "failures": 0,
+    "status": "qa",
+    "failures": 1,
     "ticketHash": "092fdb3eb01e8a7600a5d3ef6ef02838d54434702c9a910161b4f9b89fa8cbd0",
     "history": [
       {
         "at": "2026-12-28T17:35:52.018Z",
         "status": "approved",
         "note": "Approved by the project owner."
+      },
+      {
+        "at": "2026-12-29T15:44:32.688Z",
+        "status": "in_progress",
+        "note": "Work started."
+      },
+      {
+        "at": "2026-12-29T16:29:55.469Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code 407afa9a5fc7."
+      },
+      {
+        "at": "2026-12-29T17:08:27.416Z",
+        "status": "in_progress",
+        "note": "The preview keeps blaming the daily limit after it is over: isDelayed is never set back"
+      },
+      {
+        "at": "2026-12-29T17:20:24.504Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code 6bd28876dde9."
       }
     ]
   },
   "EC-031": {
-    "status": "in_progress",
+    "status": "qa",
     "failures": 1,
     "ticketHash": "fc1fc12862cd9ecb1b2f2d3912f2903ba9d5be55ee53373b2d9bce3b2bd5b725",
     "history": [
@@ -992,6 +1012,11 @@
         "at": "2026-12-29T17:19:50.554Z",
         "status": "in_progress",
         "note": "The page says that nothing is being sent while a run sends again after the limit, and the job reports a campaign with damaged pictures as sent first"
+      },
+      {
+        "at": "2026-12-29T17:48:09.829Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code 76f26763e2bf."
       }
     ]
   },

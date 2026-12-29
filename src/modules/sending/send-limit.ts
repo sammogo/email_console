@@ -59,9 +59,14 @@ export class SendLimit {
   }
 
   isReached(): boolean {
+    return !this.#isChosen || this.isFull();
+  }
+
+  /** Whether this account is the chosen one, and must wait until it may send more. */
+  isFull(): boolean {
     // Written like this, a strange answer of Gmail also means that nothing is left.
     const isEmpty = !(this.#gmailLeft >= 1);
-    return !this.#isChosen || isEmpty || this.#recent().length >= this.#limit;
+    return this.#isChosen && (isEmpty || this.#recent().length >= this.#limit);
   }
 
   /** The limit of the owner, as it was read last. */
@@ -87,21 +92,25 @@ export class SendLimit {
   /**
    * Takes a place and saves `data` in one step. Only after "started" may the email be sent. An error
    * can leave a place taken that nobody uses, but never the reverse. This can take several tries, so
-   * the caller must know how old its own checks are.
+   * the caller must know how old its own checks are. Every new try needs the records in `required`.
    *
    * The same step removes an old limit from `report`, so the owner never reads that nothing is sent
    * while an email leaves. Only the last try goes without it, because sending is more important.
    */
-  start({ path, updateTime }: HeldRecord, data: Fields, report?: OwnReport): StartResult {
+  start(
+    { path, updateTime }: HeldRecord,
+    data: Fields,
+    required: readonly string[] = [],
+    report?: OwnReport,
+  ): StartResult {
     for (let tries = 0; tries < START_TRIES; tries++) {
+      // This comes first, so that the checks below stay the last thing before saving.
+      if (tries > 0) report?.lookAgain();
       // Usually only the places were changed, and then she keeps her turn.
-      const isChanged = tries > 0 && this.#read([path])[0]?.updateTime !== updateTime;
+      const isChanged = tries > 0 && !this.#isAsBefore(path, updateTime, required);
       if (isChanged || this.isReached()) return { status: 'not-started' };
-      let withdrawal = report?.withdrawal() ?? [];
-      if (tries > 0 && withdrawal.length > 0) {
-        report!.look();
-        withdrawal = tries < START_TRIES - 1 ? report!.withdrawal() : [];
-      }
+      const isLast = tries === START_TRIES - 1;
+      const withdrawal = (!isLast && report?.withdrawal()) || [];
       // The time of this try, so that the place is never free too early.
       const sentAt = [...this.#recent(), new Date(this.#now() + LONGEST_RUN)];
       const result = this.#services.database.save([
@@ -138,6 +147,11 @@ export class SendLimit {
       this.#sentAt = sentAt;
       this.#updateTime = result.updateTimes[0];
     }
+  }
+
+  #isAsBefore(path: string, updateTime: string, required: readonly string[]): boolean {
+    const [record, ...others] = this.#read([path, ...required]);
+    return record?.updateTime === updateTime && others.every((other) => other !== undefined);
   }
 
   /** Brings the choice, the limit and the places up to date, and returns the other records. */

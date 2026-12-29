@@ -11,6 +11,7 @@ import { FakePictures } from './fake-pictures.ts';
 import { FakeSenders } from './fake-senders.ts';
 import { FakeSuppressions } from './fake-suppressions.ts';
 import { FakeTemplates } from './fake-templates.ts';
+import { FakeTestEmails } from './fake-test-emails.ts';
 
 /** Everything a screen needs, without outside services. The "random" bytes are 1, then 2, and so on. */
 export function fakeServices(access = new FakeAccess(['owner@example.com'])) {
@@ -29,6 +30,7 @@ export function fakeServices(access = new FakeAccess(['owner@example.com'])) {
     senders: new FakeSenders(),
     suppressions,
     templates,
+    testEmails: new FakeTestEmails(),
     pictures: new FakePictures(),
     clock,
     sha256: (text: string) => Promise.resolve(createHash('sha256').update(text).digest('hex')),

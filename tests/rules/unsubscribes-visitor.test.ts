@@ -40,6 +40,7 @@ const CLOSED: Record<string, string> = {
   groups: 'one',
   groupNames: 'vip',
   templates: 'one',
+  testEmails: 'one',
   unsubscribeLinks: CODE,
   movedAddresses: ID,
   suppressions: ID,

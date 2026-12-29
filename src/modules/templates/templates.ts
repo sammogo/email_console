@@ -122,7 +122,8 @@ export const LINE_BREAK = /\r\n|[\r\n\v\u2028\u2029]/g;
 
 const oneLine = (text: string) => text.replace(LINE_BREAK, ' ').trim();
 
-const clean = (typed: TemplateContent): TemplateContent => ({
+/** The texts as they are saved. */
+export const clean = (typed: TemplateContent): TemplateContent => ({
   name: oneLine(typed.name),
   subject: oneLine(typed.subject),
   heading: oneLine(typed.heading),

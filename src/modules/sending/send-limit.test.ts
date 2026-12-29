@@ -4,7 +4,7 @@ import { FakeJobDatabase, type WatchSteps } from '../../adapters/fakes/fake-job-
 import { newCounts } from '../campaigns/counts.ts';
 import type { StoredRecord } from './job-database.ts';
 import { JobError, type JobProblem } from './job-problem.ts';
-import type { OwnAccount } from './own-account.ts';
+import { OwnReport, type OwnAccount } from './own-account.ts';
 import { SendLimit, START_TRIES } from './send-limit.ts';
 
 const DAY = 24 * 60;
@@ -405,6 +405,90 @@ describe('EC-031 AC-6: until when a limit is reached', () => {
   });
 });
 
+describe('EC-030: what a test email needs', () => {
+  const APPROVAL = 'allowedUsers/owner@example.com';
+
+  it.each([
+    [true, 'started'],
+    [false, 'not-started'],
+  ])('a new try needs the required record (there: %s)', (isThere, status) => {
+    const world = setUp(5, []);
+    world.store.put(APPROVAL, {});
+    const limit = world.open();
+    const ana = world.record(ANA);
+    world.store.put('worker/state', { sentAt: times(1) });
+    if (!isThere) world.store.remove(APPROVAL);
+    expect(limit.start(ana, { status: 'sending' }, [APPROVAL]).status).toBe(status);
+    expect(world.store.data(ANA)).toEqual({ status: isThere ? 'sending' : 'waiting' });
+    expect(world.sentTimes()).toHaveLength(isThere ? 2 : 1);
+  });
+
+  /** Another copy changes the state before each of the first saves, and `act` does something more. */
+  const startWithReport = (conflicts: number, act: (world: World, save: number) => void) => {
+    const world = setUp(5, []);
+    world.store.put(APPROVAL, {});
+    const report = `senders/${SHOP.id}`;
+    world.store.put(report, { limitReached: 'old' });
+    const saves: string[][] = [];
+    const database = world.store.connect(({ kind, paths }, moment) => {
+      if (kind !== 'save' || moment !== 'before') return;
+      saves.push(paths);
+      if (saves.length > conflicts) return;
+      world.store.put('worker/state', { sentAt: [] });
+      act(world, saves.length);
+    });
+    const gmail = { emailsLeft: () => 1000 };
+    const services = { database, gmail, clock: world.clock, account: SHOP };
+    const own = new OwnReport(services);
+    const limit = new SendLimit(services);
+    limit.open();
+    own.look();
+    const { status } = limit.start(world.record(ANA), { status: 'sending' }, [APPROVAL], own);
+    const removed = saves.map((paths) => paths.includes(report));
+    return { status, removed, isOld: world.store.data(report)!['limitReached'] === 'old', world };
+  };
+
+  it.each([
+    [0, [true], false],
+    [3, [true, true, true, true], false],
+    // The last try goes without it, because the email is more important.
+    [4, [true, true, true, true, false], true],
+  ])('EC-031: after %i conflicts, it starts, and the old report is', (conflicts, saves, isOld) => {
+    const { world: _world, ...result } = startWithReport(conflicts, () => {});
+    expect(result).toEqual({ status: 'started', removed: saves, isOld });
+  });
+
+  it.each<[string, (world: World) => void]>([
+    ['the approval is gone', ({ store }) => store.remove(APPROVAL)],
+    ['another account is chosen', ({ choose }) => choose('other-id')],
+    ['the record changed', ({ store }) => store.put(ANA, { status: 'waiting' })],
+  ])('EC-031: no try starts when %s, also the last one', (_name, change) => {
+    for (const at of [1, 2, 3, 4]) {
+      const result = startWithReport(4, (world, save) => {
+        if (save === at) change(world);
+      });
+      expect(result.status).toBe('not-started');
+      expect(result.removed).toEqual(Array(at).fill(true));
+      expect(result.isOld).toBe(true);
+      expect(result.world.store.data(ANA)).toEqual({ status: 'waiting' });
+    }
+  });
+
+  it('only the chosen account can be full', () => {
+    const world = setUp(1, times(1));
+    expect(world.open().isFull()).toBe(true);
+    world.choose('other-id');
+    const other = world.open();
+    expect([other.isFull(), other.isReached()]).toEqual([false, true]);
+    expect(setUp(1, []).open().isFull()).toBe(false);
+    expect(
+      setUp(1, [])
+        .open(() => 0)
+        .isFull(),
+    ).toBe(true);
+  });
+});
+
 describe('EC-029: a missing or damaged state', () => {
   const addCampaign = ({ store }: World, status: string, counts: unknown = newCounts(2)) =>
     store.put('campaigns/one', { status, counts });
@@ -414,13 +498,26 @@ describe('EC-029: a missing or damaged state', () => {
     addCampaign(world, 'running', { ...newCounts(3), skipped: 1 });
     const limit = world.open();
     expect(world.sentTimes()).toEqual([]);
-    // The setting, the state, the chosen account, the finished and the running campaigns, and who is
-    // "sending".
-    expect([world.store.reads, world.store.writes]).toEqual([6, 1]);
+    // The setting, the state, the chosen account, the finished campaigns, the tests with 4 kinds of
+    // status, the running campaigns, and who is "sending".
+    expect([world.store.reads, world.store.writes]).toEqual([10, 1]);
     expect(limit.start(world.record(ANA), {}).status).toBe('started');
     // It did not have to read again.
-    expect(world.store.reads).toBe(7);
+    expect(world.store.reads).toBe(11);
     expect(world.sentTimes()).toEqual([world.at(6)]);
+  });
+
+  it.each([
+    ['sending', true],
+    ['sent', true],
+    ['uncertain', true],
+    ['failed', true],
+    ['waiting', false],
+  ])('EC-030: a test that is "%s" shows that an email may have left: %s', (status, expected) => {
+    const world = setUp(2);
+    world.store.put('testEmails/one', { status });
+    expect(problemOf(() => world.open())).toBe(expected ? 'lost-places' : undefined);
+    expect(world.sentTimes()).toHaveLength(expected ? 400 : 0);
   });
 
   /** Fails unless nothing can be sent for 24 hours, and then everything works again. */

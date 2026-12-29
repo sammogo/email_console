@@ -18,10 +18,12 @@ import { Waiting } from './Waiting.tsx';
 
 interface Props extends CampaignTemplate {
   services: EditorServices & ProgressServices & { campaigns: DraftStore };
+  /** The address of the signed-in owner. */
+  account: string;
 }
 
 /** Makes a new template for a saved campaign draft, and then returns to that draft. */
-export function CampaignTemplatePage({ services, campaignId, start }: Props) {
+export function CampaignTemplatePage({ services, account, campaignId, start }: Props) {
   const { campaigns } = services;
   const { outcome, retry } = useTask(
     useCallback(
@@ -67,6 +69,7 @@ export function CampaignTemplatePage({ services, campaignId, start }: Props) {
     <TemplateEditor
       key={start.name}
       services={services}
+      account={account}
       start={start}
       create={create}
       // Leaves the editor for good, so that the Back button does not return to an old form.

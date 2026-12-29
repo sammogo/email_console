@@ -2,6 +2,7 @@
 import type { BusinessDetails } from '../campaigns/business-details.ts';
 import { readCounts, remaining, type CampaignCounts } from '../campaigns/counts.ts';
 import { isSame } from '../../shared/is-same.ts';
+import { MAX_PICTURES } from '../templates/pictures.ts';
 import type { EmailParts } from './build-email.ts';
 import type { StoredRecord } from './job-database.ts';
 import { JobError } from './job-problem.ts';
@@ -25,9 +26,26 @@ export interface JobRecipient {
   attempts: number;
 }
 
-function hasTexts(value: unknown, names: string[]): boolean {
+export function hasTexts(value: unknown, names: string[]): boolean {
   const fields = (value ?? {}) as Record<string, unknown>;
   return names.every((name) => typeof fields[name] === 'string');
+}
+
+/** The part that a campaign and a test email have in common. */
+export type FrozenEmail = Pick<JobCampaign, 'template' | 'details' | 'pictureCount'>;
+
+/** Whether the saved email is complete. */
+export function hasEmail(data: object): data is FrozenEmail {
+  const { template, details, pictureCount } = data as Partial<FrozenEmail>;
+  return (
+    hasTexts(template, ['subject', 'heading', 'text', 'buttonLabel', 'buttonUrl']) &&
+    hasTexts(template!.fallbacks, ['firstName', 'lastName', 'fullName']) &&
+    hasTexts(details, ['name', 'address', 'email', 'phone']) &&
+    // Without this number, nobody would notice a missing picture.
+    Number.isSafeInteger(pictureCount) &&
+    pictureCount! >= 0 &&
+    pictureCount! <= MAX_PICTURES
+  );
 }
 
 /** Fails unless every count is there, because otherwise they could never add up to the total. */
@@ -39,31 +57,18 @@ export function readExactCounts(data: unknown): CampaignCounts {
 
 /** Fails when the campaign is damaged. Its pictures are read later, and only when they are needed. */
 export function readCampaign({ path, updateTime, data }: StoredRecord): JobCampaign {
-  const {
-    template,
-    details,
-    confirmedAt,
-    pictureCount,
-    problem = null,
-  } = data as Partial<JobCampaign>;
+  const { confirmedAt, problem = null } = data as Partial<JobCampaign>;
   const counts = readExactCounts(data['counts']);
   if (
-    !hasTexts(template, ['subject', 'heading', 'text', 'buttonLabel', 'buttonUrl']) ||
-    !hasTexts(template!.fallbacks, ['firstName', 'lastName', 'fullName']) ||
-    !hasTexts(details, ['name', 'address', 'email', 'phone']) ||
+    !hasEmail(data) ||
     !(confirmedAt instanceof Date) ||
     // The step that saves the last result also finishes the campaign.
-    remaining(counts) <= 0 ||
-    // Without this number, nobody would notice a missing picture.
-    !Number.isSafeInteger(pictureCount) ||
-    pictureCount! < 0
+    remaining(counts) <= 0
   ) {
     throw new JobError('damaged-campaign');
   }
-  return {
-    ...{ path, updateTime, counts, template: template!, details: details!, confirmedAt },
-    ...{ pictureCount: pictureCount!, problem },
-  };
+  const { template, details, pictureCount } = data;
+  return { path, updateTime, counts, template, details, confirmedAt, pictureCount, problem };
 }
 
 /** Returns nothing when the recipient is damaged. */

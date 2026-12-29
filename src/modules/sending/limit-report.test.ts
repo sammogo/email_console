@@ -154,11 +154,142 @@ describe('EC-031 AC-6: the report of the daily limit', () => {
   });
 });
 
-describe('EC-031 AC-6: the report of an earlier run, while this one sends', () => {
-  const REPORT = 'senders/shop-id';
-  const refuse = () => {
-    throw new DailyLimitError();
+const REPORT = 'senders/shop-id';
+const refuse = () => {
+  throw new DailyLimitError();
+};
+
+describe('EC-030, EC-031: the report of the limit together with test emails', () => {
+  const OWNER = 'owner@example.com';
+  const TEST = 'testEmails/one';
+  const addTest = ({ store, clock }: ReturnType<typeof setUp>) => {
+    store.put(`allowedUsers/${OWNER}`, {});
+    store.put(TEST, {
+      ...{ to: OWNER, firstName: 'Ana', lastName: 'Lopez', customerId: 'ana', pictureCount: 0 },
+      template: { ...EMPTY_TEMPLATE, subject: 'Hello', text: 'We have news.' },
+      details: { name: 'Shop', address: '1 Main Street', email: 'shop@example.com', phone: '' },
+      ...{ status: 'waiting', attempts: 0, needsJob: true, requestedAt: clock.now() },
+    });
   };
+  /** One campaign email used up the limit, and then the owner raised it and asked for a test. */
+  const setUpRaised = (dailyLimit = 100) => {
+    const world = setUp(1);
+    world.run();
+    expect(world.report()).toBeDefined();
+    world.store.put('settings/sending', { dailyLimit });
+    world.clock.advanceMinutes(10);
+    addTest(world);
+    return world;
+  };
+  const finishCampaigns = ({ store }: ReturnType<typeof setUp>) => {
+    for (const id of ['zinnia', 'aster']) {
+      const path = `campaigns/${id}`;
+      store.put(path, { ...store.data(path), status: 'finished' });
+    }
+  };
+
+  it('a waiting test removes the old report in the step that starts it', () => {
+    const world = setUpRaised();
+    const starts: string[][] = [];
+    const during: [string, unknown][] = [];
+    const watch: WatchSteps = ({ paths, changes }, moment) => {
+      if (moment === 'before' && changes[0]?.data['status'] === 'sending') starts.push(paths);
+    };
+    const send = ({ to }: EmailMessage) => during.push([to, world.report()]);
+    expect(world.run({ watch, send })).toEqual({ sent: 6 });
+    expect(starts[0]).toEqual([TEST, 'worker/state', REPORT]);
+    // The emails after it have nothing left to remove.
+    expect(starts.slice(1).every((paths) => paths.length === 2)).toBe(true);
+    expect(during[0]).toEqual([OWNER, undefined]);
+    expect(during.map(([, report]) => report)).toEqual(Array(6).fill(undefined));
+  });
+
+  it('never stands while a test leaves, wherever Google stops the run', () => {
+    let places = 0;
+    setUpRaised().run({ watch: () => (places += 1) });
+    let left = 0;
+    for (let place = 0; place < places; place++) {
+      const world = setUpRaised();
+      const during: [string, unknown][] = [];
+      let count = 0;
+      const watch = () => {
+        if (count++ >= place) throw new Error('This run was stopped.');
+      };
+      const send = ({ to }: EmailMessage) => during.push([to, world.report()]);
+      expect(() => world.run({ watch, send })).toThrow('This run was stopped.');
+      expect(during.filter(([, report]) => report !== undefined)).toEqual([]);
+      if (during[0]?.[0] !== OWNER) continue;
+      left += 1;
+      expect(world.report()).toBeUndefined();
+    }
+    expect(left).toBeGreaterThan(20);
+  });
+
+  it('a test that uses the last place leaves a new report for the campaigns', () => {
+    const world = setUpRaised(2);
+    const sent: string[] = [];
+    const first = world.store.data('worker/state')!['sentAt'] as Date[];
+    expect(world.run({ send: ({ to }) => sent.push(to) })).toEqual({ sent: 1 });
+    expect(sent).toEqual([OWNER]);
+    // The test is not in the queue, because the queue is only about campaigns.
+    expect(world.report()).toEqual({
+      until: new Date(first[0]!.getTime() + DAY * 60_000),
+      dailyLimit: 2,
+      queue: [
+        { campaignId: 'zinnia', emails: 2 },
+        { campaignId: 'aster', emails: 3 },
+      ],
+    });
+  });
+
+  it('a test that Gmail refuses because of its limit leaves a new report too', () => {
+    const world = setUpRaised();
+    const tried: string[] = [];
+    const send = ({ to }: EmailMessage) => {
+      tried.push(to);
+      expect(world.report()).toBeUndefined();
+      refuse();
+    };
+    expect(world.run({ send })).toEqual({ sent: 0 });
+    expect(tried).toEqual([OWNER]);
+    expect(world.store.data(TEST)).toMatchObject({
+      ...{ status: 'waiting', attempts: 0, isDelayed: true },
+    });
+    expect(world.report()).toMatchObject({
+      until: world.inMinutes(DAY),
+      queue: [{ emails: 2 }, { emails: 3 }],
+    });
+  });
+
+  it('a test that waits for the limit changes nothing about the report', () => {
+    const world = setUpRaised(1);
+    const before = world.report();
+    const [place] = world.store.data('worker/state')!['sentAt'] as Date[];
+    // The last email of a run counts up to 6 minutes longer in the next runs.
+    const until = new Date(place!.getTime() + DAY * 60_000);
+    expect(until).toEqual(new Date(before!.until.getTime() + 6 * 60_000));
+    expect(world.run()).toEqual({ sent: 0 });
+    expect(world.store.data(TEST)).toMatchObject({ status: 'waiting', isDelayed: true });
+    expect(world.report()).toEqual({ ...before, until });
+  });
+
+  it('says nothing when only a test is waiting, because the page is about campaigns', () => {
+    const full = setUpRaised(1);
+    finishCampaigns(full);
+    expect(full.run()).toEqual({ sent: 0 });
+    expect(full.store.data(TEST)).toMatchObject({ status: 'waiting', isDelayed: true });
+    expect(full.saved()['limitReached']).toBeNull();
+
+    const raised = setUpRaised();
+    finishCampaigns(raised);
+    const during: unknown[] = [];
+    expect(raised.run({ send: () => during.push(raised.report()) })).toEqual({ sent: 1 });
+    expect(during).toEqual([undefined]);
+    expect(raised.saved()['limitReached']).toBeNull();
+  });
+});
+
+describe('EC-031 AC-6: the report of an earlier run, while this one sends', () => {
   /** The limit was reached with one email, and the owner raised it. */
   const setUpRaised = () => {
     const world = setUp(1);

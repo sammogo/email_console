@@ -98,7 +98,12 @@ export function Panel({ address: account, services }: { address: string; service
         ) : templateId ? (
           <>
             <PageHeading name="Edit template" />
-            <EditTemplatePage key={templateId} services={services} id={templateId} />
+            <EditTemplatePage
+              key={templateId}
+              services={services}
+              account={account}
+              id={templateId}
+            />
           </>
         ) : campaignId && review ? (
           <>
@@ -118,6 +123,7 @@ export function Panel({ address: account, services }: { address: string; service
             <CampaignTemplatePage
               key={campaignTemplate.campaignId}
               services={services}
+              account={account}
               {...campaignTemplate}
             />
           </>
@@ -158,7 +164,12 @@ function MenuScreen({ address, account, services }: MenuScreenProps) {
     return (
       <>
         <PageHeading name="New template" />
-        <NewTemplatePage key={address} services={services} start={example?.content} />
+        <NewTemplatePage
+          key={address}
+          services={services}
+          account={account}
+          start={example?.content}
+        />
       </>
     );
   }

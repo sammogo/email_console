@@ -64,7 +64,12 @@ const open = (
   pictures: TemplatePicture[] = [],
 ) =>
   render(
-    <EmailPreview services={services} template={{ ...template, ...content }} pictures={pictures} />,
+    <EmailPreview
+      services={services}
+      account="owner@example.com"
+      template={{ ...template, ...content }}
+      pictures={pictures}
+    />,
   );
 const frame = () => screen.findByTitle<HTMLIFrameElement>('Email preview');
 const html = async () => (await frame()).getAttribute('srcdoc');

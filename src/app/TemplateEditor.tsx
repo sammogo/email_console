@@ -24,6 +24,8 @@ export type EditorServices = TemplateServices & PreviewServices;
 
 interface Props {
   services: EditorServices;
+  /** The address of the signed-in owner. */
+  account: string;
   /** The saved template to change. Without it, saving makes a new template. */
   id?: string;
   /** What the fields hold at first. */
@@ -47,6 +49,7 @@ const NAMES = [
 /** Writes a new template or changes a saved one. It works at any address. */
 export function TemplateEditor({
   services,
+  account,
   id,
   start,
   startPictures = [],
@@ -209,6 +212,7 @@ export function TemplateEditor({
       {previewing && (
         <PreviewDialog
           services={services}
+          account={account}
           template={typed}
           pictures={pictures.list}
           onClose={() => setPreviewing(false)}
