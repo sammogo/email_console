@@ -798,7 +798,7 @@ for (const end of ['success', 'failure', 'cancelling'] as const) {
     await expectWaiting(page, true);
     for (const name of WAITING) await pressWithKeyboard(page, name);
     await expect(numbers(page)).toHaveText('');
-    await expect(page.getByText(/^The review is coming soon/)).toHaveCount(0);
+    // Neither "Save" nor "Review" left the editor.
     await expectScreen(page, NEW, 'New campaign');
     expect(await stored()).toEqual([]);
 
@@ -834,13 +834,18 @@ for (const end of ['success', 'failure', 'cancelling'] as const) {
       await count(page);
       await expect(numbers(page)).toHaveText(numberText);
     }).toPass({ timeout: 60_000 });
-    await pressWithKeyboard(page, 'Review');
-    await expect(page.getByText(/^The review is coming soon/)).toBeVisible();
-    await save(page);
-    await expectScreen(page, LIST, 'Campaigns');
-    expect(await stored()).toMatchObject([
+    // "Review" works again. It saves the draft, and Back returns to it.
+    await button(page, 'Review').press('Enter');
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Review campaign');
+    const saved = await stored();
+    expect(saved).toMatchObject([
       { name: 'Spring sale', everyone: false, groupIds: [], customerIds: expected },
     ]);
+    await page.goBack();
+    await expectScreen(page, `#/campaigns/${saved[0]!.id}`, 'Edit campaign');
+    await save(page);
+    await expectScreen(page, LIST, 'Campaigns');
+    expect(await stored()).toEqual(saved);
     expectOnlyConnectionCheck(outsideRequests);
   });
 }
@@ -998,7 +1003,11 @@ test('EC-021: the longest names fit a phone of 320 pixels with text of 200%', as
   await expect(numbers(page)).toContainText('0 recipients, 1 skipped');
   await measure('selected customers');
   await button(page, 'Review').click();
+  await expectScreen(page, `${EDIT}/review`, 'Review campaign');
+  await expect(button(page, 'Confirm and send')).toBeVisible();
   await measure('review');
+  await link(page, 'Back to the campaign').click();
+  await expect(nameField(page)).toHaveValue(long);
   await nameField(page).fill(`${long}W`);
   await expect(page.getByRole('alert')).toBeVisible();
   await measure('name too long');

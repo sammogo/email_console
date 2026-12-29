@@ -4,9 +4,10 @@ import {
   type BusinessDetails,
   type MissingPart,
 } from '../campaigns/business-details.ts';
+import { oneLine } from '../../shared/one-line.ts';
 import type { Customer } from '../contacts/customers.ts';
 import { cleanAddress, isValidAddress } from '../suppression/address.ts';
-import { fillIn } from '../templates/name-fields.ts';
+import { fieldValues, fillIn, type FieldValues } from '../templates/name-fields.ts';
 import {
   cleanDescription,
   descriptionProblem,
@@ -56,7 +57,8 @@ const SITE_ADDRESS =
   /^(?:https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+|http:\/\/127\.0\.0\.1)(?::\d{1,5})?\/?$/;
 
 /** These characters stand for names while looking for web addresses. No cleaned text has them. */
-const MARKS = ['\u0001', '\u0002', '\u0003', '\u0004', '\u0005'] as const;
+const MARKS: FieldValues = { firstName: '\u0001', lastName: '\u0002', fullName: '\u0003' };
+const FIELDS = Object.keys(MARKS) as (keyof FieldValues)[];
 
 // A web address in a text ends at a space, quote, dash or bracket, but "(...)" inside it belongs to
 // it. Punctuation at its end belongs to the sentence. An address that continues with a name is not
@@ -64,7 +66,7 @@ const MARKS = ['\u0001', '\u0002', '\u0003', '\u0004', '\u0005'] as const;
 const LETTER = '[^\\s\\p{Cc}\\p{Cf}<>{}|\\\\"\'“”„‘’‚«»‹›–—()\\[\\]]';
 const PART = `(?:${LETTER}|\\(${LETTER}*\\)|\\[${LETTER}*\\])`;
 const WEB_ADDRESS = new RegExp(
-  `(https?://(?=[\\p{L}\\p{N}])(?!${PART}*[${MARKS.join('')}])${PART}+(?<![.,;:!?…]))`,
+  `(https?://(?=[\\p{L}\\p{N}])(?!${PART}*[${Object.values(MARKS).join('')}])${PART}+(?<![.,;:!?…]))`,
   'iu',
 );
 
@@ -79,7 +81,7 @@ export function buildEmail({
   details,
   siteAddress,
 }: EmailParts): BuildEmailResult {
-  const { fill, show } = nameFiller(customer, template.fallbacks);
+  const { fill, show } = nameFiller(fieldValues(customer, template.fallbacks));
   const subject = show(fill(oneLine(template.subject))).trim();
   const heading = show(fill(oneLine(template.heading))).trim();
   const label = show(fill(oneLine(template.buttonLabel))).trim();
@@ -92,15 +94,13 @@ export function buildEmail({
     email: oneLine(details.email),
     phone: oneLine(details.phone),
   };
-  const to = cleanAddress(customer.email);
 
   const problems: EmailProblem[] = [];
   const check = checkDetails(business);
   if (check.status === 'incomplete') {
     problems.push({ kind: 'incomplete-details', missing: check.missing });
   }
-  if (!isValidAddress(to)) problems.push({ kind: 'invalid-recipient' });
-  if (!LINK_CODE.test(customer.linkCode)) problems.push({ kind: 'invalid-link-code' });
+  problems.push(...customerProblems(customer));
   if (!SITE_ADDRESS.test(siteAddress)) problems.push({ kind: 'invalid-site-address' });
   if (!subject) problems.push({ kind: 'empty', place: 'subject' });
   if (!text) problems.push({ kind: 'empty', place: 'text' });
@@ -129,7 +129,7 @@ export function buildEmail({
   return {
     status: 'built',
     email: {
-      to,
+      to: cleanAddress(customer.email),
       senderName: business.name,
       subject,
       html: page(subject, [
@@ -155,39 +155,42 @@ export function buildEmail({
   };
 }
 
-/** Turns line breaks and other invisible control characters into one space. */
-const oneLine = (text: string): string =>
-  text.replace(/[\s\p{Cc}]+/gu, (gap) => (/[\p{Cc}\u2028\u2029]/u.test(gap) ? ' ' : gap)).trim();
+/** The problems that are the same in every template. */
+function customerProblems({ email, linkCode }: EmailParts['customer']): EmailProblem[] {
+  const problems: EmailProblem[] = [];
+  if (!isValidAddress(cleanAddress(email))) problems.push({ kind: 'invalid-recipient' });
+  if (!LINK_CODE.test(linkCode)) problems.push({ kind: 'invalid-link-code' });
+  return problems;
+}
+
+/**
+ * Customers with the same result have the same problems in buildEmail(), when everything else is the
+ * same. Of the names, only whether a value is empty can make a problem. Extend this when
+ * buildEmail() starts to check anything else about a customer.
+ */
+export function problemGroup(
+  customer: EmailParts['customer'],
+  fallbacks: EmailParts['template']['fallbacks'],
+): string {
+  const values = fieldValues(customer, fallbacks);
+  return JSON.stringify([customerProblems(customer), FIELDS.map((name) => values[name] === '')]);
+}
 
 const severalLines = (text: string): string =>
   text.replace(LINE_BREAK, '\n').replace(/[^\P{Cc}\n]/gu, ' ');
 
 /** `fill` puts marks where the names belong, and `show` replaces the marks with the names. */
-function nameFiller(
-  customer: EmailParts['customer'],
-  fallbacks: EmailParts['template']['fallbacks'],
-) {
-  const names = new Map<string, string>();
-  const hide = (mark: string, typed: string) => {
-    const name = oneLine(typed);
-    names.set(mark, name);
-    // fillIn() must still see which names are missing.
-    return name && mark;
-  };
-  const hiddenCustomer = {
-    ...customer,
-    firstName: hide(MARKS[0], customer.firstName),
-    lastName: hide(MARKS[1], customer.lastName),
-  };
-  const hiddenFallbacks = {
-    firstName: hide(MARKS[2], fallbacks.firstName),
-    lastName: hide(MARKS[3], fallbacks.lastName),
-    fullName: hide(MARKS[4], fallbacks.fullName),
+function nameFiller(values: FieldValues) {
+  // fillIn() must still see which values are empty.
+  const hidden: FieldValues = {
+    firstName: values.firstName && MARKS.firstName,
+    lastName: values.lastName && MARKS.lastName,
+    fullName: values.fullName && MARKS.fullName,
   };
   return {
-    fill: (text: string): string => fillIn(text, hiddenCustomer, hiddenFallbacks),
+    fill: (text: string): string => fillIn(text, hidden),
     show: (text: string): string =>
-      [...names].reduce((shown, [mark, name]) => shown.split(mark).join(name), text),
+      FIELDS.reduce((shown, name) => shown.split(MARKS[name]).join(values[name]), text),
   };
 }
 

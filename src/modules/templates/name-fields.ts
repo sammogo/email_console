@@ -1,3 +1,4 @@
+import { oneLine } from '../../shared/one-line.ts';
 import { fullName, type Customer } from '../contacts/customers.ts';
 
 /** The texts that replace missing names. They can be empty. */
@@ -42,23 +43,30 @@ const FIELD_LIKE = new RegExp(
 const LINE_START_OR_OPENING = /^["']?$|[\r\n([“‘«¿¡]$|[\s([“‘«¿¡"']["']$/;
 const LINE_END_OR_CLOSING = /^(?:$|[\r\n.,;:!?…)\]”’»']|"(?![\p{L}\p{N}{]))/u;
 
-/**
- * Replaces the name fields in a plain text. The result is plain text too, so make it safe before
- * using it in HTML. An empty value also closes the gap around its field.
- */
-export function fillIn(
-  text: string,
+/** What takes the place of each field. */
+export type FieldValues = Record<keyof Fallbacks, string>;
+
+/** The only place that decides whether a name is empty, and what is used in its place. */
+export function fieldValues(
   customer: Pick<Customer, 'firstName' | 'lastName' | 'neutralGreeting'>,
   fallbacks: Fallbacks,
-): string {
+): FieldValues {
   const names = customer.neutralGreeting ? { firstName: '', lastName: '' } : customer;
-  const firstName = names.firstName.trim();
-  const lastName = names.lastName.trim();
-  const values = {
-    firstname: firstName || fallbacks.firstName.trim(),
-    lastname: lastName || fallbacks.lastName.trim(),
-    fullname: fullName({ firstName, lastName }) || fallbacks.fullName.trim(),
+  const firstName = oneLine(names.firstName);
+  const lastName = oneLine(names.lastName);
+  return {
+    firstName: firstName || oneLine(fallbacks.firstName),
+    lastName: lastName || oneLine(fallbacks.lastName),
+    fullName: fullName({ firstName, lastName }) || oneLine(fallbacks.fullName),
   };
+}
+
+/**
+ * Replaces the name fields in a plain text with values from fieldValues(). The result is plain text
+ * too, so make it safe before using it in HTML. An empty value also closes the gap around its field.
+ */
+export function fillIn(text: string, { firstName, lastName, fullName }: FieldValues): string {
+  const values = { firstname: firstName, lastname: lastName, fullname: fullName };
   const empty = Object.entries(values).flatMap(([name, value]) => (value ? [] : [name]));
   // (?!) matches nothing.
   const emptyField = field(empty.join('|') || '(?!)');

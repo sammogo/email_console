@@ -80,15 +80,17 @@ it('EC-021: opens the campaigns, a new one, and each at its own address', async 
   expect(await screen.findByDisplayValue('June')).toBeTruthy();
 });
 
-it.each(['#/campaigns/', '#/campaigns/may', `#/campaigns/${'a'.repeat(33)}`])(
-  'EC-021: does not look up a campaign at "%s"',
-  (hash) => {
-    const services = fakeServices();
-    open(hash, services);
-    expect(heading()).toBe('Page not found');
-    expect(services.campaigns.reads).toBe(0);
-  },
-);
+it.each([
+  '#/campaigns/',
+  '#/campaigns/may',
+  `#/campaigns/${'a'.repeat(33)}`,
+  `#/campaigns/${'a'.repeat(32)}/reviews`,
+])('EC-021: does not look up a campaign at "%s"', (hash) => {
+  const services = fakeServices();
+  open(hash, services);
+  expect(heading()).toBe('Page not found');
+  expect(services.campaigns.reads).toBe(0);
+});
 
 it('EC-004: opens the customer list, and one customer at her own address', async () => {
   const services = fakeServices();

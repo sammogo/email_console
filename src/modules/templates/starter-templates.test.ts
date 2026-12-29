@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fillIn } from './name-fields.ts';
+import { fieldValues, fillIn } from './name-fields.ts';
 import { partsToReplace, STARTER_TEMPLATES } from './starter-templates.ts';
 import { checkTemplate, EMPTY_TEMPLATE, type TemplateContent } from './templates.ts';
 
@@ -23,9 +23,9 @@ describe.each(STARTER_TEMPLATES)('EC-019: the example $id', ({ content }) => {
   });
 
   it('AC-5: greets a customer without a name with "Hi there"', () => {
-    const filled = fillIn(everyText(content), nameless, content.fallbacks);
-    expect(filled).not.toContain('{{');
-    expect(fillIn(content.text, nameless, content.fallbacks).split('\n')[0]).toBe('Hi there,');
+    const values = fieldValues(nameless, content.fallbacks);
+    expect(fillIn(everyText(content), values)).not.toContain('{{');
+    expect(fillIn(content.text, values).split('\n')[0]).toBe('Hi there,');
   });
 });
 

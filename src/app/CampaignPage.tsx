@@ -14,6 +14,11 @@ interface Props {
 const LIST = '#/campaigns';
 /** Leaves this page for good, so that the Back button does not return to an old form. */
 const backToList = () => window.location.replace(LIST);
+/** The Back button then returns to the saved draft, also from the page of a new campaign. */
+const openReview = (id: string) => {
+  window.history.replaceState(null, '', `${LIST}/${id}`);
+  window.location.hash = `${LIST}/${id}/review`;
+};
 
 /** Reads what can be chosen, but no customers. */
 async function loadChoices({ customers, templates, groups }: EditorServices) {
@@ -33,6 +38,7 @@ export function NewCampaignPage({ services, account }: Props) {
       start={EMPTY_DRAFT}
       choices={outcome.value}
       onSaved={backToList}
+      onReview={openReview}
       cancelAddress={LIST}
     />
   );
@@ -57,6 +63,7 @@ export function EditCampaignPage({ services, account, id }: Props & { id: string
       start={draft}
       choices={choices}
       onSaved={backToList}
+      onReview={openReview}
       cancelAddress={LIST}
     />
   ) : (

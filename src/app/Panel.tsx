@@ -12,6 +12,7 @@ import { GroupsPage } from './GroupsPage.tsx';
 import { ImportPage } from './ImportPage.tsx';
 import { HOME, useAddress } from './leaving.ts';
 import { EmptyState, PageHeading } from './parts.tsx';
+import { ReviewPage } from './ReviewPage.tsx';
 import { SettingsPage } from './SettingsPage.tsx';
 import { SignOutButton } from './SignOutButton.tsx';
 import { EditTemplatePage, NewTemplatePage } from './TemplatePage.tsx';
@@ -28,7 +29,7 @@ const SETTINGS = '#/settings';
 const ONE_CUSTOMER = /^#\/customers\/([0-9a-f]{64})(\/edit)?$/;
 const ONE_GROUP = /^#\/groups\/([0-9a-f]{32})$/;
 const ONE_TEMPLATE = /^#\/templates\/([0-9a-f]{32})$/;
-const ONE_CAMPAIGN = /^#\/campaigns\/([0-9a-f]{32})$/;
+const ONE_CAMPAIGN = /^#\/campaigns\/([0-9a-f]{32})(\/review)?$/;
 const SCREENS = [
   { address: HOME, name: 'Home' },
   { address: CUSTOMERS, name: 'Customers' },
@@ -60,7 +61,7 @@ export function Panel({ address: account, services }: { address: string; service
   const [, customerId, edit] = ONE_CUSTOMER.exec(address) ?? [];
   const groupId = ONE_GROUP.exec(address)?.[1];
   const templateId = ONE_TEMPLATE.exec(address)?.[1];
-  const campaignId = ONE_CAMPAIGN.exec(address)?.[1];
+  const [, campaignId, review] = ONE_CAMPAIGN.exec(address) ?? [];
   const menuAddress = menuItemOf(address);
   return (
     <>
@@ -94,6 +95,11 @@ export function Panel({ address: account, services }: { address: string; service
           <>
             <PageHeading name="Edit template" />
             <EditTemplatePage key={templateId} services={services} id={templateId} />
+          </>
+        ) : campaignId && review ? (
+          <>
+            <PageHeading name="Review campaign" />
+            <ReviewPage key={campaignId} services={services} id={campaignId} />
           </>
         ) : campaignId ? (
           <>

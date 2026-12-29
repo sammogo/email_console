@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import {
   changeDraft,
@@ -37,6 +37,8 @@ interface Props {
   choices: { customerTotal: number; templates: Template[]; groups: Group[] };
   /** Called after saving. Leave the editor then. */
   onSaved: () => void;
+  /** Called instead after "Review" saved the draft with this ID. */
+  onReview: (id: string) => void;
   /** Where "Cancel" goes. */
   cancelAddress: string;
 }
@@ -71,6 +73,7 @@ export function CampaignEditor({
   start,
   choices: { customerTotal, templates, groups: loadedGroups },
   onSaved,
+  onReview,
   cancelAddress,
 }: Props) {
   const makeNew = () => ({ id: newCampaignId(services.randomBytes), isNew: true });
@@ -84,8 +87,9 @@ export function CampaignEditor({
   const selection = useSelection(keysOf(start.audience));
   const [groups, setGroups] = useState(loadedGroups);
   const [finished, setFinished] = useState(false);
-  const [reviewing, setReviewing] = useState(false);
   const isOpen = useIsOpen();
+  /** Where the pressed button leads after saving. */
+  const leave = useRef<(id: string) => void>(onSaved);
 
   // Sorted by ID and then by link code, so that choosing the same again is not a change.
   const selected =
@@ -121,10 +125,15 @@ export function CampaignEditor({
     else if (result === 'saved') {
       // Leaving must not ask any more. If she was already on her way out, this closes the editor.
       flushSync(() => setFinished(true));
-      if (isOpen.current) onSaved();
+      if (isOpen.current) leave.current(target.id);
     }
     // Any other result is a problem that is already shown.
   });
+  const saveAnd = (next: (id: string) => void) => {
+    if (busy || selection.isReading) return;
+    leave.current = next;
+    void run();
+  };
 
   const exists = (groupId: string) => groups.some((group) => group.id === groupId);
   const removeDeletedGroups = () => {
@@ -268,9 +277,7 @@ export function CampaignEditor({
         <button
           type="button"
           aria-disabled={busy || selection.isReading}
-          onClick={() => {
-            if (!selection.isReading) void run();
-          }}
+          onClick={() => saveAnd(onSaved)}
         >
           {isGone ? 'Save as a new campaign' : 'Save'}
         </button>
@@ -278,18 +285,16 @@ export function CampaignEditor({
           type="button"
           // Too many customers can be selected while it has the focus, so a problem only blocks it.
           disabled={!isReady && !problem}
-          aria-disabled={!isReady || selection.isReading}
+          aria-disabled={!isReady || busy || selection.isReading}
           onClick={() => {
-            if (isReady && !selection.isReading) setReviewing(true);
+            // It saves first, so that the review shows what is on this screen.
+            if (isReady) saveAnd(onReview);
           }}
         >
           Review
         </button>
       </div>
       {!isReady && <p>To review the campaign, fill in its name, template and recipients.</p>}
-      {isReady && reviewing && (
-        <p role="status">The review is coming soon. You can save this campaign as a draft.</p>
-      )}
       <p>
         <a href={cancelAddress}>Cancel</a>
       </p>

@@ -1,4 +1,4 @@
-import { useCallback, useId, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import type { BusinessDetails, BusinessServices } from '../modules/campaigns/business-details.ts';
 import { fullName, type Customer, type CustomerStore } from '../modules/contacts/customers.ts';
 import type { EmailProblem } from '../modules/sending/build-email.ts';
@@ -10,10 +10,9 @@ import {
 } from '../modules/sending/sending-account.ts';
 import type { TemplatePicture } from '../modules/templates/pictures.ts';
 import type { TemplateContent } from '../modules/templates/templates.ts';
-import { EmailFrame } from './EmailFrame.tsx';
 import { MissingParts } from './MissingParts.tsx';
-import { withLocalPictures } from './picture-address.ts';
 import { SearchCustomers } from './SearchCustomers.tsx';
+import { PHONE_WIDTH, senderLine, ShownEmail, WidthChoice } from './ShownEmail.tsx';
 import { explain } from './TemplateProblems.tsx';
 import { useTask } from './use-task.ts';
 import { Waiting } from './Waiting.tsx';
@@ -22,10 +21,6 @@ export type PreviewServices = BusinessServices &
   SenderServices & { customers: CustomerStore; siteAddress: string };
 
 const SETTINGS = '#/settings';
-const WIDTHS = [
-  { name: 'Phone', pixels: 375 },
-  { name: 'Computer', pixels: 600 },
-];
 
 interface Props {
   services: PreviewServices;
@@ -48,8 +43,7 @@ export function EmailPreview({ services, template, pictures }: Props) {
   const { outcome, retry } = useTask(load);
   /** Each choice has a new number, also when the same customer is chosen again. */
   const [choice, setChoice] = useState<{ number: number; id?: string }>({ number: 0 });
-  const [width, setWidth] = useState(WIDTHS[0]!.pixels);
-  const widthName = useId();
+  const [width, setWidth] = useState(PHONE_WIDTH);
   const email = useRef<HTMLElement>(null);
 
   if (outcome.status !== 'done') return <Waiting outcome={outcome} retry={retry} />;
@@ -79,20 +73,7 @@ export function EmailPreview({ services, template, pictures }: Props) {
           </ul>
         )}
       />
-      <fieldset>
-        <legend>Show the email as on a</legend>
-        {WIDTHS.map(({ name, pixels }) => (
-          <label key={name} className="choice">
-            <input
-              type="radio"
-              name={widthName}
-              checked={width === pixels}
-              onChange={() => setWidth(pixels)}
-            />
-            {name}
-          </label>
-        ))}
-      </fieldset>
+      <WidthChoice width={width} onChange={setWidth} />
       <section ref={email} aria-label="Finished email" tabIndex={-1}>
         <EmailForCustomer
           // Starts again for each choice, so a late answer for an earlier one is ignored.
@@ -111,7 +92,7 @@ export function EmailPreview({ services, template, pictures }: Props) {
   );
 }
 
-const nameAndAddress = (customer: Pick<Customer, 'email' | 'firstName' | 'lastName'>) =>
+export const nameAndAddress = (customer: Pick<Customer, 'email' | 'firstName' | 'lastName'>) =>
   `${fullName(customer)} ${customer.email}`.trim();
 
 interface EmailForCustomerProps {
@@ -171,29 +152,21 @@ function EmailForCustomer({
           </ul>
         </section>
       )}
-      <dl>
-        <dt>From</dt>
-        <dd>
-          <From name={email.senderName} check={check} />
-        </dd>
-        <dt>Subject</dt>
-        <dd>{email.subject}</dd>
-      </dl>
-      <EmailFrame html={withLocalPictures(email)} width={width} />
+      <ShownEmail
+        email={email}
+        from={<From name={email.senderName} check={check} />}
+        width={width}
+      />
     </>
   );
 }
 
 function From({ name, check }: { name: string; check: SendingCheck }) {
-  if (check.status === 'ready') return `${name} <${check.sender.email}>`;
-  const address = check.status === 'not-responding' && check.sender.email;
+  const line = senderLine(name, check);
+  if (check.status === 'ready') return line;
   return (
     <>
-      <p>
-        {check.status === 'none-chosen'
-          ? 'No sending account chosen'
-          : `${name} <${address || 'unknown address'}>`}
-      </p>
+      <p>{line}</p>
       <p>{check.reason}</p>
       <p>{check.nextStep}</p>
       <a href={SETTINGS}>Sending account in Settings</a>
@@ -201,7 +174,8 @@ function From({ name, check }: { name: string; check: SendingCheck }) {
   );
 }
 
-function Explanation({ problem }: { problem: EmailProblem }) {
+/** Says in plain words what prevents an email. */
+export function Explanation({ problem }: { problem: EmailProblem }) {
   switch (problem.kind) {
     case 'incomplete-details':
       return (
