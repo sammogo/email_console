@@ -52,7 +52,6 @@ Points that agents noticed while building, to check before the first real use (E
 | EC-023 | `partsToReplace()` in `src/modules/templates/starter-templates.ts` names the parts such as "[product name]" for the warning. It also needs the pictures, because customers can read their descriptions. |
 | EC-026, EC-038 | `Services.siteAddress` is the address where the panel is open. The job's `SITE_URL` must be the same address, or the preview and the real email have different unsubscribe links. |
 | EC-023, EC-030 | Reuse `EmailPreview` and `MissingParts` from `src/app/` to show an email and what is missing in it. |
-| EC-030 | Always pass `pictures` to `buildEmail()`. Without them the email is sent without pictures and nobody notices. The first of these tickets should make that argument required. |
 | EC-038 | Check an email with pictures in the real Gmail and Outlook, on a phone and a computer. |
 | EC-023, EC-024, EC-034, EC-045 | A draft also stores `audience.linkCodes`, in the order of `customerIds`. An ID belongs to an address, so both together name a customer. |
 | EC-023 | "Review" in `CampaignEditor.tsx` only shows a placeholder. `reviewing` there is never reset, so replace it. |
@@ -72,13 +71,11 @@ Points that agents noticed while building, to check before the first real use (E
 | EC-029 | Google's quota page (read on 2026-12-29) counts recipients, not emails: 100 a day for a free account. It resets 24 hours after the first request, not at midnight. The same page allows 90 minutes a day for all timer runs together, so the timer must not run too often or too long. |
 | EC-029 | Ask `gmail.emailsLeft()` before the first email. It does not depend on the language of Google's messages. An unknown message makes a recipient "uncertain". |
 | EC-043 | `Session` is not in the `AppsScript` type yet, and our SHA-256 helper uses promises. Use `Utilities.computeDigest`. |
-| EC-030 | Google allows 200 KB for the body of an email from a free account. Check that the largest template with its footer stays below this. |
 | EC-038 | Only a real account can prove the exact error messages of Gmail, `tryLock(0)`, and names with accents or emoji in a subject. |
 | EC-028 | Apply waiting requests at the start of `run()` in `src/modules/sending/send-queue.ts`, and check each recipient in `#sendTo()` before "sending" is saved. `saveOutcome()` already accepts `skipped`. `read()` fails for a damaged record on purpose, because it must never mean "not blocked". |
 | EC-029 | `#isOver()` in `send-queue.ts` ends a run. Give back the place in the daily limit after "limit-reached" and "too-late". Two copies of the job share that counter. |
 | EC-032 | `saveOutcome()` in `save-outcome.ts` sets `finished` without looking at the current status. Protect "paused" and "cancelled" there. Old "sending" entries are closed only in running campaigns, so also close those of paused and cancelled ones. |
 | EC-031 | No reason is saved for "failed" and "uncertain", but AC-3 of EC-031 must show one. Save a short code for it in `saveOutcome()`, never Google's text. |
-| EC-030 | Test emails use the same `SendLimit` (`src/modules/sending/send-limit.ts`): `open()` once in a run, then `isReached()`, `start()`, `handOver()`, and `settle()` or `giveBack()`. `run()` opens it only when there is a healthy campaign, so also open it for a waiting test. |
 | EC-032 | Add "paused" and "cancelled" to `src/modules/sending/has-sent-before.ts`. Otherwise a lost `worker/state` could be taken for the very first run, and more emails than the limit could be sent. |
 | EC-035, EC-046 | A backup without `worker/state` makes sending pause for 24 hours once after restoring finished campaigns. That is safe. Tell the owner. |
 | EC-038 | If `worker/state` holds a kind of value the job does not know, every run fails until that record is deleted by hand in the Firebase console. The job itself never writes such a value. |
@@ -87,11 +84,14 @@ Points that agents noticed while building, to check before the first real use (E
 | EC-035, EC-046 | The job compares when `unsubscribeLinks` and `movedAddresses` were saved, to know whom an old link concerns. A restore gives all records new times, so save `unsubscribeLinks` before `movedAddresses`. |
 | EC-038 | `unsubscribes` is searched by `at`. Firestore indexes single fields by itself, but the emulator cannot prove it. Check one run on the real database. |
 | Owner | An unsubscribe blocks every address the link ever had. If a customer was saved with somebody else's address by mistake, and she unsubscribes later, that address is blocked too, because its owner may have received her emails. It cannot be undone. |
-| EC-030 | The rules for pictures and `setPictures()` know only templates and campaigns. Test emails need their own place for pictures. |
-| EC-030 | `SendLimit` needs `account` and also checks that this account is chosen. A test email must follow the same rule. |
 | EC-032 | The campaign's `problem` text is shown only while it is "running". Decide what a paused campaign shows. |
 | EC-033, EC-034, EC-046 | Pictures of a campaign are in `campaigns/{id}/pictures/{1..3}`, with the same fields as those of a template. |
 | EC-038 | Only a real account can prove that `Session.getEffectiveUser().getEmail()` returns the address in a timer run, that it is the address `MailApp` sends from, that `Utilities` gives and accepts bytes from -128 to 127, and that two accounts can write to one project. |
 | EC-038 | "Could not read the address" also appears when the address has characters we refuse. If Gmail does not tell how many emails are left, the account does not appear in Settings. |
 | After the build | A comment in `src/app/ShownCampaign.tsx` lost a space: `"3 waiting",or`. |
 | After the build | A template that repeats a name hundreds of times can pass the limit of 200 KB per email, when the name or its replacement is very long. Such emails end as "failed" for everybody, and are not sent twice. Suggested ticket: refuse them in `buildEmail()` with "This email is too long", so that the preview and the review warn before sending. |
+| EC-045 | A test email in `testEmails/{id}` holds the names and the `customerId` of the previewed customer, and is never deleted. Erase the names there too. A customer who is deleted while her preview is open can still be named in a new test. |
+| EC-035, EC-046 | Decide whether a backup holds `testEmails`. If `worker/state` is missing, earlier tests also make sending pause for 24 hours. |
+| EC-038 | Send one test with pictures and check it in a real inbox. This also proves that the real Firestore deletes the pictures of the test afterwards. |
+| After the build | Two small tests are missing for the limit report in `src/modules/sending/own-account.ts`: exactly two failed reads, and a failed read that takes more than a minute near the end of a run. They were checked only by reading. |
+| After the build | `src/modules/sending/qa-probe.test.ts` is a real test with 300 random runs. A fitting name is `random-reports.test.ts`. |
