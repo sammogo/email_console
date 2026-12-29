@@ -4,25 +4,33 @@ import { ErrorMessage } from './parts.tsx';
 import { useAction } from './use-action.ts';
 
 interface Props<T> {
-  loadPage: () => Promise<T[]>;
-  onMore: (customers: T[]) => void;
+  loadPage: () => Promise<T>;
+  onMore: (page: T) => void;
 }
 
-/** The button directly below a list of customers that has another page. */
+/** A message can be between the list and its button. */
+function listBefore(button: Element): Element | null {
+  let before = button.previousElementSibling;
+  while (before && before.tagName !== 'UL') before = before.previousElementSibling;
+  return before;
+}
+
+/** The button below a list that has another page. Both must be in the same element. */
 export function ShowMore<T>({ loadPage, onMore }: Props<T>) {
   const button = useRef<HTMLButtonElement>(null);
   const { run, busy, error } = useAction(async () => {
     const more = await loadPage();
     // Nothing, when she has gone on to something else.
     const pressed = document.activeElement === button.current ? button.current : null;
-    const list = pressed?.previousElementSibling;
+    const list = pressed && listBefore(pressed);
     const shown = list?.childElementCount ?? 0;
     flushSync(() => onMore(more));
-    if (button.current) return;
-    // After the last page the button is gone, so the focus goes to the first new customer.
-    const firstNew = list?.children[shown];
-    firstNew?.setAttribute('tabindex', '-1');
-    (firstNew as HTMLElement | undefined)?.focus();
+    if (button.current || !list) return;
+    // After the last page the button is gone, so the focus goes to the first new entry. That page
+    // can have none.
+    const place = (list.children[shown] ?? list) as HTMLElement;
+    place.tabIndex = -1;
+    place.focus();
   });
   return (
     <>

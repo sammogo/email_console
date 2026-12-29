@@ -95,6 +95,23 @@ it('EC-021: opens the campaigns, a new one, and each at its own address', async 
   expect(await screen.findByDisplayValue('June')).toBeTruthy();
 });
 
+it('EC-033: opens the history of campaigns at its own address', async () => {
+  open('#/campaigns/history');
+  expect(heading()).toBe('Campaign history');
+  expect(current()).toEqual(['Campaigns']);
+  expect(await screen.findByText(/^No campaigns have been sent yet/)).toBeTruthy();
+});
+
+it('EC-037 AC-7: moves the focus to the heading of the history, and of the page after it', async () => {
+  open('#/campaigns');
+  (await screen.findByRole('link', { name: 'Campaign history' })).focus();
+  goTo('#/campaigns/history');
+  expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Campaign history' }));
+  (await screen.findByRole('link', { name: 'Back to Campaigns' })).focus();
+  goTo('#/campaigns');
+  expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Campaigns' }));
+});
+
 it.each([
   '#/campaigns/',
   '#/campaigns/may',

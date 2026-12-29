@@ -1,4 +1,5 @@
 /** Saves what became of a recipient, exactly once and always together with the campaign's counts. */
+import type { Clock } from '../../shared/clock.ts';
 import { remaining, type CampaignCounts } from '../campaigns/counts.ts';
 import { readCounted, type CountedCampaign, type HeldRecord } from './job-campaign.ts';
 import type { JobDatabase, RecordChange } from './job-database.ts';
@@ -23,10 +24,11 @@ export const SAVE_TRIES = 10;
  *
  * The step that saves the last outcome also finishes the campaign, even when it was just paused. So a
  * campaign is finished exactly when nobody is "waiting" or "sending", also when two runs end at the
- * same moment. The one exception is a cancelled campaign, which stays cancelled.
+ * same moment. The one exception is a cancelled campaign, which stays cancelled. `finishedAt` is saved
+ * only in that same step, so a campaign has it exactly once.
  */
 export function saveOutcome(
-  database: JobDatabase,
+  { database, clock }: { database: JobDatabase; clock: Clock },
   campaign: CountedCampaign,
   recipient: HeldRecord,
   outcome: Outcome,
@@ -36,7 +38,8 @@ export function saveOutcome(
     try {
       if (tries > 0 && !isUnchanged(database, campaign, recipient)) return;
       const counts = countWith(campaign.counts, outcome);
-      const result = database.save(changesFor(campaign, recipient, outcome, counts));
+      const changes = changesFor(campaign, recipient, outcome, counts, clock.now());
+      const result = database.save(changes);
       if (result.status === 'saved') {
         campaign.counts = counts;
         // There is no second time when only the recipient was saved.
@@ -59,11 +62,13 @@ function changesFor(
   recipient: HeldRecord,
   outcome: Outcome,
   counts: CampaignCounts,
+  now: Date,
 ): RecordChange[] {
   const change = { path: recipient.path, updateTime: recipient.updateTime, data: { ...outcome } };
   if (outcome.status === 'waiting') return [change];
   const isFinished = remaining(counts) === 0 && status !== 'cancelled';
-  const data = { counts: { ...counts }, ...(isFinished && { status: 'finished' }) };
+  const finish = { status: 'finished', finishedAt: now };
+  const data = { counts: { ...counts }, ...(isFinished && finish) };
   return [change, { path, updateTime, data }];
 }
 

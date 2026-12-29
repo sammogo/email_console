@@ -276,7 +276,7 @@ class QueueRun {
   #closeOld(campaign: JobCampaign): true {
     for (const recipient of this.#find(`${campaign.path}/recipients`, 'sending', BATCH)) {
       if (this.#isOld(recipient)) {
-        saveOutcome(this.#services.database, campaign, recipient, STOPPED);
+        saveOutcome(this.#services, campaign, recipient, STOPPED);
       }
     }
     return true;
@@ -292,7 +292,7 @@ class QueueRun {
       if (!this.#isOld(recipient)) return;
       const [campaign] = database.read([campaignOf(started.path)]);
       if (!campaign) throw new JobError('damaged-campaign');
-      saveOutcome(database, readCounted(campaign), recipient, STOPPED);
+      saveOutcome(this.#services, readCounted(campaign), recipient, STOPPED);
     }
     this.#limit.forget(started);
   }
@@ -337,7 +337,8 @@ class QueueRun {
     const built =
       person && buildEmail({ template, details, siteAddress, customer: person.customer, pictures });
     if (built?.status !== 'built') {
-      saveOutcome(database, campaign, recipient, { status: 'failed', reason: 'cannot-be-built' });
+      const outcome: Outcome = { status: 'failed', reason: 'cannot-be-built' };
+      saveOutcome(this.#services, campaign, recipient, outcome);
       return true;
     }
     const { attempts, customer } = person!;
@@ -352,7 +353,8 @@ class QueueRun {
     // It is unclear whether she may get it, so she keeps waiting.
     if (!isLooked) return false;
     if (this.#requests.concerns(recipient.path.split('/').at(-1)!)) {
-      saveOutcome(database, campaign, recipient, { status: 'skipped', reason: 'unsubscribed' });
+      const outcome: Outcome = { status: 'skipped', reason: 'unsubscribed' };
+      saveOutcome(this.#services, campaign, recipient, outcome);
       return true;
     }
     const check = this.#attempt(() => checkBeforeEmail(this.#services, recipient, customer));
@@ -361,7 +363,8 @@ class QueueRun {
     // She keeps waiting.
     if (!check || check.status === 'not-chosen' || check.status === 'not-running') return false;
     if (check.status === 'blocked') {
-      saveOutcome(database, campaign, recipient, { status: 'skipped', reason: check.reason });
+      const outcome: Outcome = { status: 'skipped', reason: check.reason };
+      saveOutcome(this.#services, campaign, recipient, outcome);
       return true;
     }
     // The check allows nobody without an own account.
@@ -379,7 +382,7 @@ class QueueRun {
       return !isStopped;
     };
     return this.#handOver({ email: built.email, attempts, sendingAt, mayLeave }, (outcome) => {
-      saveOutcome(database, campaign, sending, outcome);
+      saveOutcome(this.#services, campaign, sending, outcome);
       this.#limit.forget(recipient);
     });
   }

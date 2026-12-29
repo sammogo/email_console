@@ -42,6 +42,49 @@ it('EC-037 AC-7: moves the focus to the first new name when the button disappear
   expect(focused()).toBe(screen.getByText('Bea'));
 });
 
+/** A list with a message below it, or only the message. Its next page is the last one. */
+function WithMessage({ hasList, more }: { hasList: boolean; more: string[] }) {
+  const [names, setNames] = useState(['Ana']);
+  const [isLast, setIsLast] = useState(false);
+  const onMore = (found: string[]) => {
+    setNames([...names, ...found]);
+    setIsLast(true);
+  };
+  return (
+    <>
+      {hasList && (
+        <ul>
+          {names.map((name) => (
+            <li key={name}>{name}</li>
+          ))}
+        </ul>
+      )}
+      <p>Some cannot be shown.</p>
+      {!isLast && <ShowMore loadPage={() => Promise.resolve(more)} onMore={onMore} />}
+    </>
+  );
+}
+
+it('EC-037 AC-7: finds the first new name also with a message between the list and the button', async () => {
+  render(<WithMessage hasList more={['Bea', 'Mia']} />);
+  await userEvent.click(button());
+  expect(focused()).toBe(screen.getByText('Bea'));
+});
+
+it('EC-037 AC-7: moves the focus to the list when the last page has nothing new', async () => {
+  render(<WithMessage hasList more={[]} />);
+  await userEvent.click(button());
+  expect(screen.queryByRole('button')).toBeNull();
+  expect(focused()).toBe(screen.getByRole('list'));
+});
+
+it('EC-037 AC-7: leaves the focus to the app when there is no list', async () => {
+  render(<WithMessage hasList={false} more={[]} />);
+  await userEvent.click(button());
+  expect(screen.queryByRole('button')).toBeNull();
+  expect(focused()).toBe(document.body);
+});
+
 it('EC-037 AC-7: keeps the focus on the button while there are more pages', async () => {
   render(<Names total={9} loadPage={() => Promise.resolve(['Bea'])} />);
   await userEvent.click(button());

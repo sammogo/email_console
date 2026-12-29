@@ -389,7 +389,7 @@ test('EC-021 AC-6: a draft is deleted only after confirming, and stays deleted',
   await expect(rows(page).getByRole('link')).toHaveText(['Autumn saleDraft']);
   expect((await stored()).map(({ name }) => name)).toEqual(['Autumn sale']);
   await page.goto(`/${EDIT}`);
-  await expect(page.getByText('This campaign draft does not exist.')).toBeVisible();
+  await expect(page.getByText('This campaign does not exist.')).toBeVisible();
 });
 
 test('EC-021: Back, a link and a reload ask before changes are lost, but not after saving', async ({

@@ -41,6 +41,9 @@ function CampaignList({ store, loaded }: { store: Store; loaded: Campaign[] }) {
       <p>
         <a href="#/campaigns/new">New campaign</a>
       </p>
+      <p>
+        <a href="#/campaigns/history">Campaign history</a>
+      </p>
       {campaigns.length === 0 ? (
         <EmptyState>
           There are no campaigns yet. Create the first one with the link above.

@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, renderHook, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeAccess } from '../adapters/fakes/fake-access.ts';
+import { fakeError } from '../adapters/fakes/fake-error.ts';
 import { fakeServices } from '../adapters/fakes/fake-services.ts';
 import { controlCampaign } from '../modules/campaigns/control.ts';
 import { newCounts } from '../modules/campaigns/counts.ts';
@@ -256,8 +257,7 @@ describe('EC-037 AC-7: in the app', () => {
 
   describe('on the page of a campaign', () => {
     const ID = 'a'.repeat(32);
-    const openCampaign = async () => {
-      const services = setUp();
+    const openCampaign = async (services = setUp(), pictureCount = 0) => {
       const { campaigns, clock } = services;
       await createDraft(services, { id: ID, createdBy: OWNER }, EMPTY_DRAFT);
       await campaigns.startAttempt(ID, 'a', () => true);
@@ -265,7 +265,7 @@ describe('EC-037 AC-7: in the app', () => {
         template: { ...EMPTY_TEMPLATE, updatedAt: clock.now() },
         details: { name: 'Example Shop', address: '', email: '', phone: '' },
         counts: newCounts(10),
-        pictureCount: 0,
+        pictureCount,
         confirmedBy: OWNER,
       });
       await open(`#/campaigns/${ID}`, services);
@@ -286,6 +286,18 @@ describe('EC-037 AC-7: in the app', () => {
       await wait();
       expect(screen.queryByRole('dialog')).toBeNull();
       expect(focused()).toBe(controls());
+    });
+
+    it('stays at the sent email when its pictures are read again', async () => {
+      const services = setUp();
+      const read = vi.spyOn(services.campaigns, 'getPictures');
+      read.mockRejectedValueOnce(fakeError('unavailable'));
+      await openCampaign(services, 1);
+      await pressWithKeyboard('Try again');
+      await wait();
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(screen.getByRole('group', { name: 'Show the email as on a' })).toBeTruthy();
+      expect(focused()).toBe(screen.getByRole('heading', { name: 'Email' }));
     });
 
     it('stays near when another device cancels while the question is open', async () => {
