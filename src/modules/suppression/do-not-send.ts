@@ -15,6 +15,8 @@ export type Entry = Suppression | 'damaged' | undefined;
 export interface SuppressionStore {
   /** Throws when the entry could not be read. Never treat that as "no entry". */
   get(customerId: string): Promise<Entry>;
+  /** Reads all entries at once, by customer ID. Throws when they could not be read. */
+  list(): Promise<ReadonlyMap<string, Entry>>;
   /**
    * Reads, changes and saves an entry in one step, and returns the result. `change` can run again
    * when another device saves meanwhile. Returning the same entry saves nothing, and returning

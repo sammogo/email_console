@@ -7,6 +7,7 @@ import { FakeClock } from './fake-clock.ts';
 import { FakeCustomers } from './fake-customers.ts';
 import { FakeDailyLimit } from './fake-daily-limit.ts';
 import { FakeGroups } from './fake-groups.ts';
+import { FakePictures } from './fake-pictures.ts';
 import { FakeSenders } from './fake-senders.ts';
 import { FakeSuppressions } from './fake-suppressions.ts';
 import { FakeTemplates } from './fake-templates.ts';
@@ -26,6 +27,7 @@ export function fakeServices(access = new FakeAccess(['owner@example.com'])) {
     senders: new FakeSenders(),
     suppressions,
     templates: new FakeTemplates(),
+    pictures: new FakePictures(),
     clock: new FakeClock(),
     sha256: (text: string) => Promise.resolve(createHash('sha256').update(text).digest('hex')),
     randomBytes: (count: number) => {

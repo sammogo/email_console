@@ -68,8 +68,8 @@ it('EC-016 AC-2: makes one copy when it is repeated after a lost reply', async (
   const services = await open('Spring');
   const { templates } = services;
   const realAdd = templates.add.bind(templates);
-  vi.spyOn(templates, 'add').mockImplementationOnce(async (template) => {
-    await realAdd(template);
+  vi.spyOn(templates, 'add').mockImplementationOnce(async (...content) => {
+    await realAdd(...content);
     throw fakeError('unavailable');
   });
   await press('Copy Spring');
@@ -118,6 +118,23 @@ it('EC-016 AC-3: keeps the template when deleting fails, without an older messag
   await confirm('Delete');
   expect(alert()).toContain('internet connection');
   expect(rows()).toHaveLength(1);
+});
+
+it('EC-040: the list shows a template with pictures without reading them', async () => {
+  const services = fakeServices();
+  await createTemplate(services, 'one', { ...content, name: 'Spring' }, [
+    {
+      data: new Uint8Array([1]),
+      type: 'image/jpeg',
+      width: 10,
+      height: 10,
+      alt: 'A rose',
+      position: 'above',
+    },
+  ]);
+  render(<TemplatesPage services={services} />);
+  await screen.findByRole('link', { name: /Spring/ });
+  expect([services.templates.reads, services.templates.pictureReads]).toEqual([1, 0]);
 });
 
 it('can try again when the templates could not be read', async () => {

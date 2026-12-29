@@ -1,4 +1,5 @@
 import {
+  GROUPS_PER_READ,
   searchText,
   type Customer,
   type CustomerStore,
@@ -88,6 +89,31 @@ export class FakeCustomers implements CustomerStore, ImportStore {
     await this.#connect();
     this.reads += 1;
     return this.#customers.get(id);
+  }
+
+  getMany(ids: string[]): Promise<Customer[]> {
+    return this.#readAll(({ id }) => ids.includes(id));
+  }
+
+  listAll(): Promise<Customer[]> {
+    return this.#readAll(() => true);
+  }
+
+  listInGroups(groupIds: string[]): Promise<Customer[]> {
+    if (groupIds.length === 0 || groupIds.length > GROUPS_PER_READ) {
+      return Promise.reject(fakeError('invalid-argument', 'Wrong number of groups.'));
+    }
+    return this.#readAll((customer) => groupIds.some((id) => customer.groupIds?.includes(id)));
+  }
+
+  /** Sorted by ID, as in the database. */
+  async #readAll(matches: (customer: Customer) => boolean): Promise<Customer[]> {
+    await this.#connect();
+    const found = [...this.#customers.values()]
+      .filter(matches)
+      .sort((a, b) => a.id.localeCompare(b.id));
+    this.reads += found.length;
+    return found;
   }
 
   async count(): Promise<number> {

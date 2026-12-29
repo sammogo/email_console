@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { fakeServices } from '../../adapters/fakes/fake-services.ts';
+import type { TemplatePicture } from './pictures.ts';
 import {
   changeTemplate,
   checkTemplate,
@@ -21,6 +22,20 @@ const spring: TemplateContent = {
   fallbacks: { firstName: 'there', lastName: '', fullName: 'friend' },
 };
 const NOW = new Date('2026-01-05T09:00:00.000Z');
+const rose: TemplatePicture = {
+  data: new Uint8Array([1]),
+  type: 'image/jpeg',
+  width: 1000,
+  height: 750,
+  alt: 'A rose',
+  position: 'above',
+};
+const tulips: TemplatePicture = {
+  ...rose,
+  data: new Uint8Array([2]),
+  alt: 'Red tulips',
+  position: 'below',
+};
 
 describe('EC-016 AC-5: checking a template', () => {
   it('finds nothing wrong in a complete template, or without a heading and button', () => {
@@ -167,7 +182,7 @@ describe('EC-016: saving', () => {
     });
     expect(await services.templates.list()).toEqual([]);
     await createTemplate(services, 'one', spring);
-    expect(await changeTemplate(services, 'one', nameless)).toEqual({
+    expect(await changeTemplate(services, 'one', nameless, [])).toEqual({
       status: 'refused',
       problems,
     });
@@ -214,9 +229,9 @@ describe('EC-016: saving', () => {
     const services = fakeServices();
     await createTemplate(services, 'one', spring);
     services.clock.advanceMinutes(1);
-    await changeTemplate(services, 'one', { ...spring, subject: 'First device' });
+    await changeTemplate(services, 'one', { ...spring, subject: 'First device' }, []);
     services.clock.advanceMinutes(1);
-    await changeTemplate(services, 'one', { ...spring, text: 'Second device' });
+    await changeTemplate(services, 'one', { ...spring, text: 'Second device' }, []);
     expect(await services.templates.get('one')).toEqual({
       ...spring,
       id: 'one',
@@ -229,7 +244,7 @@ describe('EC-016: saving', () => {
     const services = fakeServices();
     await createTemplate(services, 'one', spring);
     await services.templates.remove('one');
-    expect(await changeTemplate(services, 'one', spring)).toEqual({ status: 'missing' });
+    expect(await changeTemplate(services, 'one', spring, [rose])).toEqual({ status: 'missing' });
     expect(await services.templates.list()).toEqual([]);
   });
 });
@@ -247,7 +262,7 @@ describe('EC-016 AC-2: copying', () => {
       name: 'Spring news (copy)',
       updatedAt: new Date('2026-01-05T09:01:00.000Z'),
     });
-    await changeTemplate(services, 'two', { ...spring, name: copy!.name, text: 'Changed' });
+    await changeTemplate(services, 'two', { ...spring, name: copy!.name, text: 'Changed' }, []);
     expect(await services.templates.get('one')).toEqual(original);
   });
 
@@ -300,5 +315,75 @@ it('the fake store counts reads, and refuses everything without a connection', a
   await expect(templates.list()).rejects.toMatchObject(offline);
   await expect(templates.remove('one')).rejects.toMatchObject(offline);
   await expect(createTemplate(services, 'one', spring)).rejects.toMatchObject(offline);
-  await expect(changeTemplate(services, 'one', spring)).rejects.toMatchObject(offline);
+  await expect(changeTemplate(services, 'one', spring, [])).rejects.toMatchObject(offline);
+});
+
+describe('EC-040: the pictures of a template', () => {
+  const start = async (...pictures: TemplatePicture[]) => {
+    const services = fakeServices();
+    await createTemplate(services, 'one', spring, pictures);
+    return services;
+  };
+  const pictures = async ({ templates }: ReturnType<typeof fakeServices>, id = 'one') =>
+    (await templates.getWithPictures(id))?.pictures;
+
+  it('AC-1: saves them in their order, with a description of one line', async () => {
+    const services = await start(tulips, { ...rose, alt: ' A\nrose ' });
+    expect(await pictures(services)).toEqual([tulips, rose]);
+  });
+
+  it('AC-4: refuses pictures without a good description, and saves nothing', async () => {
+    const services = await start(rose);
+    const wrong = [{ ...rose, alt: ' ' }, tulips, { ...rose, alt: 'a'.repeat(201) }];
+    const problems = [
+      { kind: 'no-description', picture: 1 },
+      { kind: 'long-description', picture: 3 },
+    ];
+    const changed = { ...spring, text: 'Changed' };
+    const result = { status: 'refused', problems };
+    expect(await changeTemplate(services, 'one', changed, wrong)).toEqual(result);
+    expect(await services.templates.getWithPictures('one')).toMatchObject({
+      template: spring,
+      pictures: [rose],
+    });
+  });
+
+  it('AC-5: a copy has its own pictures, also after the original was deleted', async () => {
+    const services = await start(rose, tulips);
+    await copyTemplate(services, 'one', 'two');
+    await copyTemplate(services, 'one', 'two');
+    await services.templates.remove('one');
+    expect(await pictures(services, 'two')).toEqual([rose, tulips]);
+    expect(await services.templates.list()).toHaveLength(1);
+  });
+
+  it('AC-6: a removed picture is deleted by the save, and all of them with the template', async () => {
+    const services = await start(rose, tulips);
+    await changeTemplate(services, 'one', spring, [tulips]);
+    expect(await pictures(services)).toEqual([tulips]);
+    await services.templates.remove('one');
+    expect(await pictures(services)).toBeUndefined();
+    await createTemplate(services, 'one', spring);
+    expect(await pictures(services)).toEqual([]);
+  });
+
+  it('a failed save changes neither the text nor the pictures', async () => {
+    const services = await start(rose);
+    services.templates.offline = true;
+    const save = changeTemplate(services, 'one', { ...spring, text: 'Changed' }, [tulips]);
+    await expect(save).rejects.toMatchObject({ code: 'unavailable' });
+    services.templates.offline = false;
+    expect(await services.templates.getWithPictures('one')).toMatchObject({
+      template: spring,
+      pictures: [rose],
+    });
+  });
+
+  it('the list reads no pictures', async () => {
+    const services = await start(rose, tulips);
+    await services.templates.list();
+    expect([services.templates.reads, services.templates.pictureReads]).toEqual([1, 0]);
+    await pictures(services);
+    expect(services.templates.pictureReads).toBe(2);
+  });
 });

@@ -8,6 +8,13 @@ import {
   type Fallbacks,
   type FieldMistake,
 } from './name-fields.ts';
+import {
+  cleanDescription,
+  descriptionProblem,
+  type DescriptionProblem,
+  type PictureOpener,
+  type TemplatePicture,
+} from './pictures.ts';
 
 /** What the owner writes. Everything is plain text, and only `text` can have several lines. */
 export interface TemplateContent {
@@ -29,20 +36,33 @@ export interface Template extends TemplateContent {
   updatedAt: Date;
 }
 
+export interface TemplateWithPictures {
+  template: Template;
+  /** In their order. */
+  pictures: TemplatePicture[];
+}
+
+/** Every change happens in one step, so a template and its pictures always belong together. */
 export interface TemplateStore {
-  /** Doing this again with the same ID does not make a second template. */
-  add(template: Template): Promise<void>;
+  /** Doing this again with the same ID does not make a second template or more pictures. */
+  add(template: Template, pictures: TemplatePicture[]): Promise<void>;
+  /** Does not read the pictures. */
   get(id: string): Promise<Template | undefined>;
-  /** Reads all templates, in any order. */
+  getWithPictures(id: string): Promise<TemplateWithPictures | undefined>;
+  /** Reads all templates, in any order, without their pictures. */
   list(): Promise<Template[]>;
-  /** The last save wins. Returns false, and saves nothing, when the template is gone. */
-  replace(template: Template): Promise<boolean>;
-  /** Does nothing when the template is already gone. */
+  /**
+   * The last save wins. Pictures that are not in the list are deleted. Returns false, and saves
+   * nothing, when the template is gone.
+   */
+  replace(template: Template, pictures: TemplatePicture[]): Promise<boolean>;
+  /** Also deletes the pictures. Does nothing when the template is already gone. */
   remove(id: string): Promise<void>;
 }
 
 export interface TemplateServices {
   templates: TemplateStore;
+  pictures: PictureOpener;
   clock: Clock;
   randomBytes: RandomBytes;
 }
@@ -55,6 +75,8 @@ export type TemplateProblem =
   | { kind: 'too-long'; place: TemplatePlace; limit: number }
   | (FieldMistake & { place: TemplatePlace })
   | { kind: 'field-in-fallback'; place: TemplatePlace }
+  /** The first picture has the number 1. */
+  | { kind: DescriptionProblem; picture: number }
   | { kind: 'no-button-address' | 'no-button-label' | 'invalid-address' };
 
 export type SaveTemplateResult =
@@ -150,13 +172,22 @@ async function save(
   clock: Clock,
   id: string,
   typed: TemplateContent,
-  store: (template: Template) => Promise<boolean>,
+  pictures: TemplatePicture[],
+  store: (template: Template, pictures: TemplatePicture[]) => Promise<boolean>,
 ): Promise<SaveTemplateResult> {
-  const problems = checkTemplate(typed);
+  const problems = [...checkTemplate(typed), ...checkDescriptions(pictures)];
   if (problems.length > 0) return { status: 'refused', problems };
   const template = { ...clean(typed), id, updatedAt: clock.now() };
-  return (await store(template)) ? { status: 'saved', template } : { status: 'missing' };
+  const described = pictures.map((picture) => ({ ...picture, alt: cleanDescription(picture.alt) }));
+  return (await store(template, described)) ? { status: 'saved', template } : { status: 'missing' };
 }
+
+/** She can change a description after adding the picture. */
+const checkDescriptions = (pictures: TemplatePicture[]): TemplateProblem[] =>
+  pictures.flatMap(({ alt }, index) => {
+    const kind = descriptionProblem(alt);
+    return kind ? [{ kind, picture: index + 1 }] : [];
+  });
 
 type SaveServices = Pick<TemplateServices, 'templates' | 'clock'>;
 
@@ -164,37 +195,40 @@ export const createTemplate = (
   { templates, clock }: SaveServices,
   id: string,
   typed: TemplateContent,
+  pictures: TemplatePicture[] = [],
 ): Promise<SaveTemplateResult> =>
-  save(clock, id, typed, async (template) => {
-    await templates.add(template);
+  save(clock, id, typed, pictures, async (...content) => {
+    await templates.add(...content);
     return true;
   });
 
+/** Saved pictures that are not in `pictures` are deleted. */
 export const changeTemplate = (
   { templates, clock }: SaveServices,
   id: string,
   typed: TemplateContent,
-): Promise<SaveTemplateResult> => save(clock, id, typed, (template) => templates.replace(template));
+  pictures: TemplatePicture[],
+): Promise<SaveTemplateResult> =>
+  save(clock, id, typed, pictures, (...content) => templates.replace(...content));
 
 /**
- * Saves a copy and returns it, or nothing when the template is gone. Use the same `copyId` when
- * trying again, so that there is only one copy.
+ * Saves a copy with its own pictures and returns it, or nothing when the template is gone. Use the
+ * same `copyId` when trying again, so that there is only one copy.
  */
 export async function copyTemplate(
   { templates, clock }: SaveServices,
   id: string,
   copyId: string,
 ): Promise<Template | undefined> {
-  const all = await templates.list();
-  const original = all.find((template) => template.id === id);
+  const original = await templates.getWithPictures(id);
   if (!original) return undefined;
-  const others = all.filter((template) => template.id !== copyId);
+  const others = (await templates.list()).filter((template) => template.id !== copyId);
   const name = copyName(
-    original.name,
+    original.template.name,
     others.map((template) => template.name),
   );
-  const copy = { ...original, id: copyId, name, updatedAt: clock.now() };
-  await templates.add(copy);
+  const copy = { ...original.template, id: copyId, name, updatedAt: clock.now() };
+  await templates.add(copy, original.pictures);
   return copy;
 }
 

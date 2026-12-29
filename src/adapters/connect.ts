@@ -9,6 +9,7 @@ import type { DailyLimitServices } from '../modules/sending/daily-limit.ts';
 import type { SenderServices } from '../modules/sending/sending-account.ts';
 import type { SuppressionServices } from '../modules/suppression/do-not-send.ts';
 import type { TemplateServices } from '../modules/templates/templates.ts';
+import { browserPictures } from './browser-pictures.ts';
 import { connectHosted } from './connect-hosted.ts';
 import { FirebaseAccess } from './firebase-access.ts';
 import { FirebaseBusiness } from './firebase-business.ts';
@@ -54,6 +55,7 @@ export async function connect(): Promise<Services> {
     senders: new FirebaseSenders(connection.firestore),
     suppressions: new FirebaseSuppressions(connection.firestore),
     templates: new FirebaseTemplates(connection.firestore),
+    pictures: browserPictures,
     clock: systemClock,
     sha256,
     randomBytes,

@@ -40,6 +40,7 @@ import {
   type SavedItem,
 } from '../modules/contacts/import-customers.ts';
 import { carryOver, type CustomerKey, type Entry } from '../modules/suppression/do-not-send.ts';
+import { inSteps } from '../shared/in-steps.ts';
 import { toEntry } from './firebase-suppressions.ts';
 import { saveTogether } from './firebase-transaction.ts';
 
@@ -47,6 +48,8 @@ import { saveTogether } from './firebase-transaction.ts';
 const SEARCHED = { firstName: 'firstNameLower', lastName: 'lastNameLower', email: 'email' };
 /** Comes after every other character. */
 const LAST_CHARACTER = '\u{10ffff}';
+/** Firestore allows no more values in one "in" query. */
+const IDS_PER_QUERY = 30;
 
 /**
  * `customers/{id}` holds a customer, and `unsubscribeLinks/{code}` the IDs of all addresses she has
@@ -129,6 +132,33 @@ export class FirebaseCustomers implements CustomerStore, ImportStore {
   async get(id: string): Promise<Customer | undefined> {
     const entry = await getDocFromServer(doc(this.#database, 'customers', id));
     return entry.exists() ? toCustomer(entry) : undefined;
+  }
+
+  async getMany(ids: string[]): Promise<Customer[]> {
+    const found: Customer[] = [];
+    // Reading each of them alone would cost twice as many reads, because the rules also read the
+    // approved address for every request. The steps run one after another, so that the order of the
+    // result is the order of reading.
+    for (const step of inSteps([...new Set(ids)], IDS_PER_QUERY)) {
+      const matches = query(
+        collection(this.#database, 'customers'),
+        where(documentId(), 'in', step),
+      );
+      found.push(...(await getDocsFromServer(matches)).docs.map(toCustomer));
+    }
+    return found;
+  }
+
+  async listAll(): Promise<Customer[]> {
+    return (await getDocsFromServer(collection(this.#database, 'customers'))).docs.map(toCustomer);
+  }
+
+  async listInGroups(groupIds: string[]): Promise<Customer[]> {
+    const members = query(
+      collection(this.#database, 'customers'),
+      where('groupIds', 'array-contains-any', groupIds),
+    );
+    return (await getDocsFromServer(members)).docs.map(toCustomer);
   }
 
   async count(): Promise<number> {
