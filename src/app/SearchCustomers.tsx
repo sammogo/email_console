@@ -1,19 +1,23 @@
 import { useRef, useState, type ReactNode } from 'react';
-import { findCustomers, type CustomerStore, type Found } from '../modules/contacts/customers.ts';
-import { CustomerList } from './CustomerList.tsx';
+import {
+  findCustomers,
+  type Customer,
+  type CustomerStore,
+  type Found,
+} from '../modules/contacts/customers.ts';
 import { ErrorMessage } from './parts.tsx';
 import { useAction } from './use-action.ts';
-import type { Selection } from './use-selection.ts';
 
 interface Props {
   store: CustomerStore;
-  selection: Selection;
+  /** Shows the customers that were found, of which there is at least one. */
+  list: (customers: Customer[]) => ReactNode;
   /** The normal list, shown while there is no search. */
-  children: ReactNode;
+  children?: ReactNode;
 }
 
 /** Searches when the form is sent and not at every letter, because each search reads customers. */
-export function SearchCustomers({ store, selection, children }: Props) {
+export function SearchCustomers({ store, list, children }: Props) {
   const [typed, setTyped] = useState('');
   const [found, setFound] = useState<Found>();
   const input = useRef<HTMLInputElement>(null);
@@ -62,9 +66,7 @@ export function SearchCustomers({ store, selection, children }: Props) {
       {found ? (
         <>
           <p role="status">{summary(found)}</p>
-          {found.customers.length > 0 && (
-            <CustomerList customers={found.customers} selection={selection} />
-          )}
+          {found.customers.length > 0 && list(found.customers)}
         </>
       ) : (
         children

@@ -33,5 +33,6 @@ export function fakeServices(access = new FakeAccess(['owner@example.com'])) {
       // A byte starts again after 255, so the first one keeps later calls apart.
       return new Uint8Array(count).fill(calls).fill(calls ^ (calls >> 8), 0, 1);
     },
+    siteAddress: 'https://shop.example.com',
   } satisfies Services;
 }

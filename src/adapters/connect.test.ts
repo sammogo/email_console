@@ -37,6 +37,20 @@ beforeEach(() => {
   vi.clearAllMocks();
   fetchMock.mockReset();
   vi.stubGlobal('fetch', fetchMock);
+  openAt('http://127.0.0.1:4173');
+});
+
+const openAt = (origin: string) => vi.stubGlobal('window', { location: { origin } });
+
+it.each([
+  ['https://shop.example.com', 'https://shop.example.com'],
+  ['http://127.0.0.1:4173', 'http://127.0.0.1:4173'],
+  ['http://localhost:5173', 'http://127.0.0.1:5173'],
+  ['http://localhost', 'http://127.0.0.1'],
+  ['http://localhost.example.com', 'http://localhost.example.com'],
+])('EC-018: a panel at %s has the site address %s', async (origin, expected) => {
+  openAt(origin);
+  expect((await connect()).siteAddress).toBe(expected);
 });
 
 describe('AC-6: the hosted site', () => {

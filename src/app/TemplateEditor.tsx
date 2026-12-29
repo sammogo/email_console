@@ -10,16 +10,20 @@ import {
   type TemplateProblem,
   type TemplateServices,
 } from '../modules/templates/templates.ts';
+import type { PreviewServices } from './EmailPreview.tsx';
 import { useUnsavedChanges } from './leaving.ts';
 import { ErrorMessage } from './parts.tsx';
+import { PreviewDialog } from './PreviewDialog.tsx';
 import { TemplatePictures } from './TemplatePictures.tsx';
 import { TemplateProblems } from './TemplateProblems.tsx';
 import { useAction } from './use-action.ts';
 import { useIsOpen } from './use-is-open.ts';
 import { usePictures } from './use-pictures.ts';
 
+export type EditorServices = TemplateServices & PreviewServices;
+
 interface Props {
-  services: TemplateServices;
+  services: EditorServices;
   /** The saved template to change. Without it, saving makes a new template. */
   id?: string;
   /** What the fields hold at first. */
@@ -54,6 +58,7 @@ export function TemplateEditor({
   const pictures = usePictures(services.pictures, startPictures);
   const [problems, setProblems] = useState<TemplateProblem[]>([]);
   const [finished, setFinished] = useState(false);
+  const [previewing, setPreviewing] = useState(false);
   const textBox = useRef<HTMLTextAreaElement>(null);
   const isOpen = useIsOpen();
   /** Another device deleted the template, so its text is only here. */
@@ -100,98 +105,107 @@ export function TemplateEditor({
   };
 
   return (
-    <form
-      // The browser's own check has other messages.
-      noValidate
-      autoComplete="off"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (pictures.isReadyToSave()) void run();
-      }}
-    >
-      <label className="field">
-        Template name
-        <input type="text" {...field('name')} />
-      </label>
-      <label className="field">
-        Subject
-        <input type="text" {...field('subject')} />
-      </label>
-      <label className="field">
-        Heading (optional)
-        <input type="text" {...field('heading')} />
-      </label>
-      <label className="field">
-        Text
-        <textarea ref={textBox} rows={12} {...field('text')} />
-      </label>
-      <p>A blank line starts a new paragraph.</p>
-      <div role="group" aria-label="Insert a name in the text">
-        <p>Insert the customer&apos;s name in the text:</p>
-        <div className="buttons">
-          {NAMES.map(({ name, button }) => (
-            <button
-              key={name}
-              type="button"
-              aria-disabled={busy}
-              onClick={() => insert(`{{${name}}}`)}
-            >
-              {button}
-            </button>
-          ))}
+    <>
+      <form
+        // The browser's own check has other messages.
+        noValidate
+        autoComplete="off"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (pictures.isReadyToSave()) void run();
+        }}
+      >
+        <label className="field">
+          Template name
+          <input type="text" {...field('name')} />
+        </label>
+        <label className="field">
+          Subject
+          <input type="text" {...field('subject')} />
+        </label>
+        <label className="field">
+          Heading (optional)
+          <input type="text" {...field('heading')} />
+        </label>
+        <label className="field">
+          Text
+          <textarea ref={textBox} rows={12} {...field('text')} />
+        </label>
+        <p>A blank line starts a new paragraph.</p>
+        <div role="group" aria-label="Insert a name in the text">
+          <p>Insert the customer&apos;s name in the text:</p>
+          <div className="buttons">
+            {NAMES.map(({ name, button }) => (
+              <button
+                key={name}
+                type="button"
+                aria-disabled={busy}
+                onClick={() => insert(`{{${name}}}`)}
+              >
+                {button}
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
-      <fieldset>
-        <legend>When a name is missing</legend>
-        <p>These words are used instead. They can be empty.</p>
-        {NAMES.map(({ name, fallback }) => (
-          <label key={name} className="field">
-            {fallback}
-            <input
-              type="text"
-              value={typed.fallbacks[name]}
-              readOnly={busy}
-              onChange={(event) =>
-                type({ fallbacks: { ...typed.fallbacks, [name]: event.target.value } })
-              }
-            />
+        <fieldset>
+          <legend>When a name is missing</legend>
+          <p>These words are used instead. They can be empty.</p>
+          {NAMES.map(({ name, fallback }) => (
+            <label key={name} className="field">
+              {fallback}
+              <input
+                type="text"
+                value={typed.fallbacks[name]}
+                readOnly={busy}
+                onChange={(event) =>
+                  type({ fallbacks: { ...typed.fallbacks, [name]: event.target.value } })
+                }
+              />
+            </label>
+          ))}
+        </fieldset>
+        <fieldset>
+          <legend>Button</legend>
+          <p>Leave both empty for an email without a button.</p>
+          <label className="field">
+            Button label (optional)
+            <input type="text" {...field('buttonLabel')} />
           </label>
-        ))}
-      </fieldset>
-      <fieldset>
-        <legend>Button</legend>
-        <p>Leave both empty for an email without a button.</p>
-        <label className="field">
-          Button label (optional)
-          <input type="text" {...field('buttonLabel')} />
-        </label>
-        <label className="field">
-          Button address (optional)
-          <input type="url" {...field('buttonUrl')} />
-        </label>
-      </fieldset>
-      <TemplatePictures
-        pictures={pictures}
-        saving={busy}
-        // They may not be true for the changed pictures.
-        onChange={() => setProblems([])}
-      />
-      {deleted && (
-        <p role="alert" className="error">
-          Nothing was saved, because this template was deleted on another device. What you typed is
-          still here. You can save it as a new template.
+          <label className="field">
+            Button address (optional)
+            <input type="url" {...field('buttonUrl')} />
+          </label>
+        </fieldset>
+        <TemplatePictures
+          pictures={pictures}
+          saving={busy}
+          // They may not be true for the changed pictures.
+          onChange={() => setProblems([])}
+        />
+        {deleted && (
+          <p role="alert" className="error">
+            Nothing was saved, because this template was deleted on another device. What you typed
+            is still here. You can save it as a new template.
+          </p>
+        )}
+        {problems.length > 0 && <TemplateProblems problems={problems} />}
+        {error !== undefined && <ErrorMessage error={error} />}
+        <div className="buttons">
+          <button type="submit" aria-disabled={busy || pictures.preparing}>
+            {deleted ? 'Save as a new template' : 'Save'}
+          </button>
+          <button type="button" onClick={() => setPreviewing(true)}>
+            Preview
+          </button>
+        </div>
+        <p>
+          <a href={cancelAddress}>Cancel</a>
         </p>
+      </form>
+      {/* Outside the form, because the preview has a form for searching. */}
+      {previewing && (
+        <PreviewDialog services={services} template={typed} onClose={() => setPreviewing(false)} />
       )}
-      {problems.length > 0 && <TemplateProblems problems={problems} />}
-      {error !== undefined && <ErrorMessage error={error} />}
-      <div className="buttons">
-        <button type="submit" aria-disabled={busy || pictures.preparing}>
-          {deleted ? 'Save as a new template' : 'Save'}
-        </button>
-      </div>
-      <p>
-        <a href={cancelAddress}>Cancel</a>
-      </p>
-    </form>
+    </>
   );
 }

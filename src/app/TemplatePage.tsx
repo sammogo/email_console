@@ -1,6 +1,6 @@
 import { useCallback } from 'react';
-import { EMPTY_TEMPLATE, type TemplateServices } from '../modules/templates/templates.ts';
-import { TemplateEditor } from './TemplateEditor.tsx';
+import { EMPTY_TEMPLATE } from '../modules/templates/templates.ts';
+import { TemplateEditor, type EditorServices } from './TemplateEditor.tsx';
 import { useTask } from './use-task.ts';
 import { Waiting } from './Waiting.tsx';
 
@@ -8,7 +8,7 @@ const LIST = '#/templates';
 /** Leaves this page for good, so that the Back button does not return to an old form. */
 const backToList = () => window.location.replace(LIST);
 
-export function NewTemplatePage({ services }: { services: TemplateServices }) {
+export function NewTemplatePage({ services }: { services: EditorServices }) {
   return (
     <TemplateEditor
       services={services}
@@ -19,7 +19,7 @@ export function NewTemplatePage({ services }: { services: TemplateServices }) {
   );
 }
 
-export function EditTemplatePage({ services, id }: { services: TemplateServices; id: string }) {
+export function EditTemplatePage({ services, id }: { services: EditorServices; id: string }) {
   const { templates } = services;
   const { outcome, retry } = useTask(
     useCallback(() => templates.getWithPictures(id), [templates, id]),
