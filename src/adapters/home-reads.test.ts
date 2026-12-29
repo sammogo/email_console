@@ -1,7 +1,7 @@
 /** EC-037 AC-5: counts what the real connection code reads when Home opens. */
 import type { Firestore } from 'firebase/firestore';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { loadHome, MOST_RUNNING, type HomeServices } from '../modules/campaigns/home.ts';
+import { loadHome, type HomeServices } from '../modules/campaigns/home.ts';
 import { FakeClock } from './fakes/fake-clock.ts';
 import { FirebaseBusiness } from './firebase-business.ts';
 import { FirebaseCampaigns } from './firebase-campaigns.ts';
@@ -21,7 +21,10 @@ const saved = vi.hoisted(() => ({
 // A small database that counts as Firestore does: each entry, and 1 for a query that finds nothing.
 vi.mock('firebase/firestore', async (original) => {
   const { Timestamp } = await original<typeof import('firebase/firestore')>();
-  const time = (value: unknown) => (value as { toMillis: () => number }).toMillis();
+  const compare = (a: unknown, b: unknown) => {
+    const [first, second] = [a, b].map((one) => (one instanceof Timestamp ? one.toMillis() : one));
+    return first === second ? 0 : (first as string) < (second as string) ? -1 : 1;
+  };
   return {
     Timestamp,
     documentId: () => 'ID',
@@ -33,9 +36,12 @@ vi.mock('firebase/firestore', async (original) => {
       (docs) =>
         docs.slice(0, count),
     where:
-      (field: string, _is: string, value: unknown): Change =>
+      (field: string, is: '==' | '>=' | '<=', value: unknown): Change =>
       (docs) =>
-        docs.filter((entry) => entry.data()[field] === value),
+        docs.filter((entry) => {
+          const order = compare(entry.data()[field], value);
+          return order === 0 || (is === '>=' && order > 0) || (is === '<=' && order < 0);
+        }),
     orderBy:
       (field: string): Change =>
       (docs) =>
@@ -43,7 +49,7 @@ vi.mock('firebase/firestore', async (original) => {
           ? docs
           : docs
               .filter((entry) => field in entry.data())
-              .sort((a, b) => time(b.data()[field]) - time(a.data()[field])),
+              .sort((a, b) => compare(b.data()[field], a.data()[field])),
     getDocFromServer: (path: string) => {
       saved.reads += 1;
       return Promise.resolve({ data: () => saved.entries.get(path) });
@@ -104,21 +110,38 @@ it('EC-037 AC-5: reads 7 entries for the steps with 1,400 customers', async () =
 });
 
 it.each([
-  [1, 1, 4],
-  [2, 2, 5],
-  [7, 7, 10],
-  [40, 7, 10],
+  [1, 0, [1, 0], 4],
+  [0, 1, [0, 1], 4],
+  [2, 3, [2, 3], 8],
+  [7, 0, [7, 0], 10],
+  [40, 40, [7, 0], 10],
+  [1, 40, [1, 6], 10],
+  [0, 40, [0, 7], 10],
 ])(
-  'EC-037 AC-5: with %i running campaigns, shows %i and reads %i entries',
-  async (count, shown, reads) => {
-    putCampaigns(count, 'running');
+  'EC-037 AC-5: with %i running and %i paused campaigns, shows %j and reads %i entries',
+  async (running, paused, shown, reads) => {
+    // Paused ones first, so that only the query can put them last.
+    putCampaigns(paused, 'paused');
+    putCampaigns(running, 'running');
     putCampaigns(40, 'finished');
+    putCampaigns(40, 'cancelled');
     const home = await loadHome(services);
-    expect(home).toMatchObject({ kind: 'running', isMore: shown === MOST_RUNNING });
-    expect(home.kind === 'running' && home.campaigns).toHaveLength(shown);
+    expect(home).toMatchObject({ kind: 'current', isMore: reads === 10 });
+    const isPaused = home.kind === 'current' ? home.campaigns.map((one) => one.isPaused) : [];
+    expect([false, true].map((wanted) => isPaused.filter((one) => one === wanted).length)).toEqual(
+      shown,
+    );
     expect(saved.reads).toBe(reads);
   },
 );
+
+it('EC-037 AC-5: does not show a campaign that is being prepared', async () => {
+  putCampaigns(2, 'preparing');
+  putCampaigns(1, 'paused');
+  const home = await loadHome(services);
+  expect(home.kind === 'current' && home.campaigns.map(({ id }) => id)).toEqual(['paused0']);
+  expect(saved.reads).toBe(6);
+});
 
 it('EC-037 AC-5: reads 2 entries when all campaigns are finished', async () => {
   putCampaigns(40, 'finished');

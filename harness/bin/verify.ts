@@ -1,6 +1,7 @@
 // Usage: node harness/bin/verify.ts [--full [ticket]]
 // Runs every quality gate and saves the result for the ticket tracker.
-// With a ticket, only the browser tests of that ticket run. Without one, all of them run.
+// With a ticket, only the browser tests of that ticket run, and the mutation tests reuse earlier
+// results. Without one, everything runs from the start.
 import { spawn } from 'node:child_process';
 import { mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import {
@@ -30,7 +31,11 @@ const quick: Check[] = [
 ];
 const slow: Check[] = [
   { name: 'E2E and security rules', command: emulated, help: 'See playwright-report/.' },
-  { name: 'Mutation tests', command: 'test:mutation', help: 'Add checks that catch the changes.' },
+  {
+    name: 'Mutation tests',
+    command: ticket ? 'test:mutation -- --reuse' : 'test:mutation',
+    help: 'Add checks that catch the changes.',
+  },
 ];
 
 // VS Code can start in "c:" instead of "C:", which breaks Vitest.
@@ -59,6 +64,9 @@ const summary = summarize(full ? 'full' : 'quick', results, before, after, ticke
 mkdirSync('harness/state', { recursive: true });
 writeFileSync('harness/state/verify.json', `${JSON.stringify(summary, null, 2)}\n`);
 console.log(report(results, before !== after));
-if (full && ticket) console.log(`\nBrowser tests: only those of ${ticket}.`);
+if (full && ticket) {
+  console.log(`\nBrowser tests: only those of ${ticket}.`);
+  console.log('Mutation tests: earlier results of unchanged code were reused.');
+}
 console.log(summary.ok ? '\nAll checks passed.' : '\nSome checks failed.');
 process.exit(summary.ok ? 0 : 1);

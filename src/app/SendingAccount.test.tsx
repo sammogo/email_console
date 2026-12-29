@@ -134,6 +134,41 @@ it.each([
   expect(services.campaigns.reads).toBe(1);
 });
 
+const LIMIT =
+  'The daily limit does not start again, because it counts the emails of all accounts together.';
+const paragraphs = () =>
+  [...screen.getByRole('dialog').querySelectorAll('p')].map(({ textContent }) => textContent);
+
+it.each([
+  [
+    1,
+    `1 email belongs to a paused campaign. If you resume it, the email will also come from ${SECOND}. ${LIMIT}`,
+  ],
+  [
+    1200,
+    `1,200 emails belong to paused campaigns. If you resume them, these emails will also come from ${SECOND}. ${LIMIT}`,
+  ],
+])('EC-032: says what happens to %d emails of paused campaigns', async (total, text) => {
+  const services = prepare();
+  services.campaigns.paused = [{ total, sent: 0, failed: 0, uncertain: 0, skipped: 0 }];
+  await open(services);
+  await press(`Choose ${SECOND}`);
+  expect(paragraphs()).toEqual([`Your emails will come from ${SECOND}.`, text]);
+});
+
+it('EC-032: names the emails of paused and running campaigns separately', async () => {
+  const services = prepare();
+  const counts = { total: 5, sent: 0, failed: 0, uncertain: 0, skipped: 0 };
+  services.campaigns.paused = [counts];
+  services.campaigns.running = [{ ...counts, sent: 3 }];
+  await open(services);
+  await press(`Choose ${SECOND}`);
+  expect(paragraphs().slice(1)).toEqual([
+    expect.stringMatching(/^5 emails belong to paused campaigns\. .*example\.com\. $/),
+    expect.stringMatching(/^2 emails are still waiting to be sent\. .* accounts together\.$/),
+  ]);
+});
+
 it.each([
   ['no account is chosen', undefined, /^No sending account is chosen/, /^Choose the account/],
   [

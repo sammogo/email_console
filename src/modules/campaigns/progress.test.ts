@@ -135,6 +135,14 @@ it.each<[ConfirmedCampaign['status'], Partial<CampaignCounts>, boolean]>([
   ['finished', { sent: 5 }, true],
   // Every number is missing.
   ['finished', { total: 0 }, true],
+  // EC-032: the last result also finishes a paused campaign, but not a cancelled one.
+  ['paused', { sent: 3 }, false],
+  ['paused', { sent: 4 }, true],
+  ['paused', { sent: 5 }, true],
+  ['cancelled', { sent: 3 }, false],
+  ['cancelled', { sent: 4 }, false],
+  ['cancelled', { sent: 5 }, true],
+  ['cancelled', { total: 0 }, true],
 ])('EC-031: notices damaged numbers (%s, %j)', (status, counts, expected) => {
   const campaign = { status, counts: { ...newCounts(4), ...counts } } as ConfirmedCampaign;
   expect(hasDamagedCounts(campaign)).toBe(expected);

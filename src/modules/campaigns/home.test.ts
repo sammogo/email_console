@@ -4,9 +4,10 @@ import { fakeServices } from '../../adapters/fakes/fake-services.ts';
 import { addCustomer } from '../contacts/customers.ts';
 import type { LimitReached } from '../sending/sending-account.ts';
 import { EMPTY_TEMPLATE } from '../templates/templates.ts';
+import { controlCampaign } from './control.ts';
 import { newCounts, type CampaignCounts } from './counts.ts';
 import { createDraft, EMPTY_DRAFT } from './drafts.ts';
-import { loadHome, MOST_RUNNING, type Finish, type Home } from './home.ts';
+import { loadHome, MOST_CURRENT, type Finish, type Home } from './home.ts';
 
 const OWNER = 'owner@example.com';
 const DETAILS = { name: 'Example Shop', address: '1 Main Street', email: '', phone: '555 0100' };
@@ -62,7 +63,7 @@ const steps = async () => {
   return [all.filter(({ isDone }) => isDone).map(({ name }) => name), next];
 };
 const finishes = async () =>
-  (await open('running')).campaigns.map(({ id, finish }): [string, Finish] => [id, finish]);
+  (await open('current')).campaigns.map(({ id, finish }): [string, Finish] => [id, finish]);
 
 describe('EC-037 AC-1, AC-2: the steps to the first campaign', () => {
   it('starts with the business details', async () => {
@@ -125,9 +126,9 @@ describe('EC-037 AC-4: a running campaign', () => {
       dailyLimit: 50,
       isLimitReached: false,
     };
-    expect(await open('running')).toEqual({
-      kind: 'running',
-      campaigns: [{ id: 'may', name: 'Sale may', counts, finish }],
+    expect(await open('current')).toEqual({
+      kind: 'current',
+      campaigns: [{ id: 'may', name: 'Sale may', isPaused: false, counts, finish }],
       isMore: false,
       sending: { status: 'ready', sender: services.senders.entries[0] },
       checkedAt: now,
@@ -139,8 +140,9 @@ describe('EC-037 AC-4: a running campaign', () => {
     await confirm('may', newCounts(150));
     await confirm('june', newCounts(100));
     const { campaigns } = services;
-    const inOtherOrder = (await campaigns.listRunning(9)).reverse();
-    vi.spyOn(campaigns, 'listRunning').mockResolvedValue(inOtherOrder);
+    const found = await campaigns.listCurrent(9);
+    const inOtherOrder = { ...found, campaigns: found.campaigns.toReversed() };
+    vi.spyOn(campaigns, 'listCurrent').mockResolvedValue(inOtherOrder);
     const expected = { kind: 'expected', dailyLimit: 100, isLimitReached: false };
     expect(await finishes()).toEqual([
       ['may', { ...expected, date: inDays(1) }],
@@ -167,7 +169,7 @@ describe('EC-037 AC-4: a running campaign', () => {
   ])('gives no date %s', async (_name, prepare, status) => {
     prepare();
     await confirm('may', newCounts(100));
-    expect((await open('running')).sending.status).toBe(status);
+    expect((await open('current')).sending.status).toBe(status);
     expect(await finishes()).toEqual([['may', { kind: 'stopped' }]]);
   });
 
@@ -194,13 +196,77 @@ describe('EC-037 AC-4: a running campaign', () => {
 
   it('gives no date when there can be more campaigns than it reads', async () => {
     chooseAccount();
-    for (let id = 1; id < MOST_RUNNING; id++) await confirm(`${id}`, newCounts(1));
-    expect((await open('running')).isMore).toBe(false);
+    for (let id = 1; id < MOST_CURRENT; id++) await confirm(`${id}`, newCounts(1));
+    expect((await open('current')).isMore).toBe(false);
     expect((await finishes()).map(([, { kind }]) => kind)).toEqual(Array(6).fill('expected'));
     await confirm('7', newCounts(1));
     await confirm('8', newCounts(1));
-    expect((await open('running')).isMore).toBe(true);
+    expect((await open('current')).isMore).toBe(true);
     expect((await finishes()).map(([, { kind }]) => kind)).toEqual(Array(7).fill('too-many'));
+  });
+});
+
+describe('EC-037 AC-4: a paused campaign', () => {
+  const pause = async (id: string, counts: CampaignCounts) => {
+    await confirm(id, counts);
+    await controlCampaign(services.campaigns, id, 'pause');
+  };
+
+  it('comes after the running ones, without a date, and nobody waits for it', async () => {
+    chooseAccount();
+    await pause('april', newCounts(500));
+    await pause('may', newCounts(500));
+    await confirm('june', newCounts(100));
+    await confirm('july', newCounts(100));
+    const expected = { kind: 'expected', dailyLimit: 100, isLimitReached: false };
+    expect(await finishes()).toEqual([
+      ['june', { ...expected, date: inDays(0) }],
+      ['july', { ...expected, date: inDays(1) }],
+      ['april', { kind: 'paused' }],
+      ['may', { kind: 'paused' }],
+    ]);
+    const { campaigns } = await open('current');
+    expect(campaigns.map(({ isPaused }) => isPaused)).toEqual([false, false, true, true]);
+  });
+
+  it('is not counted from a report that was made before the pause', async () => {
+    await pause('may', newCounts(500));
+    await confirm('june', newCounts(100));
+    const until = new Date(services.clock.now().getTime() + 20 * 60 * 60_000);
+    const queue = [
+      { campaignId: 'may', emails: 500 },
+      { campaignId: 'june', emails: 100 },
+    ];
+    chooseAccount(0, { until, queue });
+    expect(await finishes()).toEqual([
+      ['june', { kind: 'expected', date: inDays(0, until), dailyLimit: 100, isLimitReached: true }],
+      ['may', { kind: 'paused' }],
+    ]);
+  });
+
+  it('is paused also with a problem or without an account, but damaged numbers come first', async () => {
+    await pause('may', newCounts(5));
+    services.campaigns.stopSending('may', 'damaged-pictures');
+    await pause('june', { ...newCounts(5), sent: 6 });
+    expect(await finishes()).toEqual([
+      ['may', { kind: 'paused' }],
+      ['june', { kind: 'damaged' }],
+    ]);
+  });
+
+  it('leaves the dates of the running ones when there can be more paused ones', async () => {
+    chooseAccount();
+    for (let id = 1; id <= MOST_CURRENT; id++) await pause(`${id}`, newCounts(1));
+    await confirm('june', newCounts(1));
+    expect((await open('current')).isMore).toBe(true);
+    const kinds = (await finishes()).map(([, { kind }]) => kind);
+    expect(kinds).toEqual(['expected', ...Array<string>(6).fill('paused')]);
+  });
+
+  it('is the last campaign after it was cancelled', async () => {
+    await pause('may', newCounts(3));
+    await controlCampaign(services.campaigns, 'may', 'cancel');
+    expect((await open('last')).campaign).toMatchObject({ id: 'may', status: 'cancelled' });
   });
 });
 

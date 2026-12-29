@@ -17,6 +17,7 @@ export function CampaignsPage({ services: { campaigns } }: { services: { campaig
   return <CampaignList store={campaigns} loaded={outcome.value} />;
 }
 
+const isOver = ({ status }: Campaign) => status === 'finished' || status === 'cancelled';
 const newestFirst = (a: Campaign, b: Campaign) => b.createdAt.getTime() - a.createdAt.getTime();
 
 function CampaignList({ store, loaded }: { store: Store; loaded: Campaign[] }) {
@@ -55,10 +56,10 @@ function CampaignList({ store, loaded }: { store: Store; loaded: Campaign[] }) {
                   <div>
                     {progressText(campaign)}
                     {/* "Finished" alone would look like a complete success. */}
-                    {campaign.status === 'finished' &&
+                    {isOver(campaign) &&
                       endingOf(campaign.counts) !== 'all-sent' &&
                       ` of ${campaign.counts.total.toLocaleString('en-US')}`}
-                    {campaign.status === 'finished' &&
+                    {isOver(campaign) &&
                       campaign.counts.uncertain > 0 &&
                       `, ${campaign.counts.uncertain.toLocaleString('en-US')} uncertain`}
                   </div>

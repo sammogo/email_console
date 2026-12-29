@@ -7,8 +7,8 @@ A free tool that lets a small business owner send personalized announcements to 
 | Command | Purpose |
 |---|---|
 | `npm run verify` | **Proves a change works.** All quick gates, including 100% unit coverage |
-| `npm run verify:full -- EC-011` | The same, plus security rules, mutation tests and the E2E tests of that ticket |
-| `npm run verify:full` | The same with all E2E tests. Only at the end of a build and on GitHub |
+| `npm run verify:full -- EC-011` | The same, plus security rules, the E2E tests of that ticket and mutation tests that reuse the results of unchanged code |
+| `npm run verify:full` | The same with all E2E tests and complete mutation tests. Only at the end of a build and on GitHub |
 | `npm test` | Unit tests only |
 | `npm run format` | Fix formatting |
 | `npm run dev` | Start the admin panel locally |

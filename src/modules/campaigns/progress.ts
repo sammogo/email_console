@@ -27,7 +27,10 @@ export type SendingPause =
       waitingFirst: number;
     };
 
-/** `sender` is the chosen account, if it is connected. Returns nothing when nothing is known. */
+/**
+ * Only for a running campaign. `sender` is the chosen account, if it is connected. Returns nothing
+ * when nothing is known.
+ */
 export function checkPause(
   campaign: Pick<ConfirmedCampaign, 'id' | 'problem' | 'counts'>,
   { chosenId, sender }: { chosenId: string | undefined; sender: Sender | undefined },
@@ -44,7 +47,8 @@ export function checkPause(
   const reported = limit.queue[place];
   // Its numbers changed after the report, so a run is sending again.
   if (reported && reported.emails !== remaining(campaign.counts)) return undefined;
-  // It was confirmed after the last run when it is not there, so all others come first.
+  // It was confirmed or resumed after the last run when it is not there. Then all others may come
+  // first.
   const before = place < 0 ? limit.queue : limit.queue.slice(0, place);
   const waitingFirst = before.reduce((sum, { emails }) => sum + emails, 0);
   return {
@@ -92,6 +96,9 @@ export function endingOf({ total, sent, failed, uncertain }: CampaignCounts): En
 /** A missing number is read as 0, and must not look like "nothing was sent". */
 export function hasDamagedCounts({ status, counts }: ConfirmedCampaign): boolean {
   const left = remaining(counts);
-  // The step that saves the last result also finishes the campaign.
-  return counts.total <= 0 || (status === 'finished' ? left !== 0 : left <= 0);
+  if (counts.total <= 0 || left < 0) return true;
+  // The last email can leave while she cancels, so then both are possible.
+  if (status === 'cancelled') return false;
+  // The step that saves the last result also finishes the campaign, even a paused one.
+  return (status === 'finished') !== (left === 0);
 }

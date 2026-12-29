@@ -4,6 +4,8 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FakeAccess } from '../adapters/fakes/fake-access.ts';
 import { fakeServices } from '../adapters/fakes/fake-services.ts';
+import { controlCampaign } from '../modules/campaigns/control.ts';
+import { newCounts } from '../modules/campaigns/counts.ts';
 import { createDraft, EMPTY_DRAFT } from '../modules/campaigns/drafts.ts';
 import { EMPTY_TEMPLATE } from '../modules/templates/templates.ts';
 import { App } from './App.tsx';
@@ -250,5 +252,63 @@ describe('EC-037 AC-7: in the app', () => {
     await pressWithKeyboard('Delete');
     await wait();
     expect(focused()).toBe(screen.getByRole('list', { name: 'Campaigns' }));
+  });
+
+  describe('on the page of a campaign', () => {
+    const ID = 'a'.repeat(32);
+    const openCampaign = async () => {
+      const services = setUp();
+      const { campaigns, clock } = services;
+      await createDraft(services, { id: ID, createdBy: OWNER }, EMPTY_DRAFT);
+      await campaigns.startAttempt(ID, 'a', () => true);
+      await campaigns.finishAttempt(ID, 'a', {
+        template: { ...EMPTY_TEMPLATE, updatedAt: clock.now() },
+        details: { name: 'Example Shop', address: '', email: '', phone: '' },
+        counts: newCounts(10),
+        pictureCount: 0,
+        confirmedBy: OWNER,
+      });
+      await open(`#/campaigns/${ID}`, services);
+      return services;
+    };
+    const controls = () => screen.getByRole('region', { name: 'Pause or cancel' });
+
+    it('leaves the focus where "Pause", "Resume" and "Cancel" put it', async () => {
+      await openCampaign();
+      for (const name of ['Pause', 'Resume', 'Pause']) {
+        await pressWithKeyboard(name);
+        await wait();
+        expect(screen.queryByRole('button', { name })).toBeNull();
+        expect(focused()).toBe(controls());
+      }
+      await pressWithKeyboard('Cancel');
+      await pressWithKeyboard('Cancel campaign');
+      await wait();
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(focused()).toBe(controls());
+    });
+
+    it('stays near when another device cancels while the question is open', async () => {
+      const { campaigns } = await openCampaign();
+      await pressWithKeyboard('Cancel');
+      (await screen.findByRole('button', { name: 'Keep campaign' })).focus();
+      await act(async () => void (await controlCampaign(campaigns, ID, 'cancel')));
+      await wait();
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(focused()).not.toBe(document.body);
+      expect(controls().contains(focused())).toBe(true);
+    });
+
+    it('goes on when the campaign finishes and the buttons are gone', async () => {
+      const { campaigns } = await openCampaign();
+      await pressWithKeyboard('Pause');
+      await wait();
+      campaigns.endSending(ID, { ...newCounts(10), sent: 10 });
+      act(() => campaigns.watching.tell());
+      await wait();
+      expect(screen.queryByRole('region', { name: 'Pause or cancel' })).toBeNull();
+      expect(screen.getByText('All emails were sent.')).toBeTruthy();
+      expect(focused()).toBe(screen.getByRole('heading', { name: 'Untitled campaign' }));
+    });
   });
 });

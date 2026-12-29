@@ -15,6 +15,7 @@ const TEMPLATE = {
 const DETAILS = { name: 'Shop', address: '1 Main Street', email: '', phone: '555-0100' };
 const confirmedAt = new Date('2026-01-05T09:00:00.000Z');
 const CAMPAIGN = {
+  status: 'running',
   template: TEMPLATE,
   details: DETAILS,
   counts: { ...newCounts(3), sent: 2 },
@@ -27,7 +28,7 @@ const without = (data: object, name: string) =>
 
 describe('EC-027: readCampaign', () => {
   it('reads what the job needs', () => {
-    expect(read({ ...CAMPAIGN, name: 'Spring', status: 'running' })).toEqual({
+    expect(read({ ...CAMPAIGN, name: 'Spring' })).toEqual({
       ...HELD,
       ...CAMPAIGN,
       problem: null,
@@ -41,7 +42,8 @@ describe('EC-027: readCampaign', () => {
 
   it.each<[string, Record<string, unknown>]>([
     ['nothing at all', {}],
-    ...Object.keys(CAMPAIGN).map((name): [string, Record<string, unknown>] => [
+    // The job finds campaigns by their status, so that is never missing.
+    ...Object.keys(without(CAMPAIGN, 'status')).map((name): [string, Record<string, unknown>] => [
       `no ${name}`,
       without(CAMPAIGN, name),
     ]),

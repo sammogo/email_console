@@ -2,6 +2,8 @@
  * Decides whether one more email may be sent now. Every attempt takes a place in the last 24 hours,
  * also when it fails, and `worker/state` holds these places for all copies of the job together. So
  * choosing another account never raises the limit. A copy that is not chosen may send nothing.
+ *
+ * `worker/state` also names every recipient whose email was started, until her result is saved.
  */
 import type { Clock } from '../../shared/clock.ts';
 import { HIGHEST_LIMIT, isDailyLimit, readDailyLimit } from './daily-limit.ts';
@@ -10,6 +12,7 @@ import { hasSentBefore } from './has-sent-before.ts';
 import type { HeldRecord } from './job-campaign.ts';
 import type { Fields, JobDatabase, StoredRecord } from './job-database.ts';
 import { JobError } from './job-problem.ts';
+import { isRecipient, readStarted, type StartedEmail } from './left-behind.ts';
 import { CHOICE, isChosen, type OwnAccount, type OwnReport } from './own-account.ts';
 
 const SETTING = 'settings/sending';
@@ -46,6 +49,10 @@ export class SendLimit {
   #gmailLeft = NaN;
   /** When the emails of the last 24 hours were sent at the latest. The newest is at the end. */
   #sentAt: Date[] = [];
+  /** Everybody who was started, as `worker/state` names them. */
+  #started: StartedEmail[] = [];
+  /** Those whose result is saved. They leave `worker/state` together with its next change. */
+  readonly #forgotten = new Set<string>();
   #updateTime: string | undefined;
 
   constructor(services: LimitServices) {
@@ -56,6 +63,24 @@ export class SendLimit {
   open(): void {
     this.#read([]);
     if (this.#recent().length < this.#limit) this.#gmailLeft = this.#services.gmail.emailsLeft();
+  }
+
+  /**
+   * Everybody whose email was started by any run, and whose result can be missing. Every copy may
+   * ask, also before open(). A damaged state names nobody here, because open() reports it.
+   */
+  listStarted(): StartedEmail[] {
+    try {
+      return readStarted(this.#services.database.read([STATE])[0]);
+    } catch (error) {
+      if (error instanceof JobError && error.problem === 'damaged-record') return [];
+      throw error;
+    }
+  }
+
+  /** Call this only when her result is certainly saved. `started` is the record before start(). */
+  forget(started: StartedEmail): void {
+    this.#forgotten.add(keyOf(started));
   }
 
   isReached(): boolean {
@@ -113,14 +138,17 @@ export class SendLimit {
       const withdrawal = (!isLast && report?.withdrawal()) || [];
       // The time of this try, so that the place is never free too early.
       const sentAt = [...this.#recent(), new Date(this.#now() + LONGEST_RUN)];
+      const started = this.#remembered();
+      if (isRecipient(path)) started.push({ path, updateTime });
       const result = this.#services.database.save([
         { path, updateTime, data },
-        { path: STATE, updateTime: this.#updateTime, data: { sentAt } },
+        { path: STATE, updateTime: this.#updateTime, data: { sentAt, started } },
         ...withdrawal,
       ]);
       if (result.status === 'saved') {
         if (withdrawal.length > 0) report!.forget();
         this.#sentAt = sentAt;
+        this.#started = started;
         this.#updateTime = result.updateTimes[1];
         this.#gmailLeft -= 1;
         return { status: 'started', updateTime: result.updateTimes[0]! };
@@ -140,7 +168,8 @@ export class SendLimit {
   /** The email that was started last was certainly not sent, so its place is free again. */
   giveBack(): void {
     const sentAt = this.#sentAt.slice(0, -1);
-    const change = { path: STATE, updateTime: this.#updateTime, data: { sentAt } };
+    const data = { sentAt, started: this.#remembered() };
+    const change = { path: STATE, updateTime: this.#updateTime, data };
     const result = this.#services.database.save([change]);
     // Otherwise another copy took a place meanwhile. One place too many in use does no harm.
     if (result.status === 'saved') {
@@ -162,6 +191,7 @@ export class SendLimit {
     // The limit and the places are then the business of the chosen account, also when damaged.
     if (!this.#isChosen) return others;
     this.#limit = limitIn(setting);
+    this.#started = readStarted(state);
     const sentAt = this.#timesIn(state);
     if (sentAt) {
       this.#sentAt = sentAt;
@@ -209,6 +239,10 @@ export class SendLimit {
     this.#updateTime = result.updateTimes[0];
   }
 
+  #remembered(): StartedEmail[] {
+    return this.#started.filter((one) => !this.#forgotten.has(keyOf(one)));
+  }
+
   #recent(): Date[] {
     const now = this.#now();
     return this.#sentAt.filter((at) => now - at.getTime() < DAY);
@@ -218,6 +252,8 @@ export class SendLimit {
     return this.#services.clock.now().getTime();
   }
 }
+
+const keyOf = ({ path, updateTime }: StartedEmail): string => `${path} ${updateTime}`;
 
 /** A damaged limit can have been a low one, so the default could be too high. */
 function limitIn(setting: StoredRecord | undefined): number {

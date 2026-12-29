@@ -35,8 +35,8 @@ export function HomePage({ services }: { services: HomeServices }) {
   switch (home.kind) {
     case 'steps':
       return <NextSteps {...home} />;
-    case 'running':
-      return <Running {...home} />;
+    case 'current':
+      return <Current {...home} />;
     case 'last':
       return <Last campaign={home.campaign} />;
   }
@@ -92,11 +92,13 @@ function progressOf(counts: CampaignCounts): string {
   return `${number(sent)} of ${number(total)} sent${others.join('')}`;
 }
 
-function Running({ campaigns, isMore, sending, checkedAt }: Extract<Home, { kind: 'running' }>) {
+function Current({ campaigns, isMore, sending, checkedAt }: Extract<Home, { kind: 'current' }>) {
+  // Paused campaigns do not wait for the account.
+  const isSending = campaigns.some(({ isPaused }) => !isPaused);
   return (
     <>
       <h2>{campaigns.length === 1 ? 'Current campaign' : 'Current campaigns'}</h2>
-      {sending.status !== 'ready' && (
+      {isSending && sending.status !== 'ready' && (
         <p role="alert" className="error">
           Sending has stopped. {sending.reason} {sending.nextStep}{' '}
           <a href={SETTINGS}>Sending account in Settings</a>
@@ -106,6 +108,7 @@ function Running({ campaigns, isMore, sending, checkedAt }: Extract<Home, { kind
         {campaigns.map((campaign) => (
           <li key={campaign.id}>
             <a href={`${CAMPAIGNS}/${campaign.id}`}>{campaignName(campaign)}</a>
+            {campaign.isPaused && <div>{STATUS_NAMES.paused}</div>}
             <div>
               {progressOf(campaign.counts)}, {number(remaining(campaign.counts))} waiting
             </div>
@@ -129,6 +132,9 @@ function Running({ campaigns, isMore, sending, checkedAt }: Extract<Home, { kind
 }
 
 const NO_DATE: Record<Exclude<Finish['kind'], 'expected'>, string> = {
+  // A run can be sending one email at the moment when she pauses it.
+  paused:
+    'This campaign waits until you resume it. If an email was just being sent when you paused, that one can still arrive.',
   stopped: 'There is no expected finish date while sending is stopped.',
   problem:
     'This campaign has a problem, so its remaining emails are not being sent. Open it to see what to do.',
@@ -162,7 +168,8 @@ function Last({ campaign }: { campaign: LastCampaign }) {
   const statusName = new Map(Object.entries(STATUS_NAMES)).get(status);
   return (
     <>
-      <p>No campaign is being sent right now.</p>
+      {/* Not that nothing is sent, because one email can still leave right after she cancels. */}
+      <p>You have no current campaign.</p>
       <h2>Last campaign</h2>
       <ul className="list progress" aria-label="Last campaign">
         <li>

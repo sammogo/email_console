@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { FakeClock } from '../../adapters/fakes/fake-clock.ts';
 import { FakeJobDatabase, type WatchSteps } from '../../adapters/fakes/fake-job-database.ts';
 import { newCounts } from '../campaigns/counts.ts';
+import type { CountedCampaign } from './job-campaign.ts';
 import { JobError } from './job-problem.ts';
 import { SAVE_TRIES, saveOutcome, type Outcome } from './save-outcome.ts';
 
@@ -13,7 +14,10 @@ const setUp = (total = 3) => {
   store.put(ONE, { name: 'Spring', status: 'running', counts: newCounts(total) });
   store.put(ANA, { status: 'sending', attempts: 1 });
   const [one, ana] = store.read([ONE, ANA]);
-  const campaign = { path: ONE, updateTime: one!.updateTime, counts: newCounts(total) };
+  const campaign: CountedCampaign = {
+    ...{ path: ONE, updateTime: one!.updateTime },
+    ...{ status: 'running', counts: newCounts(total) },
+  };
   let saves = 0;
   /** `watch` can change something or fail around each save, and gets the number of the save. */
   const save = (
@@ -57,6 +61,7 @@ describe('EC-027: saving a result', () => {
     expect(campaign).toEqual({
       path: ONE,
       updateTime: store.read([ONE])[0]!.updateTime,
+      status: 'running',
       counts: counted({ [status]: 1 }),
     });
   });
@@ -67,13 +72,36 @@ describe('EC-027: saving a result', () => {
     expect(store.data(ONE)).toMatchObject({ status: 'finished', counts: counted({ sent: 1 }, 1) });
   });
 
+  it.each([
+    // The last email left while she pressed "Pause".
+    ['paused', 1, 'finished'],
+    ['paused', 2, 'paused'],
+    ['cancelled', 1, 'cancelled'],
+    ['cancelled', 2, 'cancelled'],
+  ])('EC-032: a campaign that is %s meanwhile, with %i left, is then %s', (status, total, then) => {
+    const { store, campaign, save, saves } = setUp(total);
+    save({ status: 'sent' }, (number, moment) => {
+      if (number === 1 && moment === 'before') store.put(ONE, { ...store.data(ONE), status });
+    });
+    expect(saves()).toBe(2);
+    expect(store.data(ONE)).toEqual({
+      ...{ name: 'Spring', status: then },
+      counts: counted({ sent: 1 }, total),
+    });
+    // The run then knows that it must stop.
+    expect(campaign.status).toBe(status);
+  });
+
   it('changes only the recipient when she gets another turn', () => {
     const { store, campaign, save } = setUp(1);
     const { updateTime } = campaign;
     save({ status: 'waiting', attempts: 0 });
     expect(store.data(ANA)).toEqual({ status: 'waiting', attempts: 0 });
     expect(store.writes).toBe(1);
-    expect(campaign).toEqual({ path: ONE, updateTime, counts: newCounts(1) });
+    expect(campaign).toEqual({
+      ...{ path: ONE, updateTime, status: 'running' },
+      counts: newCounts(1),
+    });
     expect(store.data(ONE)).toMatchObject({ status: 'running', counts: newCounts(1) });
   });
 
@@ -160,7 +188,7 @@ describe('EC-027: saving a result', () => {
   ])('fails when the campaign %s', (_name, path, data) => {
     const { store } = setUp();
     if (data) store.put(ONE, data);
-    const campaign = { path, updateTime: 'before', counts: newCounts(3) };
+    const campaign = { path, updateTime: 'before', status: 'running', counts: newCounts(3) };
     const [ana] = store.read([ANA]);
     expect(() => saveOutcome(store, campaign, ana!, { status: 'sent' })).toThrow(
       expect.objectContaining({ problem: 'damaged-campaign' }),

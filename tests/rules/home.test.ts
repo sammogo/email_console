@@ -93,13 +93,26 @@ it('EC-037 AC-4: finds the running campaigns, and otherwise the last one with an
   await put('campaigns/d', { ...shared, status: 'running', confirmedAt: minutesAgo(8) });
   await put('campaigns/e', { ...shared, status: 'running', confirmedAt: minutesAgo(9) });
   const home = await open();
-  expect(home.kind === 'running' && home.campaigns.map(({ id }) => id)).toEqual(['e', 'd']);
-  expect(await servicesOf(OWNER).campaigns.listRunning(1)).toHaveLength(1);
+  expect(home.kind === 'current' && home.campaigns.map(({ id }) => id)).toEqual(['e', 'd']);
+});
+
+it('EC-037 AC-4, AC-5: reads running campaigns before paused ones, whatever their IDs are', async () => {
+  const { campaigns } = servicesOf(OWNER);
+  const statuses = { a: 'paused', b: 'preparing', c: 'running', d: 'cancelled', e: 'paused' };
+  for (const [id, status] of Object.entries({ ...statuses, f: 'running', g: 'draft' })) {
+    await put(`campaigns/${id}`, { name: 'Sale', counts, status, confirmedAt: minutesAgo(1) });
+  }
+  const list = async (atMost: number) => {
+    const { campaigns: found, isMore } = await campaigns.listCurrent(atMost);
+    return [found.map(({ status }) => status), isMore];
+  };
+  expect(await list(2)).toEqual([['running', 'running'], true]);
+  expect(await list(6)).toEqual([['running', 'running', 'paused', 'paused'], false]);
 });
 
 it('EC-037: an account that is not approved can read nothing of it', async () => {
   const { campaigns, senders, templates } = servicesOf('stranger@example.com');
-  await assertFails(campaigns.listRunning(1));
+  await assertFails(campaigns.listCurrent(1));
   await assertFails(campaigns.lastConfirmed());
   await assertFails(senders.get('shop'));
   await assertFails(templates.hasAny());

@@ -3,6 +3,7 @@ import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeServices } from '../adapters/fakes/fake-services.ts';
+import { controlCampaign } from '../modules/campaigns/control.ts';
 import { newCounts, type CampaignCounts } from '../modules/campaigns/counts.ts';
 import { createDraft, EMPTY_DRAFT } from '../modules/campaigns/drafts.ts';
 import { addCustomer } from '../modules/contacts/customers.ts';
@@ -10,6 +11,7 @@ import { EMPTY_TEMPLATE } from '../modules/templates/templates.ts';
 import { HomePage } from './HomePage.tsx';
 
 const OWNER = 'owner@example.com';
+const NOTHING_LEAVES = /nothing is (being )?sent|no (campaign|emails?) (is|are) being sent/i;
 const DETAILS = { name: 'Example Shop', address: '1 Main Street', email: '', phone: '555 0100' };
 let services: ReturnType<typeof fakeServices>;
 beforeEach(() => {
@@ -171,16 +173,53 @@ describe('EC-037 AC-4: running campaigns', () => {
   });
 });
 
+describe('EC-037 AC-4: paused campaigns', () => {
+  const PAUSED =
+    'This campaign waits until you resume it. If an email was just being sent when you paused, that one can still arrive.';
+
+  it('shows its numbers, no date, and nothing about the account', async () => {
+    await confirm('may', { ...newCounts(10), sent: 4 });
+    await controlCampaign(services.campaigns, 'may', 'pause');
+    render(<HomePage services={services} />);
+    expect(await texts('Current campaigns')).toEqual([
+      `Sale mayPaused4 of 10 sent, 6 waiting${PAUSED}`,
+    ]);
+    expect(screen.getByRole('heading', { name: 'Current campaign' })).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(document.body.textContent).not.toMatch(NOTHING_LEAVES);
+  });
+
+  it('comes after a running one, for which the account matters', async () => {
+    await confirm('may', newCounts(10));
+    await controlCampaign(services.campaigns, 'may', 'pause');
+    await confirm('june', newCounts(2));
+    render(<HomePage services={services} />);
+    expect(await texts('Current campaigns')).toEqual([
+      'Sale june0 of 2 sent, 2 waitingThere is no expected finish date while sending is stopped.',
+      `Sale mayPaused0 of 10 sent, 10 waiting${PAUSED}`,
+    ]);
+    expect(screen.getByRole('alert').textContent).toMatch(/^Sending has stopped\./);
+  });
+});
+
 describe('EC-037: after the last campaign', () => {
   it('shows how it ended, and leads to a new one', async () => {
     await confirm('may', newCounts(3));
     services.campaigns.endSending('may', { ...newCounts(3), sent: 2, uncertain: 1 });
     render(<HomePage services={services} />);
     expect(await texts('Last campaign')).toEqual(['Sale mayFinished2 of 3 sent, 1 uncertain']);
-    expect(screen.getByText('No campaign is being sent right now.')).toBeTruthy();
+    expect(screen.getByText('You have no current campaign.')).toBeTruthy();
     expect(screen.getByRole('link', { name: 'New campaign' }).getAttribute('href')).toBe(
       '#/campaigns/new',
     );
+  });
+
+  it('shows a cancelled campaign, without a claim that nothing is sent', async () => {
+    await confirm('may', { ...newCounts(10), sent: 4 });
+    await controlCampaign(services.campaigns, 'may', 'cancel');
+    render(<HomePage services={services} />);
+    expect(await texts('Last campaign')).toEqual(['Sale mayCancelled4 of 10 sent']);
+    expect(document.body.textContent).not.toMatch(NOTHING_LEAVES);
   });
 
   it.each(['a new status', 'constructor'])('works with the unknown status "%s"', async (status) => {

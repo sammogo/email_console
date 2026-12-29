@@ -37,7 +37,6 @@ Points that agents noticed while building, to check before the first real use (E
 | EC-038 | Turning photos upright and making JPEGs is tested only in Chromium. Try a phone photo in Safari and Firefox. A JPEG that is cut off halfway is accepted and shown with a white part. |
 | EC-018, EC-023, EC-031, EC-037 | `loadSendingAccounts()` in `src/modules/sending/sending-account.ts` says whether the chosen account can send, with a reason and next step. |
 | EC-024 | A confirmed campaign needs `status: 'running'` and `counts` with `total`, `sent`, `failed`, `uncertain` and `skipped`. Settings already reads them. EC-021 extends the rules block of `campaigns`. |
-| EC-032 | The confirmation for another sending account names only the emails of running campaigns. Those of a paused campaign would also come from the new address. |
 | EC-037 | When this device's clock is more than an hour wrong, every sending account shows "Not responding". The advice to check the clock appears only for a chosen account. |
 | EC-021, EC-023 | `workOutRecipients()` ignores a deleted excluded group and names it in `missing.groupIds`. Then stop and say so, because its former members could receive the campaign. |
 | EC-021 | A customer's ID belongs to her address. Save the link code of a selected customer too, so that nobody else is chosen when addresses change. |
@@ -73,8 +72,6 @@ Points that agents noticed while building, to check before the first real use (E
 | EC-038 | Only a real account can prove the exact error messages of Gmail, `tryLock(0)`, and names with accents or emoji in a subject. |
 | EC-028 | Apply waiting requests at the start of `run()` in `src/modules/sending/send-queue.ts`, and check each recipient in `#sendTo()` before "sending" is saved. `saveOutcome()` already accepts `skipped`. `read()` fails for a damaged record on purpose, because it must never mean "not blocked". |
 | EC-029 | `#isOver()` in `send-queue.ts` ends a run. Give back the place in the daily limit after "limit-reached" and "too-late". Two copies of the job share that counter. |
-| EC-032 | `saveOutcome()` in `save-outcome.ts` sets `finished` without looking at the current status. Protect "paused" and "cancelled" there. Old "sending" entries are closed only in running campaigns, so also close those of paused and cancelled ones. |
-| EC-032 | Add "paused" and "cancelled" to `src/modules/sending/has-sent-before.ts`. Otherwise a lost `worker/state` could be taken for the very first run, and more emails than the limit could be sent. |
 | EC-035, EC-046 | A backup without `worker/state` makes sending pause for 24 hours once after restoring finished campaigns. That is safe. Tell the owner. |
 | EC-038 | If `worker/state` holds a kind of value the job does not know, every run fails until that record is deleted by hand in the Firebase console. The job itself never writes such a value. |
 | EC-031, EC-033, EC-045 | The reason for "skipped", "failed" and "uncertain" is a short code in the field `reason`. All codes are in `src/modules/sending/outcome-reason.ts`. Recipients saved before EC-028 have none. |
@@ -82,7 +79,6 @@ Points that agents noticed while building, to check before the first real use (E
 | EC-035, EC-046 | The job compares when `unsubscribeLinks` and `movedAddresses` were saved, to know whom an old link concerns. A restore gives all records new times, so save `unsubscribeLinks` before `movedAddresses`. |
 | EC-038 | `unsubscribes` is searched by `at`. Firestore indexes single fields by itself, but the emulator cannot prove it. Check one run on the real database. |
 | Owner | An unsubscribe blocks every address the link ever had. If a customer was saved with somebody else's address by mistake, and she unsubscribes later, that address is blocked too, because its owner may have received her emails. It cannot be undone. |
-| EC-032 | The campaign's `problem` text is shown only while it is "running". Decide what a paused campaign shows. |
 | EC-033, EC-034, EC-046 | Pictures of a campaign are in `campaigns/{id}/pictures/{1..3}`, with the same fields as those of a template. |
 | EC-038 | Only a real account can prove that `Session.getEffectiveUser().getEmail()` returns the address in a timer run, that it is the address `MailApp` sends from, that `Utilities` gives and accepts bytes from -128 to 127, and that two accounts can write to one project. |
 | EC-038 | "Could not read the address" also appears when the address has characters we refuse. If Gmail does not tell how many emails are left, the account does not appear in Settings. |
@@ -93,10 +89,18 @@ Points that agents noticed while building, to check before the first real use (E
 | EC-038 | Send one test with pictures and check it in a real inbox. This also proves that the real Firestore deletes the pictures of the test afterwards. |
 | After the build | Two small tests are missing for the limit report in `src/modules/sending/own-account.ts`: exactly two failed reads, and a failed read that takes more than a minute near the end of a run. They were checked only by reading. |
 | After the build | `src/modules/sending/qa-probe.test.ts` is a real test with 300 random runs. A fitting name is `random-reports.test.ts`. |
-| EC-032 | The campaign page follows a campaign with `useWatch()` and also shows a pause of the whole sending (`src/app/SendingPause.tsx`). Keep both correct for paused and cancelled campaigns, and never say that nothing is being sent while a run still sends. |
-| EC-032, EC-033 | Extend `src/app/ShownCampaign.tsx` and `src/app/CampaignProgress.tsx`. Every new call of `SendLimit.start()` must also pass the `OwnReport`. |
+| EC-033 | Extend `src/app/ShownCampaign.tsx` and `src/app/CampaignProgress.tsx`. Every new call of `SendLimit.start()` must also pass the `OwnReport`. |
 | EC-033 | A confirmed campaign that no longer exists says "This campaign draft does not exist." Use a text without "draft". A clearer text for "Finished, but not every email was certainly sent" would also help. |
 | EC-035, EC-046 | `senders/{id}` can hold `limitReached` with `until`, `queue` and `dailyLimit`. The job writes it again by itself, so a backup does not need it. |
 | EC-038 | The page can only say that an account reached its limit when that account runs the newest version of the job. Update the job in every account. |
 | EC-038 | The list of recipients asks for one status, ordered by document ID, 50 at a time. This should need no extra index, but the emulator cannot prove it. Open each list once on the real database. |
 | Owner | The finish date does not count waiting test emails, and is too early when Gmail allows fewer emails than the daily limit in Settings. |
+| EC-037 | Home should also show paused campaigns as current. `listRunning()` in the adapter and the fake reads only "running". `confirmedAt` stays on paused and cancelled campaigns. |
+| EC-033 | The history also needs "Paused" and "Cancelled". Cancelled campaigns say "N cancelled" instead of "N remaining". |
+| EC-035, EC-046 | `worker/state` also holds `started`, the recipients whose email was started. If it is lost after a crash, a recipient of a cancelled campaign can stay "sending". |
+| EC-036 | The job reads 7 documents for each email, and 5 when there is nothing to do. |
+| EC-038 | Update the job in every connected account at the same time. An old version does not look at the status right before Gmail, and does not know `started`. |
+| After the build | After a report about the daily limit, the page of another campaign can still count a campaign that was paused since then as "sent first". The next run corrects it. Found only by reading. |
+| After the build | The mutation tests of a ticket reuse earlier results of unchanged code. A change in a shared or helper file is not noticed there, so the complete `npm run verify:full` without a ticket must pass before the first real use. |
+| After the build | In the main folder, Lint also reads the copies in `.claude/worktrees/` and can run out of memory. Remove the copies before the complete run, or let the owner approve `.claude` in the ignore list of `eslint.config.js`. |
+| After the build | GitHub stops a check after 45 minutes, but the complete mutation tests take longer on this computer. The limit in `.github/workflows/ci.yml` may need to be higher. |

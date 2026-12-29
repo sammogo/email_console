@@ -14,6 +14,10 @@
  * The same check reads which account the owner chose. Every copy of the job applies requests, ends
  * old "sending" entries and reports itself, but only the copy of the chosen account sends.
  *
+ * The owner can pause or cancel a campaign at any moment. The check reads that too, and the job reads
+ * it once more right before Gmail gets the email. When the campaign stopped before that, the
+ * recipient waits again and takes no place in the daily limit. After it, only this one email leaves.
+ *
  * The tests that the owner asked for come before all campaigns, in the same steps. Their own last
  * check is that the address belongs to somebody who may use the panel.
  */
@@ -23,10 +27,10 @@ import type { TemplatePicture } from '../templates/pictures.ts';
 import { applyRequests } from './apply-requests.ts';
 import { buildEmail } from './build-email.ts';
 import { picturesOf, readPictures } from './campaign-pictures.ts';
-import { checkBeforeEmail } from './check-before-email.ts';
+import { checkBeforeEmail, isRunning } from './check-before-email.ts';
 import type { EmailMessage, EmailSender } from './email-sender.ts';
 import { handOver, type SendResult } from './hand-over.ts';
-import { readCampaign, readRecipient, type JobCampaign } from './job-campaign.ts';
+import { readCampaign, readCounted, readRecipient, type JobCampaign } from './job-campaign.ts';
 import type { JobDatabase, StoredRecord } from './job-database.ts';
 import { JobError, type JobProblem } from './job-problem.ts';
 import {
@@ -39,6 +43,7 @@ import {
   saveTestOutcome,
   STOPPED,
 } from './job-test-email.ts';
+import { campaignOf, type StartedEmail } from './left-behind.ts';
 import { OpenRequests } from './open-requests.ts';
 import { OwnReport, type OwnAccount } from './own-account.ts';
 import { saveOutcome, type Outcome } from './save-outcome.ts';
@@ -73,6 +78,16 @@ const MAX_CAMPAIGNS = 100;
 /** What can become of an email after it was started. */
 type SentOutcome = Exclude<Outcome, { status: 'skipped' }>;
 
+/** An email whose "sending" is saved. */
+interface StartedMessage {
+  email: EmailMessage;
+  /** How many tries there were before this one. */
+  attempts: number;
+  sendingAt: Date;
+  /** Asked right before Gmail gets the email. */
+  mayLeave: () => boolean;
+}
+
 /** These concern only one campaign or recipient. Any other problem ends the whole run. */
 const LOCAL_PROBLEMS: JobProblem[] = [
   'refused-request',
@@ -104,7 +119,7 @@ class QueueRun {
   readonly #limit: SendLimit;
   readonly #requests: OpenRequests;
   readonly #ownReport: OwnReport;
-  /** All that are running, in the order of sending. Their counts change with every result. */
+  /** All that were running at the start, in the order of sending. They change with every result. */
   #campaigns: JobCampaign[] = [];
   #sent = 0;
   #troubles = 0;
@@ -138,6 +153,10 @@ class QueueRun {
   #work(): void {
     // Blocking comes first, and also happens when no campaign is running.
     this.#attempt(() => applyRequests(this.#services.database, this.#services.clock));
+    // This comes before the campaigns are read, because it can change them.
+    for (const started of this.#attempt(() => this.#limit.listStarted()) ?? []) {
+      this.#attempt(() => this.#closeStarted(started));
+    }
     const campaigns = this.#find('campaigns', 'running', MAX_CAMPAIGNS)
       .flatMap((record) => this.#attempt(() => readCampaign(record)) ?? [])
       .sort((a, b) => a.confirmedAt.getTime() - b.confirmedAt.getTime());
@@ -162,7 +181,7 @@ class QueueRun {
   #closeOldTests(tests: StoredRecord[]): StoredRecord[] {
     const having = (status: string) => tests.filter(({ data }) => data['status'] === status);
     for (const test of having('sending')) {
-      if (this.#now() - sendingSince(test) > UNCERTAIN_AFTER) {
+      if (this.#isOld(test)) {
         this.#attempt(() => saveTestOutcome(this.#services.database, test, STOPPED));
       }
     }
@@ -205,7 +224,7 @@ class QueueRun {
     const started = this.#limit.start(record, data, [approvalOf(email.to)], this.#ownReport);
     if (started.status !== 'started') return;
     const sending = { ...record, updateTime: started.updateTime };
-    this.#handOver({ email, attempts, sendingAt }, (outcome) =>
+    this.#handOver({ email, attempts, sendingAt, mayLeave: () => true }, (outcome) =>
       saveTestOutcome(database, sending, outcome, this.#isLimitReached),
     );
   }
@@ -242,8 +261,9 @@ class QueueRun {
   #limitReached(): LimitReached | undefined {
     const until = this.#limit.reachedUntil(this.#isLimitReached);
     const queue = this.#campaigns
-      // Those with a problem use up nothing of the limit.
+      // Those with a problem, and those that she stopped, use up nothing of the limit.
       .filter(({ counts, problem }) => remaining(counts) > 0 && problem === null)
+      .filter(({ status }) => status === 'running')
       .map(({ path, counts }) => ({
         campaignId: path.slice(path.lastIndexOf('/') + 1),
         emails: remaining(counts),
@@ -255,12 +275,30 @@ class QueueRun {
   /** Makes everybody "uncertain" whose run stopped before it saved the result. */
   #closeOld(campaign: JobCampaign): true {
     for (const recipient of this.#find(`${campaign.path}/recipients`, 'sending', BATCH)) {
-      if (this.#now() - sendingSince(recipient) > UNCERTAIN_AFTER) {
+      if (this.#isOld(recipient)) {
         saveOutcome(this.#services.database, campaign, recipient, STOPPED);
       }
     }
     return true;
   }
+
+  /** The same for one recipient, whose campaign can be paused or cancelled by now. */
+  #closeStarted(started: StartedEmail): void {
+    const { database } = this.#services;
+    // Nearly always, her result is saved. Then this one read is all that it costs.
+    const [recipient] = database.read([started.path]);
+    if (recipient?.data['status'] === 'sending') {
+      // Another run may be sending to her right now.
+      if (!this.#isOld(recipient)) return;
+      const [campaign] = database.read([campaignOf(started.path)]);
+      if (!campaign) throw new JobError('damaged-campaign');
+      saveOutcome(database, readCounted(campaign), recipient, STOPPED);
+    }
+    this.#limit.forget(started);
+  }
+
+  #isOld = (sending: StoredRecord): boolean =>
+    this.#now() - sendingSince(sending) > UNCERTAIN_AFTER;
 
   #sendWaiting(campaign: JobCampaign): void {
     /** They may still be waiting, but get no second turn in this run. */
@@ -278,6 +316,8 @@ class QueueRun {
         if (held.has(recipient.path)) continue;
         if (this.#isOver()) return;
         if (!this.#sendTo(campaign, recipient, pictures)) held.add(recipient.path);
+        // She paused or cancelled it. The other campaigns still get their turn.
+        if (campaign.status !== 'running') return;
         // Searching on would use up the free reads of the day without sending anything.
         if (this.#refusals >= MAX_TROUBLES) return;
       }
@@ -317,8 +357,9 @@ class QueueRun {
     }
     const check = this.#attempt(() => checkBeforeEmail(this.#services, recipient, customer));
     if (check?.status === 'not-chosen') this.#isReplaced = true;
+    if (check?.status === 'not-running') campaign.status = check.status;
     // She keeps waiting.
-    if (!check || check.status === 'not-chosen') return false;
+    if (!check || check.status === 'not-chosen' || check.status === 'not-running') return false;
     if (check.status === 'blocked') {
       saveOutcome(database, campaign, recipient, { status: 'skipped', reason: check.reason });
       return true;
@@ -332,25 +373,41 @@ class QueueRun {
     // Without this, another run may be sending to her right now.
     if (started?.status !== 'started') return false;
     const sending = { path: recipient.path, updateTime: started.updateTime };
-    return this.#handOver({ email: built.email, attempts, sendingAt }, (outcome) =>
-      saveOutcome(database, campaign, sending, outcome),
-    );
+    const mayLeave = () => {
+      const isStopped = !isRunning(database.read([campaign.path])[0]);
+      if (isStopped) campaign.status = 'not-running';
+      return !isStopped;
+    };
+    return this.#handOver({ email: built.email, attempts, sendingAt, mayLeave }, (outcome) => {
+      saveOutcome(database, campaign, sending, outcome);
+      this.#limit.forget(recipient);
+    });
   }
 
   /** Returns whether the result is final. `save` must save it for the record that was started. */
   #handOver(
-    { email, attempts, sendingAt }: { email: EmailMessage; attempts: number; sendingAt: Date },
+    { email, attempts, sendingAt, mayLeave }: StartedMessage,
     save: (outcome: SentOutcome) => void,
   ): boolean {
-    const { gmail } = this.#services;
-    const isLate = this.#now() - sendingAt.getTime() >= LATEST_HAND_OVER;
-    const result = isLate ? 'too-late' : handOver(gmail, email);
-    if (result === 'sent') this.#sent += 1;
-    if (result === 'limit-reached') this.#isLimitReached = true;
-    if (result === 'too-late' || result === 'limit-reached') {
-      // Certainly not sent, and not her fault.
+    /** Certainly not sent, and not her fault. */
+    const undo = () => {
       save({ status: 'waiting', attempts });
       this.#limit.giveBack();
+    };
+    let isStopped: boolean;
+    try {
+      isStopped = !mayLeave();
+    } catch (error) {
+      undo();
+      throw error;
+    }
+    // This comes after the question, because the answer can take a while.
+    const isLate = this.#now() - sendingAt.getTime() >= LATEST_HAND_OVER;
+    const result = isStopped || isLate ? 'not-sent' : handOver(this.#services.gmail, email);
+    if (result === 'sent') this.#sent += 1;
+    if (result === 'limit-reached') this.#isLimitReached = true;
+    if (result === 'not-sent' || result === 'limit-reached') {
+      undo();
       return false;
     }
     this.#limit.settle();

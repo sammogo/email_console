@@ -28,9 +28,15 @@ export interface LastCampaign {
   counts: CampaignCounts;
 }
 
+export interface CurrentCampaigns {
+  campaigns: ConfirmedCampaign[];
+  /** There can be others that were not read. */
+  isMore: boolean;
+}
+
 export interface CurrentCampaignStore {
-  /** Reads at most `atMost` campaigns that are being sent, in any order. */
-  listRunning(atMost: number): Promise<ConfirmedCampaign[]>;
+  /** Reads at most `atMost` running and paused campaigns. Paused ones never displace a running one. */
+  listCurrent(atMost: number): Promise<CurrentCampaigns>;
   /** Reads only one. Gives undefined when no campaign was ever confirmed. */
   lastConfirmed(): Promise<LastCampaign | undefined>;
 }
@@ -63,11 +69,12 @@ export type Finish =
       isLimitReached: boolean;
     }
   /** "problem" means that the cloud job cannot send this campaign. */
-  | { kind: 'stopped' | 'problem' | 'damaged' | 'too-many' };
+  | { kind: 'paused' | 'stopped' | 'problem' | 'damaged' | 'too-many' };
 
-export interface RunningCampaign {
+export interface CurrentCampaign {
   id: string;
   name: string;
+  isPaused: boolean;
   counts: CampaignCounts;
   finish: Finish;
 }
@@ -81,9 +88,9 @@ export type Home =
       sending: SendingCheck;
     }
   | {
-      kind: 'running';
-      /** In the order of sending. */
-      campaigns: RunningCampaign[];
+      kind: 'current';
+      /** The running ones in the order of sending, and then the paused ones. */
+      campaigns: CurrentCampaign[];
       /** There can be others that were not read. */
       isMore: boolean;
       sending: SendingCheck;
@@ -92,7 +99,7 @@ export type Home =
   | { kind: 'last'; campaign: LastCampaign };
 
 /** Together with the daily limit, the choice and the account, these are 10 entries. */
-export const MOST_RUNNING = 7;
+export const MOST_CURRENT = 7;
 
 /** Reads the chosen account alone, because there can be many others. */
 async function readChosen({ senders, clock }: HomeServices) {
@@ -132,15 +139,27 @@ interface Situation {
   sending: SendingCheck;
   now: Date;
   dailyLimit: number;
-  isMore: boolean;
+  /** There can be running campaigns that were not read. */
+  isMoreRunning: boolean;
+}
+
+/** The last report can still count campaigns that were paused after it, but nobody waits for them. */
+function withoutPaused(sender: Sender | undefined, paused: ConfirmedCampaign[]) {
+  if (!sender?.limitReached) return sender;
+  const { limitReached } = sender;
+  const queue = limitReached.queue.filter(
+    ({ campaignId }) => !paused.some(({ id }) => id === campaignId),
+  );
+  return { ...sender, limitReached: { ...limitReached, queue } };
 }
 
 function finishOf(
   campaign: ConfirmedCampaign,
   waitingFirst: number,
-  { chosenId, sender, sending, now, dailyLimit, isMore }: Situation,
+  { chosenId, sender, sending, now, dailyLimit, isMoreRunning }: Situation,
 ): Finish {
   if (hasDamagedCounts(campaign)) return { kind: 'damaged' };
+  if (campaign.status === 'paused') return { kind: 'paused' };
   if (campaign.problem) return { kind: 'problem' };
   if (sending.status !== 'ready') return { kind: 'stopped' };
   const { counts } = campaign;
@@ -153,34 +172,40 @@ function finishOf(
     return { kind: 'expected', date, dailyLimit, isLimitReached: true };
   }
   // Nobody knows how many emails of the others come first.
-  if (isMore) return { kind: 'too-many' };
+  if (isMoreRunning) return { kind: 'too-many' };
   const emails = remaining(counts);
   const date = estimateFinish({ emails, waitingFirst, limit: dailyLimit, now })!;
   return { kind: 'expected', date, dailyLimit, isLimitReached: false };
 }
 
-async function loadRunning(services: HomeServices, running: ConfirmedCampaign[]): Promise<Home> {
+async function loadCurrent(
+  services: HomeServices,
+  { campaigns: found, isMore }: CurrentCampaigns,
+): Promise<Home> {
   const [dailyLimit, chosen] = await Promise.all([services.dailyLimit.get(), readChosen(services)]);
-  const isMore = running.length === MOST_RUNNING;
-  const situation = { ...chosen, dailyLimit, isMore };
+  // The cloud job sends the oldest first.
+  const oldestFirst = found.toSorted((a, b) => a.confirmedAt.getTime() - b.confirmedAt.getTime());
+  const running = oldestFirst.filter(({ status }) => status === 'running');
+  const paused = oldestFirst.filter(({ status }) => status === 'paused');
+  const sender = withoutPaused(chosen.sender, paused);
+  // Running ones are read first, so all of them are here when anything else is.
+  const isMoreRunning = running.length === MOST_CURRENT;
+  const situation = { ...chosen, sender, dailyLimit, isMoreRunning };
   let waitingFirst = 0;
-  const campaigns = running
-    // The cloud job sends the oldest first.
-    .toSorted((a, b) => a.confirmedAt.getTime() - b.confirmedAt.getTime())
-    .map((campaign) => {
-      const { id, name, counts } = campaign;
-      const finish = finishOf(campaign, waitingFirst, situation);
-      // The others use up nothing of the daily limit.
-      if (finish.kind === 'expected') waitingFirst += remaining(counts);
-      return { id, name, counts, finish };
-    });
+  const campaigns = [...running, ...paused].map((campaign) => {
+    const { id, name, status, counts } = campaign;
+    const finish = finishOf(campaign, waitingFirst, situation);
+    // The others use up nothing of the daily limit.
+    if (finish.kind === 'expected') waitingFirst += remaining(counts);
+    return { id, name, isPaused: status === 'paused', counts, finish };
+  });
   const { sending, now: checkedAt } = chosen;
-  return { kind: 'running', campaigns, isMore, sending, checkedAt };
+  return { kind: 'current', campaigns, isMore, sending, checkedAt };
 }
 
 async function load(services: HomeServices): Promise<Home> {
-  const running = await services.campaigns.listRunning(MOST_RUNNING);
-  if (running.length > 0) return loadRunning(services, running);
+  const current = await services.campaigns.listCurrent(MOST_CURRENT);
+  if (current.campaigns.length > 0) return loadCurrent(services, current);
   // One after another, so that the steps cost no reads after the first campaign.
   const campaign = await services.campaigns.lastConfirmed();
   return campaign ? { kind: 'last', campaign } : loadSteps(services);

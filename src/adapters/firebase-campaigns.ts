@@ -32,7 +32,11 @@ import {
   type CampaignStore,
 } from '../modules/campaigns/counts.ts';
 import type { Draft, DraftContent, DraftStore } from '../modules/campaigns/drafts.ts';
-import type { CurrentCampaignStore, LastCampaign } from '../modules/campaigns/home.ts';
+import type {
+  CurrentCampaigns,
+  CurrentCampaignStore,
+  LastCampaign,
+} from '../modules/campaigns/home.ts';
 import type { TemplatePicture } from '../modules/templates/pictures.ts';
 import type { Template } from '../modules/templates/templates.ts';
 import type { StopWatching, Watcher } from '../shared/watcher.ts';
@@ -40,7 +44,14 @@ import { setPictures, setTemplate } from './firebase-templates.ts';
 import { saveTogether } from './firebase-transaction.ts';
 import { watchEntry } from './firebase-watch.ts';
 
-const STATUSES: Campaign['status'][] = ['draft', 'preparing', 'running', 'finished'];
+const STATUSES: Campaign['status'][] = [
+  'draft',
+  'preparing',
+  'running',
+  'paused',
+  'cancelled',
+  'finished',
+];
 
 /**
  * `campaigns/{id}` holds a campaign, with its `status` and, once it is confirmed, its `counts` and
@@ -60,14 +71,35 @@ export class FirebaseCampaigns
     this.#database = database;
   }
 
-  async runningCounts(): Promise<CampaignCounts[]> {
-    return (await this.#withStatus('running')).map((entry) => readCounts(entry.data()['counts']));
+  runningCounts(): Promise<CampaignCounts[]> {
+    return this.#countsWith('running');
   }
 
-  async listRunning(atMost: number): Promise<ConfirmedCampaign[]> {
-    const campaigns = collection(this.#database, 'campaigns');
-    const running = query(campaigns, where('status', '==', 'running'), limit(atMost));
-    return (await getDocsFromServer(running)).docs.map(toCampaign).filter(isConfirmed);
+  pausedCounts(): Promise<CampaignCounts[]> {
+    return this.#countsWith('paused');
+  }
+
+  async #countsWith(status: Campaign['status']): Promise<CampaignCounts[]> {
+    return (await this.#withStatus(status)).map((entry) => readCounts(entry.data()['counts']));
+  }
+
+  async listCurrent(atMost: number): Promise<CurrentCampaigns> {
+    // One query, so that a campaign that is paused or resumed meanwhile is not missed. A range of
+    // one field needs no index of its own, and the end of the alphabet puts "running" first.
+    const current = query(
+      collection(this.#database, 'campaigns'),
+      where('status', '>=', 'paused'),
+      where('status', '<=', 'running'),
+      orderBy('status', 'desc'),
+      limit(atMost),
+    );
+    const { docs } = await getDocsFromServer(current);
+    // "preparing" is between the two.
+    const campaigns = docs
+      .map(toCampaign)
+      .filter(isConfirmed)
+      .filter(({ status }) => status === 'running' || status === 'paused');
+    return { campaigns, isMore: docs.length === atMost };
   }
 
   async lastConfirmed(): Promise<LastCampaign | undefined> {
@@ -182,6 +214,20 @@ export class FirebaseCampaigns
       }
       // It is a draft already when another device was faster, or when an answer was lost.
       return status === 'preparing' || status === 'draft';
+    });
+  }
+
+  changeStatus(
+    id: string,
+    from: readonly Campaign['status'][],
+    to: ConfirmedCampaign['status'],
+  ): Promise<Campaign['status'] | undefined> {
+    return saveTogether(this.#database, async (transaction) => {
+      const entry = this.#campaign(id);
+      const status = statusOf(await transaction.get(entry)) as Campaign['status'] | undefined;
+      if (!status || !from.includes(status)) return status;
+      transaction.update(entry, { status: to });
+      return to;
     });
   }
 

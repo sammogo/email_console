@@ -12,7 +12,11 @@ import {
 import type { AttemptStore, FrozenContent, Recipient } from '../../modules/campaigns/confirm.ts';
 import type { CampaignCounts, CampaignStore } from '../../modules/campaigns/counts.ts';
 import type { Draft, DraftContent, DraftStore } from '../../modules/campaigns/drafts.ts';
-import type { CurrentCampaignStore, LastCampaign } from '../../modules/campaigns/home.ts';
+import type {
+  CurrentCampaigns,
+  CurrentCampaignStore,
+  LastCampaign,
+} from '../../modules/campaigns/home.ts';
 import type { TemplatePicture } from '../../modules/templates/pictures.ts';
 import type { Template, TemplateStore } from '../../modules/templates/templates.ts';
 import { FakeClock } from './fake-clock.ts';
@@ -53,6 +57,8 @@ export class FakeCampaigns
   readonly resultReads: number[] = [];
   /** The counts of running campaigns that are not in this list otherwise. */
   running: CampaignCounts[] = [];
+  /** The same for paused campaigns. */
+  paused: CampaignCounts[] = [];
   /** The connection is lost after this many more steps. Each call is one step. */
   stepsLeft = Infinity;
   /** The first step after that is still saved, and only its answer is lost. */
@@ -103,23 +109,32 @@ export class FakeCampaigns
   }
 
   runningCounts(): Promise<CampaignCounts[]> {
+    return this.#countsWith('running', this.running);
+  }
+
+  pausedCounts(): Promise<CampaignCounts[]> {
+    return this.#countsWith('paused', this.paused);
+  }
+
+  #countsWith(wanted: Campaign['status'], others: CampaignCounts[]): Promise<CampaignCounts[]> {
     return this.#step(() => {
       const own = [...this.#campaigns.values()].flatMap(({ status, frozen }) =>
-        frozen && status === 'running' ? frozen.counts : [],
+        frozen && status === wanted ? frozen.counts : [],
       );
-      const all = [...this.running, ...own];
+      const all = [...others, ...own];
       this.reads += all.length;
       return all;
     });
   }
 
-  listRunning(atMost: number): Promise<ConfirmedCampaign[]> {
+  listCurrent(atMost: number): Promise<CurrentCampaigns> {
     return this.#step(() => {
-      const running = this.#confirmed()
-        .filter(({ status }) => status === 'running')
+      const all = this.#confirmed();
+      const campaigns = (['running', 'paused'] as const)
+        .flatMap((wanted) => all.filter(({ status }) => status === wanted))
         .slice(0, atMost);
-      this.reads += running.length;
-      return running;
+      this.reads += campaigns.length;
+      return { campaigns, isMore: campaigns.length === atMost };
     });
   }
 
@@ -132,6 +147,20 @@ export class FakeCampaigns
       this.reads += 1;
       const { id, name, status, counts } = last;
       return { id, name, status, counts };
+    });
+  }
+
+  changeStatus(
+    id: string,
+    from: readonly Campaign['status'][],
+    to: ConfirmedCampaign['status'],
+  ): Promise<Campaign['status'] | undefined> {
+    return this.#step(() => {
+      const saved = this.#campaigns.get(id);
+      if (!saved || !from.includes(saved.status)) return saved?.status;
+      saved.status = to;
+      this.watching.tell();
+      return to;
     });
   }
 
@@ -327,7 +356,7 @@ export class FakeCampaigns
 
 function toCampaign({ draft, status, attemptId, frozen, problem }: Saved): Campaign {
   const shared = { id: draft.id, name: draft.name, createdAt: draft.createdAt };
-  if (frozen && (status === 'running' || status === 'finished')) {
+  if (frozen && status !== 'draft' && status !== 'preparing') {
     const { counts, template, confirmedBy, confirmedAt } = frozen;
     const { subject } = template;
     const sent = { counts, subject, confirmedBy, confirmedAt, ...(problem && { problem }) };

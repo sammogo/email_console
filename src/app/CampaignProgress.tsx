@@ -19,7 +19,7 @@ interface Props {
 }
 
 /** The numbers of a campaign. Those with a problem open the customers and their reasons. */
-export function CampaignProgress({ store, campaign: { id, counts } }: Props) {
+export function CampaignProgress({ store, campaign: { id, status: now, counts } }: Props) {
   const result = (status: ResultStatus) => (
     <Result store={store} id={id} status={status} count={counts[status]} />
   );
@@ -29,7 +29,11 @@ export function CampaignProgress({ store, campaign: { id, counts } }: Props) {
       <li>{result('failed')}</li>
       <li>{result('uncertain')}</li>
       <li>{result('skipped')}</li>
-      <li>{remaining(counts).toLocaleString('en-US')} remaining</li>
+      <li>
+        {remaining(counts).toLocaleString('en-US')}{' '}
+        {/* "Remaining" would sound as if they still get it. */}
+        {now === 'cancelled' ? 'cancelled' : 'remaining'}
+      </li>
     </ul>
   );
 }
