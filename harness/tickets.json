@@ -740,7 +740,7 @@
     ]
   },
   "EC-024": {
-    "status": "qa",
+    "status": "done",
     "failures": 2,
     "ticketHash": "00ed9aef6aed21d7bb49196b83ee21fa1b9c82011e612db7e52753c81fd74e45",
     "history": [
@@ -778,6 +778,11 @@
         "at": "2026-12-29T09:29:43.573Z",
         "status": "qa",
         "note": "Gates passed (quick) for code 51879d49091c."
+      },
+      {
+        "at": "2026-12-29T09:53:04.200Z",
+        "status": "done",
+        "note": "QA passed. Gates passed (full) for code 51879d49091c."
       }
     ]
   },
