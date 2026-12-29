@@ -139,19 +139,22 @@ class QueueRun {
     // for a campaign, the results of new emails could not be saved either, so none are sent.
     const healthy = campaigns.filter((campaign) => this.#attempt(() => this.#closeOld(campaign)));
     const tests = this.#attempt(() => findTests(this.#services.database)) ?? [];
-    const waiting = this.#attempt(() => this.#closeOldTests(tests)) ?? [];
+    const waiting = this.#closeOldTests(tests);
     if (healthy.length > 0 || waiting.length > 0) this.#limit.open();
     for (const test of waiting) this.#attempt(() => this.#handleTest(test));
     for (const campaign of healthy) this.#attempt(() => this.#sendWaiting(campaign));
     if (tests.length > 0) this.#endTests();
   }
 
-  /** The same as closeOld(). Returns the tests that are waiting, oldest first. */
+  /**
+   * The same as closeOld(). Returns the tests that are waiting, oldest first. A problem with one test
+   * does not stop the others, while a database that saves nothing at all ends the run here.
+   */
   #closeOldTests(tests: StoredRecord[]): StoredRecord[] {
     const having = (status: string) => tests.filter(({ data }) => data['status'] === status);
     for (const test of having('sending')) {
       if (this.#now() - sendingSince(test) > UNCERTAIN_AFTER) {
-        saveTestOutcome(this.#services.database, test, STOPPED);
+        this.#attempt(() => saveTestOutcome(this.#services.database, test, STOPPED));
       }
     }
     return having('waiting').sort((a, b) => requestedAt(a) - requestedAt(b));
@@ -184,7 +187,11 @@ class QueueRun {
       this.#isReplaced = true;
       return;
     }
-    const data = { status: 'sending', attempts: attempts + 1, sendingAt, senderId: account!.id };
+    const data = {
+      ...{ status: 'sending', attempts: attempts + 1, sendingAt, senderId: account!.id },
+      // An earlier run may have saved that it waits for the daily limit. That is over now.
+      isDelayed: false,
+    };
     const started = this.#limit.start(record, data, [approvalOf(email.to)]);
     if (started.status !== 'started') return;
     const sending = { ...record, updateTime: started.updateTime };

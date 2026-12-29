@@ -69,6 +69,7 @@ describe('EC-027: readCampaign', () => {
     ['a number of pictures that is a text', { ...CAMPAIGN, pictureCount: '1' }],
     ['half a picture', { ...CAMPAIGN, pictureCount: 0.5 }],
     ['fewer than 0 pictures', { ...CAMPAIGN, pictureCount: -1 }],
+    ['more than 3 pictures', { ...CAMPAIGN, pictureCount: 4 }],
   ])('refuses a campaign with %s', (_name, data) => {
     expect(() => read(data)).toThrow(expect.objectContaining({ problem: 'damaged-campaign' }));
   });

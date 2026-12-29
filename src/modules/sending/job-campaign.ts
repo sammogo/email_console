@@ -2,6 +2,7 @@
 import type { BusinessDetails } from '../campaigns/business-details.ts';
 import { readCounts, remaining, type CampaignCounts } from '../campaigns/counts.ts';
 import { isSame } from '../../shared/is-same.ts';
+import { MAX_PICTURES } from '../templates/pictures.ts';
 import type { EmailParts } from './build-email.ts';
 import type { StoredRecord } from './job-database.ts';
 import { JobError } from './job-problem.ts';
@@ -42,7 +43,8 @@ export function hasEmail(data: object): data is FrozenEmail {
     hasTexts(details, ['name', 'address', 'email', 'phone']) &&
     // Without this number, nobody would notice a missing picture.
     Number.isSafeInteger(pictureCount) &&
-    pictureCount! >= 0
+    pictureCount! >= 0 &&
+    pictureCount! <= MAX_PICTURES
   );
 }
 

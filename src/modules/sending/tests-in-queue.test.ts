@@ -442,12 +442,19 @@ describe('EC-030 AC-6: a test and a running campaign', () => {
   });
 
   it('hands over nothing when saving "sending" took a minute', () => {
-    const world = new World().addTest();
+    // An earlier run had to wait for the daily limit.
+    const world = new World().addTest('one', { isDelayed: true });
     world.run(once(isStart, 'after', () => world.clock.advanceMinutes(1)));
     expect(world.sent).toEqual([]);
-    expect(world.test()).toMatchObject({ status: 'waiting', attempts: 0 });
-    expect(world.test()).not.toHaveProperty('isDelayed');
+    expect(world.test()).toMatchObject({ status: 'waiting', attempts: 0, isDelayed: false });
     expect(world.places()).toBe(0);
+  });
+
+  it('still says that a test is delayed when Gmail accepts no more again', () => {
+    const world = new World().addTest('one', { isDelayed: true });
+    world.answers.push(new DailyLimitError());
+    world.run();
+    expect(world.test()).toMatchObject({ status: 'waiting', attempts: 0, isDelayed: true });
   });
 });
 
@@ -678,6 +685,7 @@ describe('EC-030: damaged tests', () => {
     ['no attempts', { attempts: '0' }, 'cannot-be-built'],
     ['no number of pictures', { pictureCount: null }, 'cannot-be-built'],
     ['a negative number of pictures', { pictureCount: -1 }, 'cannot-be-built'],
+    ['more than 3 pictures', { pictureCount: 4 }, 'cannot-be-built'],
     ['a missing picture', { pictureCount: 3 }, 'damaged-pictures'],
     ['a picture too many', { pictureCount: 1 }, 'damaged-pictures'],
     ['a damaged time', { requestedAt: 'yesterday', details: {} }, 'cannot-be-built'],
@@ -736,18 +744,46 @@ describe('EC-030: damaged tests', () => {
     expect(world.test()['status']).toBe('waiting');
   });
 
-  it('sends no test when an old one could not be ended, but still sends the campaign', () => {
+  /** Two tests whose run stopped, and a third one that waits together with a campaign. */
+  const withOldTests = () => {
     const world = setUp();
     const sendingAt = new Date(world.clock.now().getTime() - 11 * MINUTE);
-    world.addTest('old', { status: 'sending', sendingAt }, []);
+    world.addTest('a', { status: 'sending', sendingAt }, []);
+    return world.addTest('b', { status: 'sending', sendingAt }, []);
+  };
+
+  it('an old one that can never be ended does not stop the others', () => {
+    const world = withOldTests();
     const refuse: Interrupt = (step, moment) => {
-      const isEnd = step !== 'gmail' && step.changes[0]?.data['status'] === 'uncertain';
+      const isEnd = step !== 'gmail' && step.kind === 'save' && step.paths[0] === 'testEmails/a';
       if (isEnd && moment === 'before') throw new JobError('refused-request');
     };
     expect(world.run(refuse)).toBe('refused-request');
-    expect(world.sentTo()).toEqual(['ana', 'bea']);
+    expect(world.sentTo()).toEqual(['owner', 'ana', 'bea']);
+    expect(world.test()).toMatchObject(sentWithReport);
+    expect(world.test('b')).toMatchObject({ status: 'uncertain', reason: 'run-stopped' });
+    // It is never sent, and ends when saving works again.
+    expect(world.test('a')['status']).toBe('sending');
     expect(world.run()).toBeUndefined();
-    expect(world.sentTo()).toEqual(['ana', 'bea', 'owner']);
+    expect(world.test('a')).toMatchObject({ status: 'uncertain', reason: 'run-stopped' });
+    expect(world.sent).toHaveLength(3);
+  });
+
+  it.each<JobProblem>([
+    'refused-request',
+    'no-answer',
+    'free-limit',
+    'no-permission',
+    'maybe-saved',
+  ])('sends nothing when no result can be saved at all (%s)', (problem) => {
+    const world = withOldTests();
+    const refuse: Interrupt = (step, moment) => {
+      const isSave = step !== 'gmail' && step.kind === 'save';
+      if (isSave && moment === 'before') throw new JobError(problem);
+    };
+    expect(world.run(refuse)).toBe(problem);
+    expect(world.sent).toEqual([]);
+    expect(world.test()).toMatchObject({ status: 'waiting', attempts: 0 });
   });
 });
 
