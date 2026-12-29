@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeError } from '../adapters/fakes/fake-error.ts';
 import { fakeServices } from '../adapters/fakes/fake-services.ts';
-import { addCustomer } from '../modules/contacts/customers.ts';
+import { addCustomer, type ManyInGroupStatus } from '../modules/contacts/customers.ts';
 import { GroupPage } from './GroupPage.tsx';
 
 beforeEach(() => {
@@ -155,6 +155,25 @@ describe('EC-012: removing many customers', () => {
       '2 customers were removed from Loyal customers. 1 customer was not in it any more.',
     );
     expect(screen.getByText(/^This group has no customers/)).toBeTruthy();
+  });
+
+  it('EC-021: keeps a customer who is selected at her new address while her old one is saved', async () => {
+    const { customers } = await open(1);
+    const reply = Promise.withResolvers<ManyInGroupStatus[]>();
+    const change = vi.spyOn(customers, 'setManyInGroup').mockReturnValueOnce(reply.promise);
+    await tick(0);
+    await press('Remove from group');
+    const [before] = await customers.list(1);
+    const moved = { id: 'new', email: 'new@example.com', firstName: '', lastName: '' };
+    expect(await customers.edit(before!, moved)).toBe('saved');
+    await press('Select all customers');
+    reply.resolve(['missing']);
+    expect(await screen.findByText(/^1 customer was skipped/)).toBeTruthy();
+    expect(screen.getByText('1 customer selected')).toBeTruthy();
+    await press('Remove from group');
+    expect(change.mock.lastCall![0]).toMatchObject([{ id: 'new', linkCode: before!.linkCode }]);
+    expect(await customers.countInGroup('loyal')).toBe(0);
+    expect(screen.getByText('No customers selected')).toBeTruthy();
   });
 
   it('uses the new name after a rename', async () => {

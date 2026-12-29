@@ -1,16 +1,17 @@
 import type { ReactNode } from 'react';
 import type { Customer } from '../modules/contacts/customers.ts';
+import type { CustomerKey } from '../modules/suppression/do-not-send.ts';
 import { customerCount } from './customer-pages.ts';
 import { ErrorMessage } from './parts.tsx';
 import { useAction } from './use-action.ts';
 import type { Selection } from './use-selection.ts';
 
 interface Props {
-  selection: Selection;
+  selection: Selection<CustomerKey>;
   /** Reads all customers, also those that are not shown. */
   loadAll: () => Promise<Customer[]>;
   /** What can be done with the selected customers. */
-  children: ReactNode;
+  children?: ReactNode;
 }
 
 /** Says how many customers are selected. CustomerList has the checkboxes. */

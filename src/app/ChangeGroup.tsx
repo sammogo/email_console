@@ -31,7 +31,7 @@ export function ChangeGroup({ store, selection, group, isMember, onDone }: Props
     setResult(undefined);
     const report = await changeGroup({ customers: store }, selected, group.id, isMember);
     const done = [...report.changed, ...report.unchanged];
-    selection.change([...done, ...report.missing], false);
+    selection.remove([...done, ...report.missing]);
     setResult({ groupName: group.name, report });
     onDone?.(done);
   });

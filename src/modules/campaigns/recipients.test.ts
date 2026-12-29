@@ -9,7 +9,13 @@ type Fakes = ReturnType<typeof fakeServices>;
 const AT = new Date('2026-01-05T09:00:00.000Z');
 const unsubscribed = { unsubscribedAt: AT, unsubscribedVia: 'owner' };
 const bounced = { bouncedAt: AT };
-const NOBODY: Audience = { everyone: false, groupIds: [], customerIds: [], excludedGroupIds: [] };
+const NOBODY: Audience = {
+  everyone: false,
+  groupIds: [],
+  customerIds: [],
+  linkCodes: [],
+  excludedGroupIds: [],
+};
 const EVERYONE: Audience = { ...NOBODY, everyone: true };
 const nothing: WorkedOut = {
   recipients: [],
@@ -49,8 +55,11 @@ const addGroups = async (services: Fakes, count: number) => {
   for (const id of ids) await services.groups.add({ id, name: id });
   return ids;
 };
-const work = (services: Fakes, choice: Partial<Audience>) =>
-  workOutRecipients(services, { ...NOBODY, ...choice });
+/** The selected customers have the link codes of add(), unless the choice gives others. */
+const work = (services: Fakes, choice: Partial<Audience>) => {
+  const linkCodes = (choice.customerIds ?? []).map((id) => `code of ${id}`);
+  return workOutRecipients(services, { ...NOBODY, linkCodes, ...choice });
+};
 
 describe('EC-020 AC-1: everyone', () => {
   it('includes all customers with a valid address who are not blocked', async () => {
@@ -324,9 +333,187 @@ describe('EC-020: customers who change', () => {
     const services = await setUp();
     const ana = await addAna(services);
     await editCustomer(services, ana, { ...typed, email: 'new@example.com' });
-    expect(await work(services, { customerIds: [ana.id] })).toEqual({
+    const choice = { customerIds: [ana.id], linkCodes: [ana.linkCode] };
+    expect(await work(services, choice)).toEqual({
       ...nothing,
       missing: { groupIds: [], customerIds: [ana.id] },
+    });
+  });
+
+  it('EC-021: does not choose somebody else who has the address of a selected customer', async () => {
+    const services = await setUp();
+    const ana = await add(services, 'ana');
+    const bea = await add(services, 'bea');
+    await services.customers.remove(ana);
+    await services.customers.add({ ...ana, linkCode: 'code of somebody else' });
+    expect(await work(services, { customerIds: ['ana', 'bea'] })).toEqual({
+      recipients: [bea],
+      skipped: [],
+      missing: { groupIds: [], customerIds: ['ana'] },
+    });
+  });
+
+  it('EC-021: finds a selected customer in a chosen group after her address changed', async () => {
+    const services = await setUp();
+    const ana = await add(services, 'ana', ['loyal']);
+    const names = { firstName: 'ana', lastName: '' };
+    await services.customers.edit(ana, { id: 'new', email: 'new@example.com', ...names });
+    expect(await work(services, { groupIds: ['loyal'], customerIds: ['ana'] })).toEqual({
+      ...nothing,
+      recipients: [{ ...ana, id: 'new', email: 'new@example.com' }],
+    });
+  });
+
+  it.each([
+    ['before', 'zoe'],
+    ['after', 'bea'],
+  ])(
+    'EC-021: includes a customer who was selected again at a new address that is sorted %s the old one',
+    async (_name, oldId) => {
+      const services = await setUp();
+      const old = await add(services, oldId);
+      const names = { firstName: oldId, lastName: '' };
+      await services.customers.edit(old, { id: 'new', email: 'new@example.com', ...names });
+      // The screen saves the IDs in this order, and tells her to select a moved customer again.
+      const customerIds = [oldId, 'new'].sort();
+      const linkCodes = [old.linkCode, old.linkCode];
+      const { recipients, skipped } = await work(services, { customerIds, linkCodes });
+      expect(recipients).toEqual([{ ...old, id: 'new', email: 'new@example.com' }]);
+      expect(skipped).toEqual([]);
+    },
+  );
+
+  describe.each([
+    ['the old ID first', ['old', 'new']],
+    ['the new ID first', ['new', 'old']],
+  ])('EC-021: a customer who is selected with two IDs, %s', (_name, customerIds) => {
+    const linkCodes = ['code of old', 'code of old'];
+    /** She has the ID "new" by now. */
+    const move = async (services: Fakes, groupIds?: string[]) => {
+      const old = await add(services, 'old', groupIds);
+      const after = { id: 'new', email: 'new@example.com', firstName: 'old', lastName: '' };
+      expect(await services.customers.edit(old, after)).toBe('saved');
+      return { ...old, ...after };
+    };
+
+    it.each([
+      ['with', ['loyal']],
+      ['without', []],
+    ])('is included once %s her group chosen too, and is not missing', async (_with, groupIds) => {
+      const services = await setUp();
+      const now = await move(services, ['loyal']);
+      const choice = { customerIds, linkCodes, groupIds };
+      expect(await work(services, choice)).toEqual({ ...nothing, recipients: [now] });
+      expect(services.customers.reads).toBe(1);
+    });
+
+    it('does not bring in somebody else who has her old address', async () => {
+      const services = await setUp();
+      const now = await move(services);
+      await services.customers.add({ ...now, id: 'old', linkCode: 'code of somebody else' });
+      expect(await work(services, { customerIds, linkCodes })).toEqual({
+        ...nothing,
+        recipients: [now],
+      });
+    });
+
+    it('is found when her IDs are read in different steps', async () => {
+      const services = await setUp();
+      const now = await move(services);
+      const others = Array.from({ length: 40 }, (_, index) => `c${index}`);
+      for (const id of others) await add(services, id);
+      const { recipients, missing } = await work(services, {
+        customerIds: [customerIds[0]!, ...others, customerIds[1]!],
+        linkCodes: ['code of old', ...others.map((id) => `code of ${id}`), 'code of old'],
+      });
+      expect(recipients).toHaveLength(41);
+      expect(recipients).toContainEqual(now);
+      expect(missing.customerIds).toEqual([]);
+    });
+
+    it('is missing once when she was deleted', async () => {
+      const services = await setUp();
+      await services.customers.remove(await move(services));
+      const result = await work(services, { customerIds, linkCodes });
+      expect([result.recipients, result.skipped]).toEqual([[], []]);
+      expect(result.missing.customerIds).toHaveLength(1);
+    });
+  });
+
+  /** The addresses she has had, from the first to the current one, in every order of their IDs. */
+  const histories = ['abc', 'acb', 'bac', 'bca', 'cab', 'cba'].map((ids) => ids.split(''));
+  /** Which of these addresses were selected, by position. */
+  const selections = [[0], [1], [2], [0, 1], [0, 2], [2, 0], [1, 2], [0, 1, 2], [2, 1, 0]];
+
+  describe.each(['not chosen', 'chosen', 'left out'])('EC-021: her group is %s', (group) => {
+    describe.each(['nobody', 'a stranger', 'a selected stranger'])(
+      'and %s has her first address',
+      (stranger) => {
+        it.each(['never', 'before moving', 'after moving'])(
+          'counts exactly who was chosen, once, with every order of three IDs (unsubscribed: %s)',
+          async (unsubscribes) => {
+            for (const history of histories) {
+              for (const positions of selections) {
+                const services = await setUp();
+                const [first, , current] = history as [string, string, string];
+                let her = await add(services, first, ['loyal']);
+                const other: Customer = { ...her, linkCode: 'stranger', groupIds: [] };
+                if (unsubscribes === 'before moving') await unsubscribe(services, her);
+                for (const id of history.slice(1)) {
+                  const after = { id, email: `${id}@example.com`, firstName: 'Her', lastName: '' };
+                  expect(await services.customers.edit(her, after)).toBe('saved');
+                  her = { ...her, ...after };
+                }
+                if (unsubscribes === 'after moving') await unsubscribe(services, her);
+                if (stranger !== 'nobody') {
+                  expect(await services.customers.add(other)).toBe(true);
+                }
+
+                const keys = positions.map((at) => ({ id: history[at]!, linkCode: her.linkCode }));
+                const isSelected = stranger === 'a selected stranger';
+                if (isSelected) keys.push({ id: first, linkCode: 'stranger' });
+                const { recipients, skipped, missing } = await work(services, {
+                  customerIds: keys.map(({ id }) => id),
+                  linkCodes: keys.map(({ linkCode }) => linkCode),
+                  groupIds: group === 'chosen' ? ['loyal'] : [],
+                  excludedGroupIds: group === 'left out' ? ['loyal'] : [],
+                });
+
+                const isFound = group === 'chosen' || positions.includes(2);
+                // The do-not-send list belongs to the address, so it also blocks the stranger.
+                const block = unsubscribes === 'never' ? undefined : 'unsubscribed';
+                const herResult = block ?? (group === 'left out' ? 'excluded-group' : 'receives');
+                const expected = [
+                  ...(isFound ? [`${current} ${herResult}`] : []),
+                  ...(isSelected ? [`stranger ${block ?? 'receives'}`] : []),
+                ];
+                const nameOf = ({ id, linkCode }: Customer) =>
+                  linkCode === 'stranger' ? linkCode : id;
+                const actual = [
+                  ...recipients.map((customer) => `${nameOf(customer)} receives`),
+                  ...skipped.map(({ customer, reason }) => `${nameOf(customer)} ${reason}`),
+                ];
+                const situation = `${history.join()} with ${positions.join()}`;
+                expect(actual.sort(), situation).toEqual(expected.sort());
+                expect(missing.customerIds, situation).toHaveLength(isFound ? 0 : 1);
+              }
+            }
+          },
+        );
+      },
+    );
+  });
+
+  it('EC-021: uses her last record when she moves between two steps of reading', async () => {
+    const services = await setUp();
+    const old = await add(services, 'old', []);
+    const now = { ...old, id: 'new', email: 'new@example.com', groupIds: ['summer'] };
+    vi.spyOn(services.customers, 'getMany').mockResolvedValue([old, now]);
+    const linkCodes = [old.linkCode, old.linkCode];
+    const choice = { customerIds: ['old', 'new'], linkCodes, excludedGroupIds: ['summer'] };
+    expect(await work(services, choice)).toEqual({
+      ...nothing,
+      skipped: [{ customer: now, reason: 'excluded-group' }],
     });
   });
 
@@ -440,10 +627,12 @@ describe('EC-020: customers who change', () => {
     const old = await add(services, 'old', ['loyal']);
     const now = { ...old, id: 'new', email: 'new@example.com', groupIds: ['loyal', 'empty'] };
     vi.spyOn(services.customers, 'getMany').mockResolvedValue([now]);
+    // Another customer had the new address when she was selected, and was deleted later.
     const choice = { groupIds: ['loyal'], customerIds: ['new'], excludedGroupIds: ['empty'] };
     expect(await work(services, choice)).toEqual({
-      ...nothing,
+      recipients: [],
       skipped: [{ customer: now, reason: 'excluded-group' }],
+      missing: { groupIds: [], customerIds: ['new'] },
     });
   });
 });

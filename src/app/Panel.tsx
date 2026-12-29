@@ -1,5 +1,7 @@
 import type { Services } from '../adapters/connect.ts';
 import { AskBeforeLeaving } from './AskBeforeLeaving.tsx';
+import { EditCampaignPage, NewCampaignPage } from './CampaignPage.tsx';
+import { CampaignsPage } from './CampaignsPage.tsx';
 import { CustomerPage } from './CustomerPage.tsx';
 import { CustomersPage } from './CustomersPage.tsx';
 import { EditCustomerPage } from './EditCustomerPage.tsx';
@@ -18,16 +20,19 @@ const IMPORT = '#/customers/import';
 const GROUPS = '#/groups';
 const TEMPLATES = '#/templates';
 const NEW_TEMPLATE = '#/templates/new';
+const CAMPAIGNS = '#/campaigns';
+const NEW_CAMPAIGN = '#/campaigns/new';
 const SETTINGS = '#/settings';
 const ONE_CUSTOMER = /^#\/customers\/([0-9a-f]{64})(\/edit)?$/;
 const ONE_GROUP = /^#\/groups\/([0-9a-f]{32})$/;
 const ONE_TEMPLATE = /^#\/templates\/([0-9a-f]{32})$/;
+const ONE_CAMPAIGN = /^#\/campaigns\/([0-9a-f]{32})$/;
 const SCREENS = [
   { address: HOME, name: 'Home' },
   { address: CUSTOMERS, name: 'Customers' },
   { address: GROUPS, name: 'Groups' },
   { address: TEMPLATES, name: 'Templates' },
-  { address: '#/campaigns', name: 'Campaigns' },
+  { address: CAMPAIGNS, name: 'Campaigns' },
   { address: SETTINGS, name: 'Settings' },
 ];
 
@@ -36,6 +41,7 @@ function menuItemOf(address: string): string {
   if (address === IMPORT || ONE_CUSTOMER.test(address)) return CUSTOMERS;
   if (ONE_GROUP.test(address)) return GROUPS;
   if (address === NEW_TEMPLATE || ONE_TEMPLATE.test(address)) return TEMPLATES;
+  if (address === NEW_CAMPAIGN || ONE_CAMPAIGN.test(address)) return CAMPAIGNS;
   return address;
 }
 
@@ -48,6 +54,7 @@ export function Panel({ address: account, services }: { address: string; service
   const [, customerId, edit] = ONE_CUSTOMER.exec(address) ?? [];
   const groupId = ONE_GROUP.exec(address)?.[1];
   const templateId = ONE_TEMPLATE.exec(address)?.[1];
+  const campaignId = ONE_CAMPAIGN.exec(address)?.[1];
   const menuAddress = menuItemOf(address);
   return (
     <>
@@ -82,8 +89,18 @@ export function Panel({ address: account, services }: { address: string; service
             <PageHeading name="Edit template" />
             <EditTemplatePage key={templateId} services={services} id={templateId} />
           </>
+        ) : campaignId ? (
+          <>
+            <PageHeading name="Edit campaign" />
+            <EditCampaignPage
+              key={campaignId}
+              services={services}
+              account={account}
+              id={campaignId}
+            />
+          </>
         ) : (
-          <MenuScreen address={address} services={services} />
+          <MenuScreen address={address} account={account} services={services} />
         )}
       </main>
       <AskBeforeLeaving />
@@ -91,7 +108,13 @@ export function Panel({ address: account, services }: { address: string; service
   );
 }
 
-function MenuScreen({ address, services }: { address: string; services: Services }) {
+interface MenuScreenProps {
+  address: string;
+  account: string;
+  services: Services;
+}
+
+function MenuScreen({ address, account, services }: MenuScreenProps) {
   if (address === IMPORT) {
     return (
       <>
@@ -105,6 +128,14 @@ function MenuScreen({ address, services }: { address: string; services: Services
       <>
         <PageHeading name="New template" />
         <NewTemplatePage services={services} />
+      </>
+    );
+  }
+  if (address === NEW_CAMPAIGN) {
+    return (
+      <>
+        <PageHeading name="New campaign" />
+        <NewCampaignPage services={services} account={account} />
       </>
     );
   }
@@ -127,6 +158,8 @@ function MenuScreen({ address, services }: { address: string; services: Services
         <GroupsPage services={services} />
       ) : address === TEMPLATES ? (
         <TemplatesPage services={services} />
+      ) : address === CAMPAIGNS ? (
+        <CampaignsPage services={services} />
       ) : address === SETTINGS ? (
         <SettingsPage services={services} />
       ) : (

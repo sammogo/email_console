@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { fakeError } from '../adapters/fakes/fake-error.ts';
 import { fakeServices } from '../adapters/fakes/fake-services.ts';
+import { createDraft, EMPTY_DRAFT } from '../modules/campaigns/drafts.ts';
 import { addCustomer } from '../modules/contacts/customers.ts';
 import { createTemplate, EMPTY_TEMPLATE } from '../modules/templates/templates.ts';
 import { Panel } from './Panel.tsx';
@@ -44,13 +45,50 @@ it('lists every screen in the menu', () => {
 it.each([
   ['', 'Home'],
   ['#/', 'Home'],
-  ['#/campaigns', 'Campaigns'],
 ])('opens the address "%s" as %s and marks it in the menu', (hash, name) => {
   open(hash);
   expect(heading()).toBe(name);
   expect(current()).toEqual([name]);
   expect(screen.getByText('Coming soon')).toBeTruthy();
 });
+
+it('EC-021: opens the campaigns, a new one, and each at its own address', async () => {
+  const services = fakeServices();
+  const [may, june] = ['a', 'b'].map((digit) => digit.repeat(32));
+  await createDraft(services, { id: may!, createdBy: OWNER }, { ...EMPTY_DRAFT, name: 'May' });
+  await createDraft(services, { id: june!, createdBy: OWNER }, { ...EMPTY_DRAFT, name: 'June' });
+  open('#/campaigns', services);
+  expect(heading()).toBe('Campaigns');
+  expect(current()).toEqual(['Campaigns']);
+  expect(await screen.findByText('May')).toBeTruthy();
+  expect(screen.queryByText('Coming soon')).toBeNull();
+
+  goTo('#/campaigns/new');
+  expect(heading()).toBe('New campaign');
+  expect(current()).toEqual(['Campaigns']);
+  await userEvent.click(await screen.findByRole('button', { name: 'Save' }));
+  const saved = (await services.campaigns.listDrafts()).find(({ name }) => name === '');
+  expect(saved?.createdBy).toBe(OWNER);
+
+  goTo(`#/campaigns/${may}`);
+  expect(heading()).toBe('Edit campaign');
+  expect(current()).toEqual(['Campaigns']);
+  expect(await screen.findByDisplayValue('May')).toBeTruthy();
+
+  goTo(`#/campaigns/${june}`);
+  expect(screen.queryByDisplayValue('May')).toBeNull();
+  expect(await screen.findByDisplayValue('June')).toBeTruthy();
+});
+
+it.each(['#/campaigns/', '#/campaigns/may', `#/campaigns/${'a'.repeat(33)}`])(
+  'EC-021: does not look up a campaign at "%s"',
+  (hash) => {
+    const services = fakeServices();
+    open(hash, services);
+    expect(heading()).toBe('Page not found');
+    expect(services.campaigns.reads).toBe(0);
+  },
+);
 
 it('EC-004: opens the customer list, and one customer at her own address', async () => {
   const services = fakeServices();

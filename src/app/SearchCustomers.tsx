@@ -1,5 +1,6 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { findCustomers, type CustomerStore, type Found } from '../modules/contacts/customers.ts';
+import type { CustomerKey } from '../modules/suppression/do-not-send.ts';
 import { CustomerList } from './CustomerList.tsx';
 import { ErrorMessage } from './parts.tsx';
 import { useAction } from './use-action.ts';
@@ -7,7 +8,7 @@ import type { Selection } from './use-selection.ts';
 
 interface Props {
   store: CustomerStore;
-  selection: Selection;
+  selection: Selection<CustomerKey>;
   /** The normal list, shown while there is no search. */
   children: ReactNode;
 }
