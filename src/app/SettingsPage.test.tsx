@@ -133,6 +133,12 @@ it('keeps what was typed when saving fails', async () => {
   expect(missing()).toHaveLength(3);
 });
 
+it('EC-042: also shows the sending account', async () => {
+  await open();
+  const section = screen.getByRole('region', { name: 'Sending account' });
+  expect(await within(section).findByText(/^No Gmail account is connected/)).toBeTruthy();
+});
+
 it('can try again when the details could not be read', async () => {
   const services = fakeServices();
   services.business.offline = true;

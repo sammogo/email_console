@@ -1,16 +1,20 @@
 import { setLogLevel } from 'firebase/app';
 import type { Access } from '../modules/access/access.ts';
 import type { BusinessServices } from '../modules/campaigns/business-details.ts';
+import type { CampaignStore } from '../modules/campaigns/counts.ts';
 import type { AddServices, CustomerStore } from '../modules/contacts/customers.ts';
 import type { ImportStore } from '../modules/contacts/import-customers.ts';
 import type { GroupServices } from '../modules/groups/groups.ts';
+import type { SenderServices } from '../modules/sending/sending-account.ts';
 import type { SuppressionServices } from '../modules/suppression/do-not-send.ts';
 import type { TemplateServices } from '../modules/templates/templates.ts';
 import { connectHosted } from './connect-hosted.ts';
 import { FirebaseAccess } from './firebase-access.ts';
 import { FirebaseBusiness } from './firebase-business.ts';
+import { FirebaseCampaigns } from './firebase-campaigns.ts';
 import { FirebaseCustomers } from './firebase-customers.ts';
 import { FirebaseGroups } from './firebase-groups.ts';
+import { FirebaseSenders } from './firebase-senders.ts';
 import { FirebaseSuppressions } from './firebase-suppressions.ts';
 import { FirebaseTemplates } from './firebase-templates.ts';
 import { systemClock } from './system-clock.ts';
@@ -18,8 +22,15 @@ import { randomBytes, sha256 } from './web-crypto.ts';
 
 /** The outside services that the screens use. */
 export interface Services
-  extends AddServices, BusinessServices, GroupServices, SuppressionServices, TemplateServices {
+  extends
+    AddServices,
+    BusinessServices,
+    GroupServices,
+    SenderServices,
+    SuppressionServices,
+    TemplateServices {
   access: Access;
+  campaigns: CampaignStore;
   customers: CustomerStore & ImportStore;
 }
 
@@ -33,8 +44,10 @@ export async function connect(): Promise<Services> {
   return {
     access: new FirebaseAccess(connection),
     business: new FirebaseBusiness(connection.firestore),
+    campaigns: new FirebaseCampaigns(connection.firestore),
     customers: new FirebaseCustomers(connection.firestore),
     groups: new FirebaseGroups(connection.firestore),
+    senders: new FirebaseSenders(connection.firestore),
     suppressions: new FirebaseSuppressions(connection.firestore),
     templates: new FirebaseTemplates(connection.firestore),
     clock: systemClock,
