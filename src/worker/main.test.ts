@@ -54,15 +54,22 @@ describe('runQueue', () => {
     const ana = { ...names, email: 'ana@example.com', linkCode: 'code1', attempts: 0 };
     apps.answer([{ document: { name: root, updateTime, fields: campaign } }]);
     apps.answer([]);
+    const documents = 'projects/demo-example-shop/databases/(default)/documents';
+    const state = `${documents}/worker/state`;
+    const fields = toRestFields({ sentAt: [] });
+    apps.answer([
+      { found: { name: state, updateTime, fields } },
+      { missing: `${documents}/settings/sending` },
+    ]);
     const name = `${root}/recipients/ana`;
     apps.answer([{ document: { name, updateTime, fields: toRestFields(ana) } }]);
-    apps.answer({ writeResults: [{ updateTime }] });
+    apps.answer({ writeResults: [{ updateTime }, { updateTime }] });
     apps.answer({ writeResults: [{ updateTime }, { updateTime }] });
     expect(runQueue(apps, clock)).toEqual({ sent: 1 });
     expect(apps.emails).toMatchObject([{ to: 'ana@example.com', name: 'Shop', subject: 'Hello' }]);
     expect(apps.emails[0]!.body).toContain('https://shop.example.com/unsubscribe#code1');
-    expect(apps.requests).toHaveLength(5);
-    const saved = JSON.parse(apps.requests[3]!.options.payload) as { writes: unknown[] };
+    expect(apps.requests).toHaveLength(6);
+    const saved = JSON.parse(apps.requests[4]!.options.payload) as { writes: unknown[] };
     expect(saved.writes).toMatchObject([
       {
         update: {
@@ -71,6 +78,8 @@ describe('runQueue', () => {
         },
         currentDocument: { updateTime },
       },
+      // EC-029: her place in the daily limit is saved in the same step.
+      { update: { name: state }, currentDocument: { updateTime } },
     ]);
     expect(apps.isLocked).toBe(false);
   });

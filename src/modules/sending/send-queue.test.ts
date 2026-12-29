@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { runOnTimer } from '../../../harness/lib/worker-simulator.ts';
 import { FakeClock } from '../../adapters/fakes/fake-clock.ts';
 import { FakeGmail } from '../../adapters/fakes/fake-gmail.ts';
 import {
@@ -56,8 +57,34 @@ class World {
   /** Everybody whose email reached Gmail, also when it was not accepted. */
   readonly tried: string[] = [];
 
-  constructor(dailyLimit = 10_000) {
+  /** What Gmail answers when the job asks how many emails are left. */
+  emailsLeft = () => 10_000;
+
+  /** `dailyLimit` is that of Gmail. The own limit is the highest one, unless a test changes it. */
+  constructor(dailyLimit = 10_000, hasState = true) {
     this.gmail = new FakeGmail(this.clock, dailyLimit);
+    this.setLimit(400);
+    if (hasState) this.setSentAt([]);
+  }
+
+  setLimit(dailyLimit: number): this {
+    this.store.put('settings/sending', { dailyLimit });
+    return this;
+  }
+
+  setSentAt(sentAt: unknown): this {
+    this.store.put('worker/state', { sentAt });
+    return this;
+  }
+
+  sentAt = () => this.store.data('worker/state')!['sentAt'] as Date[];
+
+  /** The most emails that Gmail accepted in any period of 24 hours. */
+  mostInOneDay(): number {
+    const times = this.gmail.sent.map(({ at }) => at.getTime());
+    const inDayUntil = (end: number) =>
+      times.filter((time) => time <= end && end - time < 24 * 60 * 60_000).length;
+    return Math.max(0, ...times.map(inDayUntil));
   }
 
   addCampaign(id: string, names: string[], change: Record<string, unknown> = {}): this {
@@ -83,8 +110,8 @@ class World {
   statuses = (id = 'one') => this.store.list(`campaigns/${id}/recipients`).map((one) => one.status);
   sentTo = () => this.gmail.sent.map(({ to }) => to.split('@')[0]);
 
-  readonly sender: EmailSender = {
-    send: (message) => {
+  readonly sender = {
+    send: (message: EmailMessage) => {
       const name = message.to.split('@')[0]!;
       this.tried.push(name);
       const problem = this.problems[name]?.shift();
@@ -93,7 +120,11 @@ class World {
     },
   };
 
-  run(database: JobDatabase = this.store, gmail: EmailSender = this.sender): { sent: number } {
+  run(
+    database: JobDatabase = this.store,
+    { send }: Pick<EmailSender, 'send'> = this.sender,
+  ): { sent: number } {
+    const gmail = { send, emailsLeft: () => this.emailsLeft() };
     return sendQueue({ database, gmail, clock: this.clock, siteAddress: SITE });
   }
 
@@ -124,7 +155,7 @@ class World {
 }
 
 const isStart = ({ changes }: DatabaseStep) => changes[0]?.data['status'] === 'sending';
-const isResult = ({ changes }: DatabaseStep) => changes.length === 2;
+const isResult = ({ changes }: DatabaseStep) => changes[1]?.data['counts'] !== undefined;
 const problemOf = (work: () => unknown): JobProblem | undefined => {
   try {
     work();
@@ -447,19 +478,19 @@ describe('EC-027: the queue', () => {
   it('reads and writes little for 100 emails of a campaign with 1,400 recipients', () => {
     const world = new World(100).addCampaign('one', numbered(1400));
     expect(world.run()).toEqual({ sent: 100 });
-    // The campaign, nobody who is "sending", and 6 searches for 20 who wait.
-    expect(world.store.reads).toBe(1 + 1 + 6 * 20);
-    // 3 for each email, and 2 for the one that Gmail refused.
-    expect(world.store.writes).toBe(3 * 100 + 2);
+    // The campaign, nobody who is "sending", the limit with its state, and 6 searches for 20.
+    expect(world.store.reads).toBe(1 + 1 + 2 + 6 * 20);
+    // 4 for each email. For the one that Gmail refused, 2 to start and 2 to undo it.
+    expect(world.store.writes).toBe(4 * 100 + 4);
   });
 
   it('does not search again after a search that found everybody', () => {
     const world = new World().addCampaign('one', numbered(20));
     world.run();
-    expect(world.store.reads).toBe(1 + 1 + 20 + 1);
+    expect(world.store.reads).toBe(1 + 1 + 2 + 20 + 1);
     const smaller = new World().addCampaign('one', numbered(19));
     smaller.run();
-    expect(smaller.store.reads).toBe(1 + 1 + 19);
+    expect(smaller.store.reads).toBe(1 + 1 + 2 + 19);
   });
 });
 
@@ -584,8 +615,9 @@ describe('EC-027: damaged data', () => {
     const starts = refuseStarts(world, (path) => path.startsWith('campaigns/one/'));
     expect(starts).toEqual([...names.slice(0, 3), 'bea']);
     expect(world.sentTo()).toEqual(['bea']);
-    // 2 campaigns, nobody who is "sending" in both, one search for 20 who wait, and Bea.
-    expect(world.store.reads).toBe(2 + 2 + 20 + 1);
+    // 2 campaigns, nobody who is "sending" in both, the limit with its state, one search for 20 who
+    // wait, and Bea.
+    expect(world.store.reads).toBe(2 + 2 + 2 + 20 + 1);
     world.expectConsistent('one');
     world.expectConsistent('two');
   });
@@ -596,7 +628,7 @@ describe('EC-027: damaged data', () => {
     const refused = names.slice(17, 20);
     const starts = refuseStarts(world, (path) => refused.some((name) => path.endsWith(name)));
     expect(starts).toEqual(names.slice(0, 20));
-    expect(world.store.reads).toBe(1 + 1 + 20);
+    expect(world.store.reads).toBe(1 + 1 + 2 + 20);
   });
 
   it('counts only refusals in a row, and separately for each campaign', () => {
@@ -638,6 +670,212 @@ describe('EC-027: damaged data', () => {
     );
     expect(problemOf(() => world.runWith(lose))).toBe('no-answer');
     expect(world.tried).toEqual([]);
+  });
+});
+
+describe('EC-029: the daily limit', () => {
+  const DAY = 24 * 60;
+  const later = { confirmedAt: new Date('2026-01-06T09:00:00.000Z') };
+
+  it('AC-1: spreads 250 emails over 3 days, with at most 100 in any 24 hours', () => {
+    const world = new World().setLimit(100).addCampaign('one', numbered(250));
+    const send = (message: EmailMessage) => {
+      world.sender.send(message);
+      world.clock.advanceMinutes(0.05);
+    };
+    const job = () => world.runWith(NOTHING, send);
+    const { runs, errors } = runOnTimer(job, world.clock, { everyMinutes: 10, forDays: 3 });
+    expect([runs, errors]).toEqual([432, []]);
+    expect(world.gmail.sent).toHaveLength(250);
+    world.expectNobodyTwice();
+    world.expectConsistent();
+    expect(world.campaign().status).toBe('finished');
+    expect(world.mostInOneDay()).toBe(100);
+    // 250 emails, and 432 runs of which most find the limit reached. Free are 150,000 and 60,000.
+    expect(world.store.reads).toBeLessThan(2500);
+    expect(world.store.writes).toBe(4 * 250);
+  });
+
+  it('AC-2: continues exactly 24 hours after the first email', () => {
+    const world = new World().setLimit(100).addCampaign('one', numbered(150));
+    expect(world.run()).toEqual({ sent: 100 });
+    world.clock.advanceMinutes(DAY - 1);
+    expect(world.run()).toEqual({ sent: 0 });
+    world.clock.advanceMinutes(1);
+    expect(world.run()).toEqual({ sent: 50 });
+    world.expectConsistent();
+  });
+
+  it.each([
+    ['Gmail', 'accepted it', 1],
+    ['the database', 'the answer was lost', 0],
+  ])('AC-3: counts an email after a crash in %s, when %s', (place, _what, accepted) => {
+    const world = new World().setLimit(1).addCampaign('one', ['ana', 'bea']);
+    let isDead = false;
+    const die = () => {
+      if (isDead) throw new Error('The program is gone.');
+    };
+    const watch: WatchSteps = (step, moment) => {
+      if (place === 'the database' && isStart(step) && moment === 'after') isDead = true;
+      die();
+    };
+    const crash = () =>
+      world.runWith(watch, (message) => {
+        world.gmail.send(message);
+        isDead = true;
+        die();
+      });
+    expect(crash).toThrow('The program is gone.');
+    expect(world.gmail.sent).toHaveLength(accepted);
+    expect(world.sentAt()).toEqual([new Date('2026-01-05T09:06:00.000Z')]);
+    // Nobody knows when it was accepted, so its place is taken until the latest possible time.
+    for (const minutes of [11, DAY - 6]) {
+      world.clock.advanceMinutes(minutes);
+      expect(world.run()).toEqual({ sent: 0 });
+    }
+    expect(world.statuses()).toEqual(['uncertain', 'waiting']);
+    world.clock.advanceMinutes(1);
+    expect(world.run()).toEqual({ sent: 1 });
+    expect(world.mostInOneDay()).toBe(1);
+    world.expectConsistent();
+  });
+
+  it('AC-4: sends only as many as Gmail has left', () => {
+    const world = new World(20).setLimit(100).addCampaign('one', numbered(50));
+    world.emailsLeft = () => world.gmail.emailsLeft();
+    expect(world.run()).toEqual({ sent: 20 });
+    expect(world.run()).toEqual({ sent: 0 });
+    // Gmail never had to refuse one.
+    expect(world.tried).toHaveLength(20);
+    expect(world.sentAt()).toHaveLength(20);
+  });
+
+  it('AC-4: sends nothing when Gmail does not tell how many are left', () => {
+    const world = new World().addCampaign('one', ['ana']);
+    world.emailsLeft = () => {
+      throw new JobError('no-email-count');
+    };
+    expect(problemOf(() => world.run())).toBe('no-email-count');
+    expect(world.tried).toEqual([]);
+    expect(world.person('ana')).toEqual(waiting('ana'));
+  });
+
+  it('AC-5: a refusal of Gmail costs no attempt and no place, and later runs continue', () => {
+    const world = new World().setLimit(2).addCampaign('one', ['ana', 'bea']);
+    world.problems['ana'] = [new DailyLimitError(), new DailyLimitError(), new DailyLimitError()];
+    for (let runs = 0; runs < 3; runs++) {
+      expect(world.run()).toEqual({ sent: 0 });
+      expect(world.person('ana')).toMatchObject({ status: 'waiting', attempts: 0 });
+      expect(world.sentAt()).toEqual([]);
+    }
+    expect(world.run()).toEqual({ sent: 2 });
+    world.expectConsistent();
+  });
+
+  it('gives back the place of an email that started too late', () => {
+    const world = new World().setLimit(1).addCampaign('one', ['ana', 'bea']);
+    const wait = once(isStart, 'after', () => world.clock.advanceMinutes(1));
+    expect(world.runWith(wait)).toEqual({ sent: 1 });
+    expect(world.sentTo()).toEqual(['bea']);
+    expect(world.sentAt()).toHaveLength(1);
+  });
+
+  it('AC-6: starts no other email 4 minutes and 30 seconds after the start of the run', () => {
+    const world = new World().addCampaign('one', ['ana', 'bea']);
+    const send = (message: EmailMessage) => {
+      world.sender.send(message);
+      world.clock.advanceMinutes(4.5);
+    };
+    expect(world.runWith(NOTHING, send)).toEqual({ sent: 1 });
+    expect(world.person('bea')).toEqual(waiting('bea'));
+    expect(world.sentAt()).toHaveLength(1);
+  });
+
+  it('AC-7: reads one document for an empty queue, and does not ask Gmail', () => {
+    const world = new World().addCampaign('one', ['ana'], { status: 'finished' });
+    world.emailsLeft = () => {
+      throw new Error('Nobody should ask.');
+    };
+    expect(world.run()).toEqual({ sent: 0 });
+    expect([world.store.reads, world.store.writes]).toEqual([1, 0]);
+  });
+
+  it('reads 4 documents and writes nothing at the limit, without searching who waits', () => {
+    const world = new World().setLimit(3).addCampaign('one', numbered(50));
+    world.run();
+    const { reads, writes } = world.store;
+    expect(world.run()).toEqual({ sent: 0 });
+    expect([world.store.reads - reads, world.store.writes - writes]).toEqual([4, 0]);
+  });
+
+  it('counts an attempt that failed', () => {
+    const world = new World().setLimit(3).addCampaign('one', ['ana', 'bea', 'cleo', 'dora']);
+    world.problems['ana'] = [new TemporarySendError()];
+    world.problems['bea'] = [new FailedSendError()];
+    expect(world.run()).toEqual({ sent: 1 });
+    expect(world.tried).toEqual(['ana', 'bea', 'cleo']);
+    expect(world.run()).toEqual({ sent: 0 });
+  });
+
+  it('closes an old "sending" although the limit is reached', () => {
+    const world = new World().setLimit(1).addCampaign('one', ['ana', 'bea']);
+    world.put('one', 'ana', { status: 'sending', attempts: 1, sendingAt: world.clock.now() });
+    world.setSentAt([world.clock.now()]).clock.advanceMinutes(11);
+    expect(world.run()).toEqual({ sent: 0 });
+    expect(world.statuses()).toEqual(['uncertain', 'waiting']);
+  });
+
+  it('two campaigns share one limit', () => {
+    const world = new World().setLimit(3).addCampaign('one', ['ana', 'bea']);
+    world.addCampaign('two', ['cleo', 'dora'], later);
+    expect(world.run()).toEqual({ sent: 3 });
+    expect(world.sentTo()).toEqual(['ana', 'bea', 'cleo']);
+    world.clock.advanceMinutes(DAY);
+    expect(world.run()).toEqual({ sent: 1 });
+  });
+
+  it('waits when the limit is lowered below the number already sent', () => {
+    const world = new World().setLimit(3).addCampaign('one', numbered(8));
+    expect(world.run()).toEqual({ sent: 3 });
+    world.clock.advanceMinutes(60);
+    world.setLimit(5);
+    expect(world.run()).toEqual({ sent: 2 });
+    world.setLimit(2);
+    expect(world.run()).toEqual({ sent: 0 });
+    // The first 3 are more than 24 hours ago, but the other 2 are not.
+    world.clock.advanceMinutes(DAY - 30);
+    expect(world.run()).toEqual({ sent: 0 });
+    world.clock.advanceMinutes(40);
+    expect(world.run()).toEqual({ sent: 2 });
+  });
+
+  it('sends nothing when the free limit of Firestore is reached, and continues later', () => {
+    const world = new World().addCampaign('one', ['ana']);
+    const refuse = once(
+      ({ paths }) => paths.includes('worker/state'),
+      'before',
+      () => {
+        throw new JobError('free-limit');
+      },
+    );
+    expect(problemOf(() => world.runWith(refuse))).toBe('free-limit');
+    expect(world.tried).toEqual([]);
+    expect(world.run()).toEqual({ sent: 1 });
+  });
+
+  it('two runs at the same moment send only one email for the last place', () => {
+    const world = new World().setLimit(1).addCampaign('one', ['ana']);
+    world.addCampaign('two', ['bea'], { confirmedAt: new Date('2026-01-04T09:00:00.000Z') });
+    // The first run wants to send to Bea. Meanwhile, her campaign ends and the other one sends.
+    const other = once(isStart, 'before', () => {
+      const bea = world.campaign('two');
+      world.store.put('campaigns/two', { ...bea, status: 'draft' });
+      expect(world.run()).toEqual({ sent: 1 });
+      world.store.put('campaigns/two', bea);
+    });
+    expect(world.runWith(other)).toEqual({ sent: 0 });
+    expect(world.sentTo()).toEqual(['ana']);
+    expect(world.person('bea', 'two')).toEqual(waiting('bea'));
   });
 });
 
@@ -788,8 +1026,8 @@ describe('EC-027: many problems at once', () => {
   const IDS = ['one', 'two'];
 
   /** The same people get two campaigns. The subject tells which email it was. */
-  const setUp = () => {
-    const world = new World();
+  const setUp = (hasState = true) => {
+    const world = new World(undefined, hasState);
     for (const id of IDS) {
       world.addCampaign(id, NAMES, { template: { ...TEMPLATE, subject: `${id} {{firstName}}` } });
     }
@@ -869,5 +1107,53 @@ describe('EC-027: many problems at once', () => {
       'uncertain, accepted',
       'uncertain, not accepted',
     ]);
+  });
+
+  it('EC-029, AC-1, AC-3: no 24 hours have more accepted emails than the limit', () => {
+    let fullDays = 0;
+    let damages = 0;
+    /** Moves the clock to the moment when a place becomes free. A place freed too early shows here. */
+    const goToFreePlace = (world: World) => {
+      const places = world.store.data('worker/state')?.['sentAt'];
+      const first = Array.isArray(places) ? (places[0] as Date | undefined) : undefined;
+      const passed = first ? world.clock.now().getTime() - first.getTime() : 0;
+      const minutes = 24 * 60 - passed / 60_000;
+      world.clock.advanceMinutes(first && minutes > 0 ? minutes : 11);
+    };
+    for (let start = 0; start < 100; start++) {
+      const random = randomFrom(start);
+      const limit = 1 + Math.floor(random() * 4);
+      // Without the state of World, half of the histories begin with the first run ever.
+      const world = setUp(start % 2 === 0);
+      world.setLimit(limit);
+      for (let runs = 0; runs < 14; runs++) {
+        runBadly(world, random);
+        if (random() < 0.5) goToFreePlace(world);
+        else world.clock.advanceMinutes(random() * 12);
+        if (random() < 0.02) {
+          damages += 1;
+          world.setSentAt('damaged');
+        }
+      }
+      // Then everything works again. Only a damaged state is still reported, once.
+      const errors: unknown[] = [];
+      for (let runs = 0; runs < 20; runs++) {
+        const problem = problemOf(() => world.run());
+        if (problem) errors.push(problem);
+        goToFreePlace(world);
+      }
+      expect(errors.length, `start ${start}`).toBeLessThanOrEqual(1);
+      expect(world.mostInOneDay(), `start ${start}`).toBeLessThanOrEqual(limit);
+      if (world.mostInOneDay() === limit) fullDays += 1;
+      const subjects = world.gmail.sent.map(({ subject }) => subject);
+      expect(new Set(subjects).size, `start ${start}`).toBe(subjects.length);
+      for (const id of IDS) {
+        world.expectConsistent(id);
+        expect(world.campaign(id).status, `start ${start}`).toBe('finished');
+      }
+    }
+    // The limit was really used, and the state was really damaged sometimes.
+    expect(fullDays).toBeGreaterThan(75);
+    expect(damages).toBeGreaterThan(10);
   });
 });

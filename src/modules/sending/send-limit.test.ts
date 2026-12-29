@@ -1,0 +1,361 @@
+import { describe, expect, it } from 'vitest';
+import { FakeClock } from '../../adapters/fakes/fake-clock.ts';
+import { FakeJobDatabase, type WatchSteps } from '../../adapters/fakes/fake-job-database.ts';
+import { newCounts } from '../campaigns/counts.ts';
+import type { StoredRecord } from './job-database.ts';
+import { JobError, type JobProblem } from './job-problem.ts';
+import { SendLimit, START_TRIES } from './send-limit.ts';
+
+const DAY = 24 * 60;
+const MILLISECOND = 1 / 60_000;
+const ANA = 'campaigns/one/recipients/ana';
+const BEA = 'campaigns/one/recipients/bea';
+
+/** `limit` and `sentAt` are saved as they are, and left out when they are undefined. */
+const setUp = (limit?: unknown, sentAt?: unknown) => {
+  const clock = new FakeClock();
+  const store = new FakeJobDatabase(clock);
+  if (limit !== undefined) store.put('settings/sending', { dailyLimit: limit });
+  if (sentAt !== undefined) store.put('worker/state', { sentAt });
+  for (const path of [ANA, BEA]) store.put(path, { status: 'waiting' });
+  const asked: number[] = [];
+  /** A run of its own, for which Gmail tells how many emails are left. */
+  const connect = (emailsLeft: () => number = () => 1000, watch: WatchSteps = () => {}) =>
+    new SendLimit({
+      database: store.connect(watch),
+      gmail: {
+        emailsLeft: () => {
+          asked.push(store.reads);
+          return emailsLeft();
+        },
+      },
+      clock,
+    });
+  const open = (...how: Parameters<typeof connect>) => {
+    const limit = connect(...how);
+    limit.open();
+    return limit;
+  };
+  const record = (path: string): StoredRecord => store.read([path])[0]!;
+  const sentTimes = () => store.data('worker/state')?.['sentAt'];
+  const at = (minutes: number) => new Date(clock.now().getTime() + minutes * 60_000);
+  return { clock, store, asked, connect, open, record, sentTimes, at };
+};
+type World = ReturnType<typeof setUp>;
+
+/** A list of the same time, so many minutes from the start of the test. */
+const times = (count: number, minutes = 0): Date[] =>
+  Array.from({ length: count }, () => new Date(new FakeClock().now().getTime() + minutes * 60_000));
+const problemOf = (work: () => unknown): JobProblem | undefined => {
+  try {
+    work();
+    return undefined;
+  } catch (error) {
+    expect(error).toBeInstanceOf(JobError);
+    return (error as JobError).problem;
+  }
+};
+/** How many emails a run can start now, up to 1,000. */
+const placesLeft = (world: World, emailsLeft?: () => number): number => {
+  const limit = world.open(emailsLeft);
+  let started = 0;
+  while (started < 1000 && !limit.isReached()) {
+    expect(limit.start(world.record(ANA), {}).status).toBe('started');
+    started += 1;
+  }
+  expect(limit.start(world.record(ANA), {})).toEqual({ status: 'not-started' });
+  return started;
+};
+
+describe('EC-029: how many emails may be sent', () => {
+  it.each([
+    ['the saved limit', 5, 0, 5],
+    ['the highest limit', 400, 0, 400],
+    ['the default for a missing setting', undefined, 0, 100],
+    ['what is left of the limit', 5, 3, 2],
+    ['nothing at the limit', 5, 5, 0],
+    ['nothing when the limit was lowered below what is already sent', 3, 5, 0],
+  ])('is %s', (_name, limit, already, expected) => {
+    expect(placesLeft(setUp(limit, times(already)))).toBe(expected);
+  });
+
+  it('uses the default when the setting has no limit in it', () => {
+    const world = setUp(undefined, []);
+    world.store.put('settings/sending', {});
+    expect(placesLeft(world)).toBe(100);
+  });
+
+  it.each([
+    [20, 20],
+    [1, 1],
+    [0, 0],
+    [-1, 0],
+    [0.5, 0],
+    [NaN, 0],
+    [1000, 100],
+  ])('AC-4: when Gmail reports %d left, it is %i', (left, expected) => {
+    expect(placesLeft(setUp(100, []), () => left)).toBe(expected);
+  });
+
+  it('AC-4: asks Gmail once in a run, after reading 2 records', () => {
+    const world = setUp(3, []);
+    expect(placesLeft(world)).toBe(3);
+    expect(world.asked).toEqual([2]);
+  });
+
+  it('does not ask Gmail when the own limit is reached', () => {
+    const world = setUp(3, times(3));
+    expect(world.open().isReached()).toBe(true);
+    expect(world.asked).toEqual([]);
+    expect([world.store.reads, world.store.writes]).toEqual([2, 0]);
+  });
+
+  it('may send nothing before it is opened', () => {
+    const world = setUp(100, []);
+    expect(world.connect().isReached()).toBe(true);
+    expect(world.connect().start(world.record(ANA), {})).toEqual({ status: 'not-started' });
+  });
+
+  it.each([0, -1, 2.5, 401, '100', null, [100]])(
+    'sends nothing when the saved limit is damaged: %j',
+    (limit) => {
+      const world = setUp(limit, []);
+      const run = world.connect();
+      expect(problemOf(() => run.open())).toBe('damaged-limit');
+      expect(run.isReached()).toBe(true);
+    },
+  );
+
+  it('passes on the problem when Gmail does not tell how many are left', () => {
+    const fail = () => {
+      throw new JobError('no-email-count');
+    };
+    const world = setUp(100, []);
+    const run = world.connect(fail);
+    expect(problemOf(() => run.open())).toBe('no-email-count');
+    expect(run.isReached()).toBe(true);
+  });
+});
+
+describe('EC-029: the places of the last 24 hours', () => {
+  it('AC-2: frees a place after exactly 24 hours', () => {
+    const world = setUp(2, [...times(1), ...times(1, 1)]);
+    world.clock.advanceMinutes(DAY - MILLISECOND);
+    expect(placesLeft(world)).toBe(0);
+    world.clock.advanceMinutes(MILLISECOND);
+    expect(placesLeft(world)).toBe(1);
+  });
+
+  it('saves the record and its place in one step, and forgets old times', () => {
+    const world = setUp(5, [...times(2, -DAY), ...times(1, -DAY + 1)]);
+    world.store.put('worker/state', { sentAt: world.sentTimes(), other: 'stays' });
+    const limit = world.open();
+    const { clock, store } = world;
+    expect(limit.start(world.record(ANA), { status: 'sending', attempts: 1 })).toEqual({
+      status: 'started',
+      updateTime: world.record(ANA).updateTime,
+      sendingAt: clock.now(),
+    });
+    expect(store.data(ANA)).toEqual({ status: 'sending', attempts: 1, sendingAt: clock.now() });
+    // Google stops a run after 6 minutes, so the email leaves before that.
+    const sentAt = [...times(1, -DAY + 1), world.at(6)];
+    expect(store.data('worker/state')).toEqual({ sentAt, other: 'stays' });
+    expect(store.writes).toBe(2);
+  });
+
+  it('AC-3: keeps the latest possible time after a crash, and the real one otherwise', () => {
+    const world = setUp(5, []);
+    const { clock } = world;
+    const limit = world.open();
+    limit.start(world.record(ANA), {});
+    const [first, crashed] = [world.at(2), world.at(9)];
+    clock.advanceMinutes(2);
+    limit.settle();
+    clock.advanceMinutes(1);
+    limit.start(world.record(BEA), {});
+    expect(world.sentTimes()).toEqual([first, crashed]);
+  });
+
+  it('gives back only the last place', () => {
+    const world = setUp(3, times(1));
+    const limit = world.open();
+    world.clock.advanceMinutes(1);
+    limit.start(world.record(ANA), {});
+    limit.settle();
+    const settled = world.clock.now();
+    limit.start(world.record(BEA), {});
+    expect(limit.isReached()).toBe(true);
+    limit.giveBack();
+    expect(world.sentTimes()).toEqual([...times(1), settled]);
+    expect(limit.isReached()).toBe(false);
+    // It can go on with the new time of the state, without reading.
+    const { reads } = world.store;
+    const bea = world.record(BEA);
+    expect(limit.start(bea, {}).status).toBe('started');
+    expect(world.store.reads).toBe(reads + 1);
+    expect(world.sentTimes()).toEqual([...times(1), settled, world.at(6)]);
+  });
+
+  it('keeps its place when another copy took one before it could give it back', () => {
+    const world = setUp(3, []);
+    const [one, two] = [world.open(), world.open()];
+    one.start(world.record(ANA), {});
+    expect(two.start(world.record(BEA), {}).status).toBe('started');
+    one.giveBack();
+    expect(world.sentTimes()).toHaveLength(2);
+    expect(one.start(world.record(ANA), {}).status).toBe('started');
+    expect(world.sentTimes()).toHaveLength(3);
+    expect(one.isReached()).toBe(true);
+  });
+});
+
+describe('EC-029: two copies of the job', () => {
+  it('never use the last free place both', () => {
+    const world = setUp(1, []);
+    const [one, two] = [world.open(), world.open()];
+    expect([one.isReached(), two.isReached()]).toEqual([false, false]);
+    expect(one.start(world.record(ANA), { status: 'sending' }).status).toBe('started');
+    expect(two.start(world.record(BEA), { status: 'sending' })).toEqual({ status: 'not-started' });
+    expect(world.store.data(BEA)).toEqual({ status: 'waiting' });
+    expect(two.isReached()).toBe(true);
+  });
+
+  it('a recipient keeps her turn when only the places changed', () => {
+    const world = setUp(3, []);
+    const [one, two] = [world.open(), world.open()];
+    one.start(world.record(ANA), {});
+    world.clock.advanceMinutes(1);
+    const bea = world.record(BEA);
+    const { reads } = world.store;
+    expect(two.start(bea, {})).toMatchObject({ status: 'started', sendingAt: world.clock.now() });
+    expect(world.store.reads).toBe(reads + 3);
+    expect(world.sentTimes()).toEqual([...times(1, 6), world.at(6)]);
+  });
+
+  it('uses a limit that was lowered as soon as it reads again', () => {
+    const world = setUp(3, []);
+    const [one, two] = [world.open(), world.open()];
+    one.start(world.record(ANA), {});
+    world.store.put('settings/sending', { dailyLimit: 1 });
+    expect(two.start(world.record(BEA), {})).toEqual({ status: 'not-started' });
+  });
+
+  it('starts nothing when the recipient changed or is gone', () => {
+    const world = setUp(3, []);
+    const limit = world.open();
+    const ana = world.record(ANA);
+    world.store.put(ANA, { status: 'skipped' });
+    expect(limit.start(ana, { status: 'sending' })).toEqual({ status: 'not-started' });
+    const nobody = { path: 'campaigns/one/recipients/nobody', updateTime: 'earlier' };
+    expect(limit.start(nobody, { status: 'sending' })).toEqual({ status: 'not-started' });
+    expect(world.store.data(ANA)).toEqual({ status: 'skipped' });
+    expect([world.sentTimes(), limit.isReached()]).toEqual([[], false]);
+  });
+
+  /** Another copy changes the places before each of the first saves. */
+  const disturb = (world: World, count: number) => {
+    let saves = 0;
+    const limit = world.open(undefined, ({ kind }, moment) => {
+      if (kind !== 'save' || moment !== 'before') return;
+      saves += 1;
+      if (saves <= count) world.store.put('worker/state', { sentAt: [] });
+    });
+    return { limit, saves: () => saves };
+  };
+
+  it('tries 5 times', () => {
+    const world = setUp(3, []);
+    const { limit, saves } = disturb(world, START_TRIES - 1);
+    expect(limit.start(world.record(ANA), {}).status).toBe('started');
+    expect([saves(), START_TRIES]).toEqual([5, 5]);
+  });
+
+  it('ends the run when the places change all the time, and starts nothing', () => {
+    const world = setUp(3, []);
+    const { limit, saves } = disturb(world, START_TRIES);
+    const start = () => limit.start(world.record(ANA), { status: 'sending' });
+    expect(problemOf(start)).toBe('places-not-saved');
+    expect(saves()).toBe(START_TRIES);
+    expect(world.store.data(ANA)).toEqual({ status: 'waiting' });
+  });
+});
+
+describe('EC-029: a missing or damaged state', () => {
+  const addCampaign = ({ store }: World, status: string, counts: unknown = newCounts(2)) =>
+    store.put('campaigns/one', { status, counts });
+
+  it('is created in the first run ever, which may send at once', () => {
+    const world = setUp(2);
+    addCampaign(world, 'running', { ...newCounts(3), skipped: 1 });
+    const limit = world.open();
+    expect(world.sentTimes()).toEqual([]);
+    // The setting, the state, the finished and the running campaigns, and who is "sending".
+    expect([world.store.reads, world.store.writes]).toEqual([5, 1]);
+    expect(limit.start(world.record(ANA), {}).status).toBe('started');
+    // It did not have to read again.
+    expect(world.store.reads).toBe(6);
+    expect(world.sentTimes()).toEqual([world.at(6)]);
+  });
+
+  /** Fails unless nothing can be sent for 24 hours, and then everything works again. */
+  const expectPause = (world: World) => {
+    const run = world.connect();
+    expect(problemOf(() => run.open())).toBe('lost-places');
+    expect(run.isReached()).toBe(true);
+    // An email that another copy was sending just now is included.
+    expect(world.sentTimes()).toEqual(Array(400).fill(world.at(6)));
+    world.clock.advanceMinutes(DAY + 6 - MILLISECOND);
+    expect(placesLeft(world)).toBe(0);
+    world.clock.advanceMinutes(MILLISECOND);
+    expect(placesLeft(world)).toBe(400);
+  };
+
+  it.each<[string, (world: World) => void]>([
+    ['a finished campaign', (world) => addCampaign(world, 'finished')],
+    ['a sent email', (world) => addCampaign(world, 'running', { ...newCounts(2), sent: 1 })],
+    ['damaged counts', (world) => addCampaign(world, 'running', 'damaged')],
+    [
+      'an email that is being sent',
+      (world) => {
+        addCampaign(world, 'running');
+        world.store.put(BEA, { status: 'sending' });
+      },
+    ],
+  ])('stops sending for 24 hours when it is missing, but there is %s', (_name, prepare) => {
+    const world = setUp(400);
+    prepare(world);
+    expectPause(world);
+  });
+
+  it.each([
+    ['no list', 'yesterday'],
+    ['a text in the list', [...times(1), 'yesterday']],
+    ['a damaged time', [new Date(NaN)]],
+    ['a time that would never end', times(1, DAY + MILLISECOND)],
+  ])('stops sending for 24 hours when it holds %s', (_name, sentAt) => {
+    expectPause(setUp(400, sentAt));
+  });
+
+  it('stops sending for 24 hours when it holds no times at all', () => {
+    const world = setUp(400);
+    world.store.put('worker/state', {});
+    expectPause(world);
+  });
+
+  it('accepts times that are a little later, because the clocks of two copies can differ', () => {
+    expect(placesLeft(setUp(5, times(2, DAY)))).toBe(3);
+  });
+
+  it('only one of two copies creates it, and the other one ends its run', () => {
+    const world = setUp(5);
+    let isDone = false;
+    const other: WatchSteps = ({ kind }, moment) => {
+      if (kind !== 'save' || moment !== 'before' || isDone) return;
+      isDone = true;
+      world.open().start(world.record(ANA), {});
+    };
+    expect(problemOf(() => world.open(undefined, other))).toBe('places-not-saved');
+    expect(world.sentTimes()).toEqual([world.at(6)]);
+    expect(placesLeft(world)).toBe(4);
+  });
+});

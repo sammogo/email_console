@@ -14,6 +14,7 @@ import { readCampaign, readRecipient, type HeldRecord, type JobCampaign } from '
 import type { JobDatabase, StoredRecord } from './job-database.ts';
 import { JobError, type JobProblem } from './job-problem.ts';
 import { saveOutcome } from './save-outcome.ts';
+import { SendLimit } from './send-limit.ts';
 
 export interface QueueServices {
   database: JobDatabase;
@@ -56,6 +57,7 @@ export function sendQueue(services: QueueServices): { sent: number } {
 class QueueRun {
   readonly #services: QueueServices;
   readonly #startedAt: number;
+  readonly #limit: SendLimit;
   #sent = 0;
   #troubles = 0;
   /** How often in a row Firestore refused to save "sending" in the current campaign. */
@@ -66,6 +68,7 @@ class QueueRun {
   constructor(services: QueueServices) {
     this.#services = services;
     this.#startedAt = this.#now();
+    this.#limit = new SendLimit(services);
   }
 
   run(): { sent: number } {
@@ -75,6 +78,7 @@ class QueueRun {
     // This comes first for all campaigns, because sending can end the run at any time. When it fails
     // for a campaign, the results of new emails could not be saved either, so none are sent.
     const healthy = campaigns.filter((campaign) => this.#attempt(() => this.#closeOld(campaign)));
+    if (healthy.length > 0) this.#limit.open();
     for (const campaign of healthy) this.#attempt(() => this.#sendWaiting(campaign));
     if (this.#problem) throw this.#problem;
     return { sent: this.#sent };
@@ -111,7 +115,7 @@ class QueueRun {
 
   /** Returns whether her result is final. */
   #sendTo(campaign: JobCampaign, recipient: StoredRecord): boolean {
-    const { database, clock, siteAddress } = this.#services;
+    const { database, siteAddress } = this.#services;
     const { template, details } = campaign;
     const person = readRecipient(recipient);
     const built =
@@ -123,16 +127,14 @@ class QueueRun {
       return true;
     }
     const { attempts } = person!;
-    const { path, updateTime } = recipient;
-    // Read before saving, so that nobody can take this email for younger than it is.
-    const sendingAt = clock.now();
-    const data = { status: 'sending', attempts: attempts + 1, sendingAt };
+    const data = { status: 'sending', attempts: attempts + 1 };
     // Most errors end the run here. If "sending" was saved after all, she becomes "uncertain" later.
-    const saved = this.#attempt(() => database.save([{ path, updateTime, data }]));
-    this.#refusals = saved ? 0 : this.#refusals + 1;
+    const started = this.#attempt(() => this.#limit.start(recipient, data));
+    this.#refusals = started ? 0 : this.#refusals + 1;
     // Without this, another run may be sending to her right now.
-    if (saved?.status !== 'saved') return false;
-    const sending = { path, updateTime: saved.updateTimes[0]! };
+    if (started?.status !== 'started') return false;
+    const { updateTime, sendingAt } = started;
+    const sending = { path: recipient.path, updateTime };
     return this.#handOver(campaign, sending, { email: built.email, attempts, sendingAt });
   }
 
@@ -149,8 +151,10 @@ class QueueRun {
     if (result === 'too-late' || result === 'limit-reached') {
       // Certainly not sent, and not her fault.
       saveOutcome(database, campaign, recipient, { status: 'waiting', attempts });
+      this.#limit.giveBack();
       return false;
     }
+    this.#limit.settle();
     this.#troubles = result === 'temporary' || result === 'uncertain' ? this.#troubles + 1 : 0;
     const isAgain = result === 'temporary' && attempts + 1 < MAX_ATTEMPTS;
     const status = isAgain ? 'waiting' : result === 'temporary' ? 'failed' : result;
@@ -175,7 +179,8 @@ class QueueRun {
 
   #isOver(): boolean {
     const isLate = this.#now() - this.#startedAt >= LAST_START;
-    return isLate || this.#isLimitReached || this.#troubles >= MAX_TROUBLES;
+    const isFull = this.#isLimitReached || this.#limit.isReached();
+    return isLate || isFull || this.#troubles >= MAX_TROUBLES;
   }
 
   #now(): number {

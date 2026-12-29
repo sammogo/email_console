@@ -106,6 +106,64 @@ test('EC-027: a campaign that the built job sent is shown as finished, and canno
   await expect(main.getByRole('button')).toHaveCount(0);
 });
 
+test('EC-029: the built job obeys the limit that the owner saved, and the rest keeps waiting', async ({
+  page,
+}) => {
+  const apps = new FakeAppsScript();
+  apps.token = EMULATOR_TOKEN;
+  apps.properties = { ...apps.properties, PROJECT_ID };
+  apps.UrlFetchApp.fetch = fetchFromEmulator;
+  const { UrlFetchApp, ScriptApp, LockService, PropertiesService, MailApp } = apps;
+  const now = new Date();
+  const campaign = `campaigns/${'e'.repeat(32)}`;
+  const create = (path: string, data: Fields) => ({ path, updateTime: undefined, data });
+  const recipient = (name: string) =>
+    create(`${campaign}/recipients/${name}`, {
+      ...{ email: `${name}@example.com`, firstName: name, lastName: '' },
+      ...{ linkCode: 'a'.repeat(32), status: 'waiting', attempts: 0 },
+    });
+  const saved = new FirestoreRest(apps, PROJECT_ID).save([
+    create(campaign, {
+      name: 'June sale',
+      status: 'running',
+      createdBy: 'owner@example.com',
+      createdAt: now,
+      confirmedBy: 'owner@example.com',
+      confirmedAt: now,
+      attemptId: 'b'.repeat(32),
+      template: {
+        ...{ name: 'News', subject: 'Hello', heading: '', text: 'We have news.' },
+        ...{ buttonLabel: '', buttonUrl: '', updatedAt: now },
+        fallbacks: { firstName: 'there', lastName: '', fullName: 'there' },
+      },
+      details: { name: 'Shop', address: '1 Main Street', email: 'shop@example.com', phone: '' },
+      counts: { total: 3, sent: 0, failed: 0, uncertain: 0, skipped: 0 },
+      pictureCount: 0,
+    }),
+    ...['ana', 'bea', 'cleo'].map(recipient),
+  ]);
+  expect(saved.status).toBe('saved');
+
+  await page.goto('/#/settings');
+  await page.getByLabel('Email address').fill('owner@example.com');
+  await page.getByRole('button', { name: 'Sign in for testing' }).click();
+  const setting = page.getByRole('region', { name: 'Daily limit' });
+  await setting.getByRole('textbox', { name: 'Emails per day', exact: true }).fill('2');
+  await setting.getByRole('button', { name: 'Save limit', exact: true }).click();
+  await expect(setting.getByRole('status')).toHaveText('The daily limit was saved.');
+
+  const services = { UrlFetchApp, ScriptApp, LockService, PropertiesService, MailApp };
+  const { runQueue } = loadWorker(buildJob(), services);
+  expect(runQueue()).toEqual({ sent: 2 });
+  expect(runQueue()).toEqual({ sent: 0 });
+  expect(apps.emails.map(({ to }) => to)).toEqual(['ana@example.com', 'bea@example.com']);
+
+  await page.goto('/#/campaigns');
+  const row = page.getByRole('list', { name: 'Campaigns' }).getByRole('listitem');
+  await expect(row).toContainText('Sending');
+  await expect(row).toContainText('1 waiting');
+});
+
 test('EC-026: AC-7 the built job contains nothing that Apps Script does not have', () => {
   const code = buildJob();
   // `UrlFetchApp.fetch()` is allowed, and `fetch()` alone is not.

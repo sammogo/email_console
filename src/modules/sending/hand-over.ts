@@ -13,7 +13,7 @@ import {
 export type SendResult = 'sent' | 'limit-reached' | 'temporary' | 'failed' | 'uncertain';
 
 /** Hands one email to the service. It never throws, and it never tries again. */
-export function handOver(sender: EmailSender, message: EmailMessage): SendResult {
+export function handOver(sender: Pick<EmailSender, 'send'>, message: EmailMessage): SendResult {
   try {
     sender.send(message);
     return 'sent';
