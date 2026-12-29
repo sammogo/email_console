@@ -421,6 +421,32 @@ describe('EC-027: the built job with a campaign that the panel confirmed', () =>
     });
   }, 60_000);
 
+  it('EC-028, AC-1: an old link that is used during the run stops the next email', async () => {
+    await confirm(['ana', 'bea', 'cleo']);
+    await put('unsubscribeLinks/oldbea', { customerIds: ['bea'] });
+    // Cleo had her address before. That does not make this her request.
+    await put('unsubscribeLinks/codecleo', { customerIds: ['bea', 'cleo'] });
+    await put('movedAddresses/bea', { linkCode: 'codecleo' });
+    const { apps, answers, runQueue } = copy();
+    const send = apps.MailApp.sendEmail;
+    apps.MailApp.sendEmail = (options) => {
+      send(options);
+      if (options.to !== 'ana@example.com') return;
+      const data = { at: new Date(), applied: false };
+      connect().database.save([{ path: 'unsubscribes/oldbea', updateTime: undefined, data }]);
+    };
+    expect(runQueue()).toEqual({ sent: 2 });
+    expect(apps.emails.map(({ to }) => to)).toEqual(['ana@example.com', 'cleo@example.com']);
+    expect(await stored('campaigns/one/recipients/bea')).toMatchObject({
+      status: 'skipped',
+      reason: 'unsubscribed',
+    });
+    expect(answers.every(({ code: answer }) => answer === 200)).toBe(true);
+    expect(runQueue()).toEqual({ sent: 0 });
+    expect(await stored('suppressions/bea')).toMatchObject({ unsubscribedVia: 'link' });
+    expect(await stored('suppressions/cleo')).toBeUndefined();
+  }, 60_000);
+
   it('EC-028, AC-4: a damaged entry never means "not blocked", and others get their email', async () => {
     await confirm(['ana', 'bea']);
     await put('suppressions/ana', { bouncedAt: Bytes.fromUint8Array(new Uint8Array([1])) });

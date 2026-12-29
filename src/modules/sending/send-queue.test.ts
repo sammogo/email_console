@@ -45,6 +45,11 @@ const customer = (name: string) => ({
 const waiting = (name: string) => ({ ...customer(name), status: 'waiting', attempts: 0 });
 const numbered = (count: number) => Array.from({ length: count }, (_, index) => `c${1000 + index}`);
 const NOTHING: WatchSteps = () => {};
+/** The check before an email. Finding out whom a request concerns also reads customers. */
+const isCheck = ({ kind, paths }: DatabaseStep) =>
+  kind === 'read' &&
+  paths[0]!.startsWith('customers/') &&
+  paths.at(-1)!.startsWith('unsubscribes/');
 
 /** One database, one Gmail and one clock, which any number of runs share. */
 class World {
@@ -59,6 +64,9 @@ class World {
   readonly unchecked: string[] = [];
   /** Emails to somebody who was blocked after the check. Nobody can prevent these. */
   readonly tooLate: string[] = [];
+
+  /** The links in all emails that somebody ever got, also from before she was added again. */
+  readonly codes = new Map<string, string[]>();
 
   /** What Gmail answers when the job asks how many emails are left. */
   emailsLeft = () => 10_000;
@@ -103,16 +111,27 @@ class World {
     for (const name of names) {
       this.put(id, name);
       this.store.put(`customers/${name}`, customer(name));
-      this.store.put(`unsubscribeLinks/code${name}`, { customerIds: [name] });
+      if (!this.codes.has(name)) this.addLink(name, `code${name}`);
     }
     return this;
   }
 
+  /** `ids` are the addresses that belong to the link. */
+  addLink(name: string, code: string, ids = [name]): void {
+    this.store.put(`unsubscribeLinks/${code}`, { customerIds: ids });
+    this.codes.set(name, [...(this.codes.get(name) ?? []), code]);
+  }
+
   /** She presses "Unsubscribe" in an email. A second press changes nothing. */
-  request(name: string): void {
-    const path = `unsubscribes/code${name}`;
+  request(name: string, code = `code${name}`): void {
+    const path = `unsubscribes/${code}`;
     if (!this.store.data(path)) this.store.put(path, { at: this.clock.now(), applied: false });
   }
+
+  requestsOf = (name: string): Record<string, unknown>[] =>
+    (this.codes.get(name) ?? [])
+      .map((code) => this.store.data(`unsubscribes/${code}`))
+      .filter((request) => request !== undefined);
 
   /** The owner changes her do-not-send entry. What is already there stays. */
   block(name: string, reasons: Record<string, unknown>): void {
@@ -124,10 +143,18 @@ class World {
     this.block(name, { unsubscribedAt: this.clock.now(), unsubscribedVia: 'owner' });
   remove = (name: string) => this.store.remove(`customers/${name}`);
 
-  isReachable = (name: string) =>
-    this.store.data(`customers/${name}`) !== undefined &&
-    this.store.data(`suppressions/${name}`) === undefined &&
-    this.store.data(`unsubscribes/code${name}`) === undefined;
+  /** The owner deletes her and adds her again, so that she gets another link. */
+  readd(name: string): void {
+    const code = `new${name}`;
+    this.store.put(`customers/${name}`, { ...customer(name), linkCode: code });
+    if (!this.codes.get(name)!.includes(code)) this.addLink(name, code);
+  }
+
+  /** Whether she may get an email of the campaigns here, apart from her requests. */
+  isCustomer = (name: string) =>
+    this.store.data(`customers/${name}`)?.['linkCode'] === `code${name}` &&
+    this.store.data(`suppressions/${name}`) === undefined;
+  isReachable = (name: string) => this.isCustomer(name) && this.requestsOf(name).length === 0;
 
   put(id: string, name: string, change: Record<string, unknown> = {}): void {
     this.store.put(`campaigns/${id}/recipients/${name}`, { ...waiting(name), ...change });
@@ -157,10 +184,19 @@ class World {
   ): { sent: number } {
     /** Whom the last check of this run allowed, and when. Each email needs its own new check. */
     const allowed = new Map<string, number>();
+    /** Whose request existed when the run last searched for requests. Each check needs a new one. */
+    let look: { at: number; requested: Set<string> } | undefined;
+    const lookNow = () => {
+      const requested = [...this.codes.keys()].filter((name) => this.requestsOf(name).length > 0);
+      return { at: this.clock.now().getTime(), requested: new Set(requested) };
+    };
     const database = this.store.connect((step, moment) => {
-      const name = step.paths[0]?.split('customers/')[1];
-      if (step.kind === 'read' && moment === 'after' && name) {
-        if (this.isReachable(name)) allowed.set(name, this.clock.now().getTime());
+      if (moment === 'after' && step.paths[0] === 'unsubscribes') look = lookNow();
+      if (moment === 'after' && isCheck(step)) {
+        const name = step.paths[0]!.split('/')[1]!;
+        const { at, requested } = look ?? lookNow();
+        look = undefined;
+        if (this.isCustomer(name) && !requested.has(name)) allowed.set(name, at);
         else allowed.delete(name);
       }
       watch(step, moment);
@@ -529,8 +565,8 @@ describe('EC-027: the queue', () => {
     const world = new World(100).addCampaign('one', numbered(1400));
     expect(world.run()).toEqual({ sent: 100 });
     // No request, the campaign, nobody who is "sending", the limit with its state, 6 searches for 20
-    // who wait, and 3 for the check of each email.
-    expect(world.store.reads).toBe(1 + 1 + 1 + 2 + 6 * 20 + 3 * 101);
+    // who wait, and for each email 1 to look for new requests and 3 for the check.
+    expect(world.store.reads).toBe(1 + 1 + 1 + 2 + 6 * 20 + 4 * 101);
     // 4 for each email. For the one that Gmail refused, 2 to start and 2 to undo it.
     expect(world.store.writes).toBe(4 * 100 + 4);
   });
@@ -538,10 +574,10 @@ describe('EC-027: the queue', () => {
   it('does not search again after a search that found everybody', () => {
     const world = new World().addCampaign('one', numbered(20));
     world.run();
-    expect(world.store.reads).toBe(5 + 20 + 3 * 20 + 1);
+    expect(world.store.reads).toBe(5 + 20 + 4 * 20 + 1);
     const smaller = new World().addCampaign('one', numbered(19));
     smaller.run();
-    expect(smaller.store.reads).toBe(5 + 19 + 3 * 19);
+    expect(smaller.store.reads).toBe(5 + 19 + 4 * 19);
   });
 });
 
@@ -672,8 +708,8 @@ describe('EC-027: damaged data', () => {
     expect(starts).toEqual([...names.slice(0, 3), 'bea']);
     expect(world.sentTo()).toEqual(['bea']);
     // No request, 2 campaigns, nobody who is "sending" in both, the limit with its state, one search
-    // for 20 who wait, Bea, and 4 checks.
-    expect(world.store.reads).toBe(1 + 2 + 2 + 2 + 20 + 1 + 3 * 4);
+    // for 20 who wait, Bea, and 4 checks, each with a look for new requests.
+    expect(world.store.reads).toBe(1 + 2 + 2 + 2 + 20 + 1 + 4 * 4);
     world.expectConsistent('one');
     world.expectConsistent('two');
   });
@@ -684,7 +720,7 @@ describe('EC-027: damaged data', () => {
     const refused = names.slice(17, 20);
     const starts = refuseStarts(world, (path) => refused.some((name) => path.endsWith(name)));
     expect(starts).toEqual(names.slice(0, 20));
-    expect(world.store.reads).toBe(5 + 20 + 3 * 20);
+    expect(world.store.reads).toBe(5 + 20 + 4 * 20);
   });
 
   it('counts only refusals in a row, and separately for each campaign', () => {
@@ -939,6 +975,80 @@ describe('EC-028: checking right before each email', () => {
     expect(world.tried).toEqual([]);
   });
 
+  it('pays only once for requests that stay open', () => {
+    const names = numbered(100);
+    const world = new World().addCampaign('one', names);
+    // Nobody can know whom these concern, so everybody else still gets the email.
+    for (const name of ['x', 'y', 'z']) {
+      world.store.put(`unsubscribeLinks/code${name}`, { customerIds: 'damaged' });
+      world.request(name);
+    }
+    // 2 minutes later, a new request is not hidden by them.
+    world.clock.advanceMinutes(2);
+    const { reads } = world.store;
+    expect(problemOf(() => world.run())).toBe('damaged-record');
+    expect(world.gmail.sent).toHaveLength(100);
+    const { reads: withoutOpen } = (() => {
+      const other = new World().addCampaign('one', names);
+      other.run();
+      return other.store;
+    })();
+    // Trying to apply them, and 2 more reads and 3 links at the first look. Not 3 for each email.
+    expect(world.store.reads - reads - withoutOpen).toBeLessThan(25);
+  });
+
+  it('sends nothing while too many requests are open, and continues after they are applied', () => {
+    const world = new World().addCampaign('one', ['ana', 'bea']);
+    for (const name of numbered(150)) world.request(name);
+    const isApplied = ({ kind, paths }: DatabaseStep) =>
+      kind === 'save' && paths[0]!.startsWith('unsubscribes/');
+    const wait = once(isApplied, 'after', () => world.clock.advanceMinutes(2));
+    const searches: string[] = [];
+    const watch: WatchSteps = (step, moment) => {
+      if (step.kind === 'find' && moment === 'before') searches.push(step.paths[0]!);
+      wait(step, moment);
+    };
+    // 100 are still open, and there can be more.
+    expect(world.runWith(watch)).toEqual({ sent: 0 });
+    expect(world.tried).toEqual([]);
+    // It does not go on with Bea.
+    expect(searches.slice(-2)).toEqual(['campaigns/one/recipients', 'unsubscribes']);
+    expect(world.run()).toEqual({ sent: 2 });
+  });
+
+  it('skips her without a check when she used an older link', () => {
+    const world = new World().addCampaign('one', ['ana', 'bea']);
+    world.addLink('bea', 'oldbea');
+    let checks = 0;
+    const watch: WatchSteps = (step, moment) => {
+      if (moment === 'before' && isCheck(step)) checks += 1;
+    };
+    world.runWith(watch, (message) => {
+      world.request('bea', 'oldbea');
+      world.sender.send(message);
+    });
+    expect(world.sentTo()).toEqual(['ana']);
+    expect(checks).toBe(1);
+    expectSkipped(world, 'bea', 'unsubscribed');
+    world.run();
+    expect(world.store.data('suppressions/bea')).toMatchObject({ unsubscribedVia: 'link' });
+  });
+
+  it.each([
+    [1, 0],
+    [1 - MILLISECOND, 1],
+  ])('when looking for requests took %d minutes, it sends %i', (minutes, sent) => {
+    const world = new World().addCampaign('one', ['ana']);
+    let looks = 0;
+    // The first search is the one at the start of the run.
+    const wait = once(
+      ({ paths }) => paths[0] === 'unsubscribes' && ++looks === 2,
+      'after',
+      () => world.clock.advanceMinutes(minutes),
+    );
+    expect(world.runWith(wait)).toEqual({ sent });
+  });
+
   /** Bea was deleted and added again, so her older emails have another link than this campaign. */
   describe('AC-1: sends nothing to somebody who used the link of an older email', () => {
     const setUp = () => {
@@ -991,9 +1101,6 @@ describe('EC-028: checking right before each email', () => {
 });
 
 describe('EC-028, EC-029: checks together with the daily limit', () => {
-  const isCheck = ({ kind, paths }: DatabaseStep) =>
-    kind === 'read' && paths[0]!.startsWith('customers/');
-
   /** Another copy changes the places 4 times, so that only the last of the 5 tries succeeds. */
   it.each([
     [0.25, 0, 'waiting'],
@@ -1032,7 +1139,7 @@ describe('EC-028, EC-029: checks together with the daily limit', () => {
 
   it('a first campaign that skips everybody does not make the next one wait for 24 hours', () => {
     const world = new World(undefined, false).addCampaign('one', ['ana', 'bea']);
-    world.request('ana');
+    world.bounce('ana');
     world.remove('bea');
     const hadState: boolean[] = [];
     const watch: WatchSteps = (step, moment) => {
@@ -1480,9 +1587,38 @@ describe('EC-027: many problems at once', () => {
   const NAMES = [...OFTEN_BLOCKED, 'fay', 'gina', 'hana'];
   const IDS = ['one', 'two'];
 
+  const isWaiting = (world: World, name: string, id: string) =>
+    world.person(name, id)['status'] === 'waiting';
+
+  /** What can have happened to somebody and her address before the campaigns. */
+  const addPast = (world: World, random: () => number, name: string) => {
+    const { store } = world;
+    // First, somebody else was saved with her address by mistake, and then got the right one.
+    if (random() < 0.4) {
+      store.put(`unsubscribeLinks/wrong${name}`, { customerIds: [name, `other${name}`] });
+      store.put(`movedAddresses/${name}`, { linkCode: `wrong${name}` });
+      store.put(`customers/other${name}`, { linkCode: `wrong${name}` });
+    }
+    const former = random() < 0.4 ? `former${name}` : undefined;
+    // Then she was deleted and added again, so the link of that time misses what came later.
+    const isAgain = random() < 0.4;
+    if (isAgain) world.addLink(name, `old${name}`, [former ?? name]);
+    // Then she got another address, and her current link has both.
+    world.addLink(name, `code${name}`, former ? [former, name] : [name]);
+    if (!former) return;
+    store.put(`movedAddresses/${former}`, { linkCode: `code${name}` });
+    // At last, somebody else got her former address, and left it too. After that, the records
+    // cannot tell any more who used an even older link, so this happens only without one.
+    if (isAgain) return;
+    store.put(`unsubscribeLinks/later${name}`, { customerIds: [former, `later${name}`] });
+    store.put(`movedAddresses/${former}`, { linkCode: `later${name}` });
+    store.put(`customers/later${name}`, { linkCode: `later${name}` });
+  };
+
   /** The same people get two campaigns. The subject tells which email it was. */
-  const setUp = (hasState = true) => {
+  const setUp = (random: () => number, hasState = true) => {
     const world = new World(undefined, hasState);
+    for (const name of NAMES) addPast(world, random, name);
     for (const id of IDS) {
       world.addCampaign(id, NAMES, { template: { ...TEMPLATE, subject: `${id} {{firstName}}` } });
     }
@@ -1496,10 +1632,12 @@ describe('EC-027: many problems at once', () => {
     name = OFTEN_BLOCKED[Math.floor(random() * OFTEN_BLOCKED.length)]!,
   ) => {
     const kind = random();
-    if (kind < 0.5) world.request(name);
+    const codes = world.codes.get(name)!;
+    if (kind < 0.5) world.request(name, codes[Math.floor(random() * codes.length)]);
     else if (kind < 0.7) world.bounce(name);
     else if (kind < 0.85) world.unsubscribe(name);
-    else world.remove(name);
+    else if (kind < 0.93) world.remove(name);
+    else world.readd(name);
   };
 
   /** One run in which steps fail, are slow, lose their answers, or meet other runs. */
@@ -1525,12 +1663,21 @@ describe('EC-027: many problems at once', () => {
       if (isStart(step) && random() < 0.05) {
         blockSomebody(world, random, step.changes[0]!.path.split('/').at(-1));
       }
+      // So does the moment before her turn, in which she uses the link of an older email.
+      if (isResult(step) && random() < 0.1) {
+        const next = NAMES.find((name) => IDS.some((id) => isWaiting(world, name, id)));
+        if (next && world.codes.get(next)!.includes(`old${next}`)) {
+          world.request(next, `old${next}`);
+        }
+      }
       // Only a save can change the counts or a status.
       if (kind === 'save') for (const id of IDS) world.expectConsistent(id);
       meanwhile();
       if (random() < 0.03) throw new JobError(kind === 'save' ? 'maybe-saved' : 'no-answer');
       if (moment === 'before' && random() < 0.02) throw new JobError('refused-request');
-      if (kind === 'read' && random() < 0.02) throw new JobError('damaged-record');
+      // A link stays damaged, unlike here, and then nobody can know whom it concerns.
+      const isLink = step.paths.some((path) => /^(unsubscribeLinks|movedAddresses)\//.test(path));
+      if (kind === 'read' && !isLink && random() < 0.02) throw new JobError('damaged-record');
     };
     const send = (message: EmailMessage) => {
       meanwhile();
@@ -1557,13 +1704,29 @@ describe('EC-027: many problems at once', () => {
     expect(world.unchecked, `start ${start}`).toEqual([]);
     if (world.tooLate.length > 0) seen.add('blocked after the check');
     for (const name of NAMES) {
-      const request = world.store.data(`unsubscribes/code${name}`);
-      if (!request) continue;
-      // Every request is applied, with the first date, although runs stopped anywhere.
-      expect(request.applied, `start ${start}`).toBe(true);
-      const entry = world.store.data(`suppressions/${name}`)!;
-      expect(entry.unsubscribedAt, `start ${start}`).toBeInstanceOf(Date);
-      if (entry.unsubscribedVia === 'link') expect(entry.unsubscribedAt).toEqual(request.at);
+      // Whoever had her address by mistake did not unsubscribe.
+      expect(world.store.data(`suppressions/other${name}`), `start ${start}`).toBeUndefined();
+      // Neither did the one who had her former address later. When she herself was deleted, the
+      // records look as if she was the one who came back to it.
+      if (world.store.data(`customers/${name}`)?.['linkCode'] === `code${name}`) {
+        expect(world.store.data(`suppressions/later${name}`), `start ${start}`).toBeUndefined();
+      }
+      const requests = world.requestsOf(name);
+      const entry = world.store.data(`suppressions/${name}`);
+      if (requests.length === 0) {
+        expect(entry?.unsubscribedVia, `start ${start}`).not.toBe('link');
+        continue;
+      }
+      if (world.store.data(`unsubscribes/old${name}`)) seen.add('old link');
+      // Every request is applied, with its date, although runs stopped anywhere.
+      const isOpen = requests.some((request) => request['applied'] !== true);
+      expect(isOpen, `start ${start}`).toBe(false);
+      expect(entry?.unsubscribedAt, `start ${start}`).toBeInstanceOf(Date);
+      if (!entry) continue;
+      if (entry.unsubscribedVia === 'link') {
+        const dates = requests.map((request) => request['at']);
+        expect(dates).toContainEqual(entry.unsubscribedAt);
+      }
       seen.add(`${entry.unsubscribedVia as string}${entry.bouncedAt ? ' and bounced' : ''}`);
     }
     for (const id of IDS) {
@@ -1580,8 +1743,8 @@ describe('EC-027: many problems at once', () => {
   it('AC-3, AC-4, AC-7: nobody gets a second email or is forgotten, and the counts are right', () => {
     const seen = new Set<string>();
     for (let start = 0; start < 400; start++) {
-      const world = setUp();
       const random = randomFrom(start);
+      const world = setUp(random);
       for (let runs = 0; runs < 4; runs++) {
         runBadly(world, random);
         world.clock.advanceMinutes(random() * 12);
@@ -1600,6 +1763,7 @@ describe('EC-027: many problems at once', () => {
       'failed, not accepted',
       'link',
       'link and bounced',
+      'old link',
       'owner',
       'owner and bounced',
       'sent, accepted',
@@ -1625,7 +1789,7 @@ describe('EC-027: many problems at once', () => {
       const random = randomFrom(start);
       const limit = 1 + Math.floor(random() * 4);
       // Without the state of World, half of the histories begin with the first run ever.
-      const world = setUp(start % 2 === 0);
+      const world = setUp(random, start % 2 === 0);
       world.setLimit(limit);
       for (let runs = 0; runs < 14; runs++) {
         runBadly(world, random);
@@ -1652,6 +1816,7 @@ describe('EC-027: many problems at once', () => {
       expect.arrayContaining([
         'blocked after the check',
         'link',
+        'old link',
         'sent, accepted',
         'skipped, not accepted',
       ]),

@@ -43,13 +43,15 @@ export class FirestoreRest implements JobDatabase {
     this.#root = `projects/${projectId}/databases/(default)/documents`;
   }
 
-  find({ collection, field, is, limit }: RecordQuery): StoredRecord[] {
+  find({ collection, field, limit, ...condition }: RecordQuery): StoredRecord[] {
     const parts = collection.split('/');
     const collectionId = parts.pop();
     const parent = parts.map((part) => `/${encodeURIComponent(part)}`).join('');
-    const where = {
-      fieldFilter: { field: { fieldPath: quoted(field) }, op: 'EQUAL', value: toRest(is) },
-    };
+    const comparison =
+      'from' in condition
+        ? { op: 'GREATER_THAN_OR_EQUAL', value: toRest(condition.from) }
+        : { op: 'EQUAL', value: toRest(condition.is) };
+    const where = { fieldFilter: { field: { fieldPath: quoted(field) }, ...comparison } };
     const answer = this.#post(`${parent}:runQuery`, {
       structuredQuery: { from: [{ collectionId }], where, limit },
     });

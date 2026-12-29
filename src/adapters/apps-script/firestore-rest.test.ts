@@ -103,6 +103,28 @@ describe('find', () => {
     });
   });
 
+  it('EC-028: asks for records from a time on', () => {
+    const { apps, database, lastBody } = setUp();
+    apps.answer([]);
+    const from = new Date('2026-01-05T09:00:00.123Z');
+    expect(database.find({ collection: 'unsubscribes', field: 'at', from, limit: 100 })).toEqual(
+      [],
+    );
+    expect(lastBody()).toEqual({
+      structuredQuery: {
+        from: [{ collectionId: 'unsubscribes' }],
+        where: {
+          fieldFilter: {
+            field: { fieldPath: '`at`' },
+            op: 'GREATER_THAN_OR_EQUAL',
+            value: { timestampValue: '2026-01-05T09:00:00.123Z' },
+          },
+        },
+        limit: 100,
+      },
+    });
+  });
+
   it('EC-026: finds nothing', () => {
     const { apps, database } = setUp();
     apps.answer([{ readTime: TIME }]);

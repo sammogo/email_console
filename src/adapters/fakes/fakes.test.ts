@@ -64,6 +64,15 @@ describe('FakeJobDatabase', () => {
     expect(database.list('a/b/c')).toEqual([{ status: 'sent' }, { status: 'waiting' }]);
   });
 
+  it('EC-028: finds a time and everything later, and no other kind of value', () => {
+    const database = new FakeJobDatabase(new FakeClock());
+    [new Date(999), new Date(1000), new Date(1001), 1002, 'later'].forEach((at, index) =>
+      database.put(`a/${index}`, { at }),
+    );
+    const query = { collection: 'a', field: 'at', from: new Date(1000), limit: 9 };
+    expect(database.find(query).map(({ path }) => path)).toEqual(['a/1', 'a/2']);
+  });
+
   it('EC-027: saves all changes or none, and only with the right times', () => {
     const database = new FakeJobDatabase(new FakeClock());
     const one = { path: 'a/1', updateTime: undefined, data: { x: 1, y: 1 } };

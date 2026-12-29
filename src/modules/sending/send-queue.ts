@@ -6,9 +6,10 @@
  * whose "sending" was certainly saved may send. When a run stops after that, nobody can know whether
  * Gmail has the email, so a later run makes the recipient "uncertain" and never sends to her again.
  *
- * Right before "sending" is saved, the job reads whether she may still get the email. This moment
- * counts: whoever unsubscribed before it gets nothing. If she does so between this moment and the
- * handing over, which is always less than a minute, she still gets this one email.
+ * Right before "sending" is saved, the job looks for new requests to unsubscribe, and then reads
+ * whether she may still get the email. The first of these two moments counts: whoever unsubscribed
+ * before it gets nothing, whichever of her links she used. If she does so between this moment and
+ * the handing over, which is always less than a minute, she can still get this one email.
  */
 import type { Clock } from '../../shared/clock.ts';
 import { applyRequests } from './apply-requests.ts';
@@ -19,6 +20,7 @@ import { handOver, type SendResult } from './hand-over.ts';
 import { readCampaign, readRecipient, type HeldRecord, type JobCampaign } from './job-campaign.ts';
 import type { JobDatabase, StoredRecord } from './job-database.ts';
 import { JobError, type JobProblem } from './job-problem.ts';
+import { OpenRequests } from './open-requests.ts';
 import { saveOutcome, type Outcome } from './save-outcome.ts';
 import { SendLimit } from './send-limit.ts';
 
@@ -73,17 +75,21 @@ class QueueRun {
   readonly #services: QueueServices;
   readonly #startedAt: number;
   readonly #limit: SendLimit;
+  readonly #requests: OpenRequests;
   #sent = 0;
   #troubles = 0;
   /** How often Firestore refused a request since "sending" was last saved in this campaign. */
   #refusals = 0;
   #isLimitReached = false;
+  /** There are too many open requests to know whom they concern. The next run applies more. */
+  #isUnclear = false;
   #problem: JobError | undefined;
 
   constructor(services: QueueServices) {
     this.#services = services;
     this.#startedAt = this.#now();
     this.#limit = new SendLimit(services);
+    this.#requests = new OpenRequests(services);
   }
 
   run(): { sent: number } {
@@ -149,8 +155,16 @@ class QueueRun {
     // LATEST_HAND_OVER then also limits how old the check can be when Gmail gets the email, even
     // when saving takes several tries.
     const sendingAt = clock.now();
-    const check = this.#attempt(() => checkBeforeEmail(database, recipient, customer));
+    // This comes first. A request that is applied meanwhile is then found by the check.
+    const isLooked = this.#attempt(() => this.#requests.look());
+    if (isLooked === false) this.#isUnclear = true;
     // It is unclear whether she may get it, so she keeps waiting.
+    if (!isLooked) return false;
+    if (this.#requests.concerns(recipient.path.split('/').at(-1)!)) {
+      saveOutcome(database, campaign, recipient, { status: 'skipped', reason: 'unsubscribed' });
+      return true;
+    }
+    const check = this.#attempt(() => checkBeforeEmail(database, recipient, customer));
     if (!check) return false;
     if (check.status === 'blocked') {
       saveOutcome(database, campaign, recipient, { status: 'skipped', reason: check.reason });
@@ -209,7 +223,7 @@ class QueueRun {
   #isOver(): boolean {
     const isLate = this.#now() - this.#startedAt >= LAST_START;
     const isFull = this.#isLimitReached || this.#limit.isReached();
-    return isLate || isFull || this.#troubles >= MAX_TROUBLES;
+    return isLate || isFull || this.#isUnclear || this.#troubles >= MAX_TROUBLES;
   }
 
   #now(): number {

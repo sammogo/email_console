@@ -78,10 +78,11 @@ describe('EC-028: applying requests to unsubscribe', () => {
     world.run();
     expect(world.entry('ana')).toEqual(byLink());
     expect(world.store.data('unsubscribes/c1')).toEqual({ at: AT, applied: true });
-    // The request, then her link, her entry and where she moved, and then the first and last again.
-    expect([world.store.reads, world.store.writes]).toEqual([1 + 3 + 2, 2]);
+    // The request, then her link, who has the address, who left it and its entry, and then the first
+    // three again.
+    expect([world.store.reads, world.store.writes]).toEqual([1 + 4 + 3, 2]);
     world.run();
-    expect([world.store.reads, world.store.writes]).toEqual([7, 2]);
+    expect([world.store.reads, world.store.writes]).toEqual([9, 2]);
   });
 
   it('AC-6: blocks the old and the new address of a link', () => {

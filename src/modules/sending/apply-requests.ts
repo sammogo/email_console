@@ -9,11 +9,12 @@ import type { Clock } from '../../shared/clock.ts';
 import { readEntry, withUnsubscribe } from '../suppression/do-not-send.ts';
 import type { JobDatabase, RecordChange, StoredRecord } from './job-database.ts';
 import { JobError, type JobProblem } from './job-problem.ts';
+import { addressesOf, withRecords } from './link-addresses.ts';
 import { SAVE_TRIES } from './save-outcome.ts';
 
 /** One request changes about 2 records, and Firestore saves at most 500 in one step. */
 const BATCH = 50;
-/** Then sending starts. The check before each email also finds requests that are still open. */
+/** Then sending starts. OpenRequests finds out whom the requests concern that are still open. */
 const LONGEST = 2 * 60_000;
 /** These can be the fault of one request, so the others are tried without it. */
 const LOCAL_PROBLEMS: JobProblem[] = ['refused-request', 'damaged-record', 'result-not-saved'];
@@ -104,8 +105,6 @@ function blockingChange([id, { at, entry }]: [string, Address]): RecordChange[] 
   return [{ path: `suppressions/${id}`, updateTime: entry?.updateTime, data }];
 }
 
-type Get = (path: string) => StoredRecord | undefined;
-
 /** Every address of these customers that is not in `blocked` yet, by customer ID. */
 function findAddresses(
   database: JobDatabase,
@@ -115,59 +114,23 @@ function findAddresses(
   const inOrder = requests
     .map((request) => ({ code: request.path.split('/')[1]!, at: requestedAt(request) }))
     .sort((a, b) => a.at.getTime() - b.at.getTime());
-  const records = new Map<string, StoredRecord | undefined>();
-  // Each record can lead to others. All that are missing are read in one call, and then this starts
-  // again from the beginning.
-  for (;;) {
-    const missing = new Set<string>();
-    const get: Get = (path) => {
-      if (!records.has(path)) missing.add(path);
-      return records.get(path);
-    };
-    const addresses = new Map<string, Address>();
-    for (const { code, at } of inOrder) {
-      for (const id of customerIdsOf(code, get)) {
-        if (blocked.has(id) || addresses.has(id)) continue;
-        addresses.set(id, { at, entry: get(`suppressions/${id}`) });
+  return withRecords(
+    (paths) => database.read(paths),
+    (get) => {
+      const addresses = new Map<string, Address>();
+      for (const { code, at } of inOrder) {
+        const { ids, isDamaged } = addressesOf(code, get);
+        if (isDamaged) throw new JobError('damaged-record');
+        for (const id of ids) {
+          if (blocked.has(id) || addresses.has(id)) continue;
+          addresses.set(id, { at, entry: get(`suppressions/${id}`) });
+        }
       }
-    }
-    if (missing.size === 0) return addresses;
-    const paths = [...missing];
-    database.read(paths).forEach((record, index) => records.set(paths[index]!, record));
-  }
+      return addresses;
+    },
+  );
 }
 
 /** In whole milliseconds. The rules do not allow another kind of time, but it must not stop her. */
 const requestedAt = ({ data: { at }, updateTime }: StoredRecord): Date =>
   at instanceof Date ? at : new Date(updateTime);
-
-/**
- * The IDs of all addresses behind a link. When she was deleted and added again, her old link does
- * not have her later addresses, but `movedAddresses` leads to her new link.
- */
-function customerIdsOf(code: string, get: Get): Set<string> {
-  const codes = new Set([code]);
-  const ids = new Set<string>();
-  // This also visits the codes that are added on the way.
-  for (const one of codes) {
-    for (const id of readIds(get(`unsubscribeLinks/${one}`))) {
-      ids.add(id);
-      const moved = get(`movedAddresses/${id}`);
-      if (moved) codes.add(readText(moved.data['linkCode']));
-    }
-  }
-  return ids;
-}
-
-/** A code that no customer has blocks nobody. */
-function readIds(link: StoredRecord | undefined): string[] {
-  if (!link) return [];
-  const { customerIds } = link.data;
-  if (!Array.isArray(customerIds)) throw new JobError('damaged-record');
-  return customerIds.map(readText);
-}
-
-function readText(value: unknown): string {
-  if (typeof value !== 'string') throw new JobError('damaged-record');
-  return value;
-}

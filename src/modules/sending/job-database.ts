@@ -13,13 +13,16 @@ export interface StoredRecord {
   data: Record<string, unknown>;
 }
 
-export interface RecordQuery {
+export type RecordQuery = {
   /** Such as "campaigns" or "campaigns/{id}/recipients". */
   collection: string;
   field: string;
-  is: string | boolean;
   limit: number;
-}
+} & (
+  | { is: string | boolean }
+  /** Finds this time and everything later. */
+  | { from: Date }
+);
 
 export interface RecordChange {
   path: string;
