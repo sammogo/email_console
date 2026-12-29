@@ -312,3 +312,24 @@ describe('EC-044 AC-6: the problem of a campaign', () => {
     await assertFails(updateDoc(campaign(), change() as Record<string, never>));
   });
 });
+
+describe('EC-044 AC-3: the number of pictures of a campaign', () => {
+  // The job compares the pictures with this number, so a wrong one would send without a picture.
+  it.each<[string, object, () => object]>([
+    ['a draft', DRAFT, () => ({ pictureCount: 0 })],
+    ['the progress of an attempt', PREPARING, () => ({ ...progress(), pictureCount: 0 })],
+    ['a running campaign', RUNNING, () => ({ pictureCount: 0 })],
+    ['a finished campaign', { ...RUNNING, status: 'finished' }, () => ({ pictureCount: 0 })],
+    ['4 in the last step', PREPARING, () => ({ ...finish(), pictureCount: 4 })],
+    ['no number in the last step', PREPARING, () => ({ ...finish(), pictureCount: deleteField() })],
+  ])('cannot be changed or wrong: %s', async (_name, data, change) => {
+    await put(data);
+    await assertFails(updateDoc(campaign(), change() as Record<string, never>));
+  });
+
+  it('is saved by the last step of the current attempt', async () => {
+    await put(PREPARING);
+    await assertSucceeds(updateDoc(campaign(), finish()));
+    expect((await getDoc(campaign())).data()).toMatchObject({ status: 'running', pictureCount: 1 });
+  });
+});

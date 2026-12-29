@@ -352,6 +352,24 @@ describe('EC-044: the pictures of a campaign', () => {
     expect([saved(services), countOf(services)]).toEqual([[tulip], 1]);
   });
 
+  it.each(['startAttempt', 'changeRecipients', 'savePictures', 'finishAttempt'] as const)(
+    'AC-1: are those of the review when the template changes elsewhere right before %s',
+    async (step) => {
+      const services = await three();
+      const { campaigns } = services;
+      await saveTemplate(services, {}, [rose, tulip]);
+      const review = await reviewOf(services);
+      const original = campaigns[step].bind(campaigns) as (...values: unknown[]) => unknown;
+      vi.spyOn(campaigns, step).mockImplementationOnce((async (...values: unknown[]) => {
+        await saveTemplate(services, {}, [lily]);
+        return original(...values);
+      }) as never);
+      expect(await confirm(services, review)).toEqual({ status: 'confirmed' });
+      expect((await services.templates.getWithPictures('spring'))?.pictures).toEqual([lily]);
+      expect([saved(services), countOf(services)]).toEqual([[rose, tulip], 2]);
+    },
+  );
+
   it('count as progress of the attempt', async () => {
     const services = await three();
     const { campaigns, clock } = services;
