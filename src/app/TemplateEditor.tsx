@@ -204,7 +204,12 @@ export function TemplateEditor({
       </form>
       {/* Outside the form, because the preview has a form for searching. */}
       {previewing && (
-        <PreviewDialog services={services} template={typed} onClose={() => setPreviewing(false)} />
+        <PreviewDialog
+          services={services}
+          template={typed}
+          pictures={pictures.list}
+          onClose={() => setPreviewing(false)}
+        />
       )}
     </>
   );

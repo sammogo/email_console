@@ -7,11 +7,22 @@ import {
 import type { Customer } from '../contacts/customers.ts';
 import { cleanAddress, isValidAddress } from '../suppression/address.ts';
 import { fillIn } from '../templates/name-fields.ts';
+import {
+  cleanDescription,
+  descriptionProblem,
+  type DescriptionProblem,
+  type TemplatePicture,
+} from '../templates/pictures.ts';
 import { isButtonAddress, LINE_BREAK, type TemplateContent } from '../templates/templates.ts';
-import type { EmailMessage } from './email-sender.ts';
+import type { EmailMessage, EmailPicture } from './email-sender.ts';
 
 export interface EmailParts {
   template: Omit<TemplateContent, 'name'>;
+  /**
+   * All pictures of the template in their order, with `undefined` for one that could not be read.
+   * Leave this out only when the template has none, because nothing else notices that they are gone.
+   */
+  pictures?: readonly (TemplatePicture | undefined)[];
   customer: Pick<Customer, 'email' | 'firstName' | 'lastName' | 'linkCode' | 'neutralGreeting'>;
   details: BusinessDetails;
   /** Where the unsubscribe page is, such as "https://shop.example.com". */
@@ -22,6 +33,9 @@ export type EmailProblem =
   | { kind: 'incomplete-details'; missing: MissingPart[] }
   /** Nothing is left after filling in the names. */
   | { kind: 'empty'; place: 'subject' | 'text' }
+  /** The first picture has the number 1. */
+  | { kind: 'missing-picture'; picture: number }
+  | { kind: DescriptionProblem; picture: number }
   | {
       kind:
         | 'invalid-recipient'
@@ -32,6 +46,8 @@ export type EmailProblem =
 
 export type BuildEmailResult =
   { status: 'built'; email: EmailMessage } | { status: 'refused'; problems: EmailProblem[] };
+
+type NamedPicture = TemplatePicture & EmailPicture;
 
 /** Real codes are longer, but a test email has the code "test". */
 const LINK_CODE = /^[a-z0-9]+$/i;
@@ -58,6 +74,7 @@ const WEB_ADDRESS = new RegExp(
  */
 export function buildEmail({
   template,
+  pictures = [],
   customer,
   details,
   siteAddress,
@@ -90,8 +107,21 @@ export function buildEmail({
   if ((label || buttonUrl) && !isButtonAddress(buttonUrl)) {
     problems.push({ kind: 'invalid-button-address' });
   }
+  const named: NamedPicture[] = [];
+  pictures.forEach((picture, index) => {
+    const number = index + 1;
+    if (!picture?.data.length) {
+      problems.push({ kind: 'missing-picture', picture: number });
+      return;
+    }
+    const kind = descriptionProblem(picture.alt);
+    if (kind) problems.push({ kind, picture: number });
+    named.push({ ...picture, name: `picture${number}`, alt: cleanDescription(picture.alt) });
+  });
   if (problems.length > 0) return { status: 'refused', problems };
 
+  const above = named.filter(({ position }) => position === 'above');
+  const below = named.filter(({ position }) => position !== 'above');
   const paragraphs = text.split(/\n\s*\n/);
   const footer = footerText(business);
   // The code comes after "#", so that it never reaches the web server or its logs.
@@ -104,16 +134,23 @@ export function buildEmail({
       subject,
       html: page(subject, [
         ...(heading ? [headingHtml(heading)] : []),
+        ...above.map(pictureHtml),
         ...paragraphs.map((paragraph) => paragraphHtml(paragraph, show)),
+        ...below.map(pictureHtml),
         ...(label ? [buttonHtml(label, buttonUrl)] : []),
         footerHtml(footer, unsubscribeUrl),
       ]),
       text: [
         ...(heading ? [heading] : []),
+        ...above.map(pictureText),
         ...paragraphs.map(show),
+        ...below.map(pictureText),
         ...(label ? [`${label}\n${buttonUrl}`] : []),
         `${footer}\nUnsubscribe: ${unsubscribeUrl}`,
       ].join('\n\n'),
+      ...(named.length > 0 && {
+        pictures: named.map(({ name, type, data }) => ({ name, type, data })),
+      }),
     },
   };
 }
@@ -176,6 +213,14 @@ function paragraphHtml(paragraph: string, show: (text: string) => string): strin
   });
   return `<p style="margin:0 0 16px">${withBreaks(parts.join(''))}</p>`;
 }
+
+/** The email is 600 pixels wide, with 16 on each side. Some email programs obey only `width`. */
+const MAX_PICTURE_WIDTH = 568;
+
+const pictureHtml = ({ name, alt, width }: NamedPicture): string =>
+  `<p style="margin:0 0 16px"><img src="cid:${name}" alt="${safe(alt)}" width="${Math.min(width, MAX_PICTURE_WIDTH)}" style="display:block;max-width:100%;height:auto"></p>`;
+
+const pictureText = ({ alt }: NamedPicture): string => `Picture: ${alt}`;
 
 const buttonHtml = (label: string, address: string): string =>
   `<p style="margin:24px 0"><a href="${safe(address)}" style="display:inline-block;padding:12px 24px;border-radius:6px;background-color:#1a56db;color:#ffffff;font-weight:bold;text-decoration:none">${safe(label)}</a></p>`;

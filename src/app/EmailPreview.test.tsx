@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeServices } from '../adapters/fakes/fake-services.ts';
 import { addCustomer, type Customer } from '../modules/contacts/customers.ts';
+import type { TemplatePicture } from '../modules/templates/pictures.ts';
 import { createTemplate, EMPTY_TEMPLATE } from '../modules/templates/templates.ts';
 import { EmailPreview } from './EmailPreview.tsx';
 import { Panel } from './Panel.tsx';
@@ -49,8 +50,22 @@ const add = async (services: Fakes, firstName: string, email: string): Promise<C
   if (result.status !== 'added') throw new Error(result.status);
   return result.customer;
 };
-const open = (services: Fakes, content: Partial<typeof template> = {}) =>
-  render(<EmailPreview services={services} template={{ ...template, ...content }} />);
+const rose: TemplatePicture = {
+  data: new Uint8Array([1, 2, 3]),
+  type: 'image/jpeg',
+  width: 1000,
+  height: 750,
+  alt: 'A rose',
+  position: 'above',
+};
+const open = (
+  services: Fakes,
+  content: Partial<typeof template> = {},
+  pictures: TemplatePicture[] = [],
+) =>
+  render(
+    <EmailPreview services={services} template={{ ...template, ...content }} pictures={pictures} />,
+  );
 const frame = () => screen.findByTitle<HTMLIFrameElement>('Email preview');
 const html = async () => (await frame()).getAttribute('srcdoc');
 const press = (name: string) => userEvent.click(screen.getByRole('button', { name }));
@@ -254,6 +269,75 @@ describe('EC-018: the frame', () => {
     expect([area.style.width, area.style.height]).toEqual(['600px', '300px']);
     await userEvent.click(screen.getByRole('radio', { name: 'Phone' }));
     expect(area.style.width).toBe('375px');
+  });
+});
+
+describe('EC-041: the pictures', () => {
+  /** The address and description of every picture in the email. */
+  const images = async () =>
+    [...(await html())!.matchAll(/<img src="([^"]*)" alt="([^"]*)"/g)].map(([, src, alt]) => [
+      src,
+      alt,
+    ]);
+
+  it('AC-6: are inside the frame, so that nothing is loaded from the internet', async () => {
+    const tulips = { ...rose, data: new Uint8Array([4]), alt: 'Tulips' };
+    open(await ready(), { text: '<img src="cid:picture1" https://example.com/a.jpg' }, [
+      rose,
+      { ...tulips, position: 'below' },
+    ]);
+    expect(await images()).toEqual([
+      ['data:image/jpeg;base64,AQID', 'A rose'],
+      ['data:image/jpeg;base64,BA==', 'Tulips'],
+    ]);
+    // What the owner typed stays text.
+    expect(await html()).toContain('&lt;img src=&quot;cid:picture1&quot;');
+    expect(problems()).toBeNull();
+  });
+
+  it('names every picture that prevents sending', async () => {
+    open(await ready(), {}, [
+      { ...rose, data: new Uint8Array() },
+      { ...rose, alt: '' },
+      { ...rose, alt: 'For {{firstName}}' },
+    ]);
+    expect(await images()).toEqual([
+      ['data:image/jpeg;base64,AQID', '[Description]'],
+      ['data:image/jpeg;base64,AQID', '[Description]'],
+    ]);
+    expect(
+      within(problems()!)
+        .getAllByRole('listitem')
+        .map(({ textContent }) => textContent),
+    ).toEqual([
+      'Picture 1 is not shown, because it is missing or empty. Remove it and add it again.',
+      'Picture 2 has no description.',
+      'The description of picture 3 cannot contain a field such as {{firstName}}. Use ordinary words.',
+    ]);
+  });
+
+  it('shows unsaved pictures of the editor', async () => {
+    const services = await ready();
+    const id = 'a'.repeat(32);
+    await createTemplate(services, id, { ...template, name: 'Spring' }, [rose]);
+    window.history.replaceState(null, '', `/#/templates/${id}`);
+    render(<Panel address="owner@example.com" services={services} />);
+    await userEvent.upload(
+      await screen.findByLabelText(/^New picture \(/),
+      new File([new Uint8Array([0xff, 0xd8, 0xff, 9])], 'photo.jpg', { type: 'image/jpeg' }),
+    );
+    await userEvent.type(
+      screen.getByRole('textbox', { name: 'What the new picture shows' }),
+      'New shoes',
+    );
+    await press('Add picture');
+    await userEvent.type(
+      screen.getByRole('textbox', { name: 'Description of picture 1' }),
+      ' in a vase',
+    );
+    await press('Preview');
+    expect((await images()).map(([, alt]) => alt)).toEqual(['A rose in a vase', 'New shoes']);
+    expect((await services.templates.getWithPictures(id))!.pictures).toEqual([rose]);
   });
 });
 

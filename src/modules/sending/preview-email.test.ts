@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { TemplatePicture } from '../templates/pictures.ts';
 import { buildEmail, type EmailParts } from './build-email.ts';
 import { EXAMPLE_CUSTOMER, previewEmail } from './preview-email.ts';
 
@@ -65,6 +66,59 @@ describe('EC-018: a complete email', () => {
     expect(problems).toEqual([]);
     expect(email).toMatchObject({ to: 'ana@example.com', subject: 'Hello Ana' });
     expect(EXAMPLE_CUSTOMER).toMatchObject({ firstName: 'Ana', lastName: 'Example' });
+  });
+});
+
+describe('EC-041: pictures', () => {
+  const rose: TemplatePicture = {
+    data: new Uint8Array([1]),
+    type: 'image/jpeg',
+    width: 100,
+    height: 50,
+    alt: 'A rose',
+    position: 'above',
+  };
+  const descriptions = (html: string) =>
+    [...html.matchAll(/<img src="cid:(\w+)" alt="([^"]*)"/g)].map(([, name, alt]) => [name, alt]);
+
+  it('has the pictures of the real email', () => {
+    const { email, problems } = previewEmail({ ...parts, pictures: [rose] });
+    expect(problems).toEqual([]);
+    expect(descriptions(email.html)).toEqual([['picture1', 'A rose']]);
+    expect(email.pictures).toEqual([{ name: 'picture1', type: 'image/jpeg', data: rose.data }]);
+  });
+
+  it('leaves out missing pictures, marks wrong descriptions, and names every problem', () => {
+    const last = { ...rose, data: new Uint8Array([2]) };
+    const { email, problems } = previewEmail({
+      ...parts,
+      pictures: [
+        { ...rose, alt: '\u0001' },
+        undefined,
+        { ...rose, data: new Uint8Array() },
+        { ...rose, alt: 'a'.repeat(201) },
+        { ...rose, alt: '{{firstName}}' },
+        last,
+      ],
+    });
+    expect(problems).toEqual([
+      { kind: 'no-description', picture: 1 },
+      { kind: 'missing-picture', picture: 2 },
+      { kind: 'missing-picture', picture: 3 },
+      { kind: 'long-description', picture: 4 },
+      { kind: 'field-in-description', picture: 5 },
+    ]);
+    expect(descriptions(email.html)).toEqual([
+      ['picture1', '[Description]'],
+      ['picture2', '[Description]'],
+      ['picture3', '[Description]'],
+      ['picture4', 'A rose'],
+    ]);
+    expect(email.pictures?.at(-1)).toEqual({
+      name: 'picture4',
+      type: 'image/jpeg',
+      data: last.data,
+    });
   });
 });
 

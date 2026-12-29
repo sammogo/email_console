@@ -334,9 +334,14 @@ describe('EC-040: the pictures of a template', () => {
 
   it('AC-4: refuses pictures without a good description, and saves nothing', async () => {
     const services = await start(rose);
-    const wrong = [{ ...rose, alt: ' ' }, tulips, { ...rose, alt: 'a'.repeat(201) }];
+    const wrong = [
+      { ...rose, alt: ' ' },
+      { ...tulips, alt: 'For {{firstName}}' },
+      { ...rose, alt: 'a'.repeat(201) },
+    ];
     const problems = [
       { kind: 'no-description', picture: 1 },
+      { kind: 'field-in-description', picture: 2 },
       { kind: 'long-description', picture: 3 },
     ];
     const changed = { ...spring, text: 'Changed' };

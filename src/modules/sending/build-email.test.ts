@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import type { TemplatePicture } from '../templates/pictures.ts';
 import { buildEmail, type EmailParts } from './build-email.ts';
 
 const parts: EmailParts = {
@@ -59,8 +60,10 @@ interface Changes {
   customer?: Partial<EmailParts['customer']>;
   details?: Partial<EmailParts['details']>;
   siteAddress?: string;
+  pictures?: EmailParts['pictures'];
 }
-const change = ({ template, customer, details, siteAddress }: Changes): EmailParts => ({
+const change = ({ template, customer, details, siteAddress, pictures }: Changes): EmailParts => ({
+  pictures,
   template: { ...parts.template, ...template },
   customer: { ...parts.customer, ...customer },
   details: { ...parts.details, ...details },
@@ -489,6 +492,117 @@ describe('EC-017 AC-7: paragraphs and links', () => {
     const shown = `https://a${end.replace('{{firstName}}', name)}`;
     const html = name ? shown : `${link('https://a')}${end}`;
     expect(email.html).toBe(page('News', p(html)));
+  });
+});
+
+describe('EC-041: pictures', () => {
+  const rose: TemplatePicture = {
+    data: new Uint8Array([1, 2, 3]),
+    type: 'image/jpeg',
+    width: 1000,
+    height: 750,
+    alt: 'A rose',
+    position: 'above',
+  };
+  const tulips = { ...rose, data: new Uint8Array([4]), width: 300, alt: 'Red tulips' };
+  const below = { position: 'below' as const };
+  const image = (number: number, alt: string, width = 568) =>
+    `<p style="margin:0 0 16px"><img src="cid:picture${number}" alt="${alt}" width="${width}" style="display:block;max-width:100%;height:auto"></p>`;
+  const template = { subject: 'News', heading: '', text: 'Hi', buttonLabel: '', buttonUrl: '' };
+  type Several = (TemplatePicture | undefined)[];
+  const withPictures = (...pictures: Several) => built({ template, pictures });
+  const refused = (...pictures: Several) => buildEmail(change({ template, pictures }));
+
+  it('AC-1, AC-3: shows and carries two pictures, above and below the text', () => {
+    expect(withPictures({ ...tulips, ...below }, rose)).toEqual({
+      to: 'ana@example.com',
+      senderName: 'Example Shop',
+      subject: 'News',
+      html: page('News', [image(2, 'A rose'), p('Hi'), image(1, 'Red tulips', 300)].join('\n')),
+      text: `Picture: A rose\n\nHi\n\nPicture: Red tulips\n\n${FOOTER_TEXT}`,
+      pictures: [
+        { name: 'picture1', type: 'image/jpeg', data: new Uint8Array([4]) },
+        { name: 'picture2', type: 'image/jpeg', data: new Uint8Array([1, 2, 3]) },
+      ],
+    });
+  });
+
+  it.each(['above', 'below'] as const)(
+    'AC-1: keeps the order %s the text, between the heading and the button',
+    (position) => {
+      const email = built({
+        pictures: [
+          { ...rose, position },
+          { ...tulips, position },
+        ],
+      });
+      const texts = ['We have news.', 'Picture: A rose', 'Picture: Red tulips'];
+      const marks = ['We have news.', 'cid:picture1', 'cid:picture2'];
+      const inOrder = ([text, ...both]: string[]) => [
+        'Spring for Ana Lopez',
+        ...(position === 'above' ? [...both, text!] : [text!, ...both]),
+        'A gift for Ana',
+        'Example Shop',
+      ];
+      const sorted = (whole: string, found: string[]) =>
+        found.toSorted((a, b) => whole.indexOf(a) - whole.indexOf(b));
+      for (const mark of marks) expect(email.html).toContain(mark);
+      for (const text of texts) expect(email.text).toContain(text);
+      expect(sorted(email.html, inOrder(marks))).toEqual(inOrder(marks));
+      expect(sorted(email.text, inOrder(texts))).toEqual(inOrder(texts));
+    },
+  );
+
+  it('AC-2: keeps quotes and brackets in a description as text', () => {
+    const email = withPictures({ ...rose, alt: '"Rose" <cream>' });
+    expect(email.html).toBe(
+      page('News', `${image(1, '&quot;Rose&quot; &lt;cream&gt;')}\n${p('Hi')}`),
+    );
+    expect(email.text).toBe(`Picture: "Rose" <cream>\n\nHi\n\n${FOOTER_TEXT}`);
+  });
+
+  it('makes one line of a description', () => {
+    const email = withPictures({ ...rose, alt: ' A\u0001\r\nrose ' });
+    expect(email.html).toContain('alt="A rose"');
+    expect(email.text).toContain('Picture: A rose\n\n');
+  });
+
+  it('AC-4: refuses a missing or empty picture and names it', () => {
+    expect(refused(rose, undefined, { ...rose, data: new Uint8Array() })).toEqual({
+      status: 'refused',
+      problems: [
+        { kind: 'missing-picture', picture: 2 },
+        { kind: 'missing-picture', picture: 3 },
+      ],
+    });
+  });
+
+  it.each([
+    ['', 'no-description'],
+    [' \u0001 ', 'no-description'],
+    ['a'.repeat(201), 'long-description'],
+    ['For {{firstName}}', 'field-in-description'],
+    ['For {{nickname}}', 'field-in-description'],
+    ['For {{firstName', 'field-in-description'],
+    ['For {{', 'field-in-description'],
+  ])('refuses the description %j, so that no customer reads a raw field', (alt, kind) => {
+    expect(refused(rose, { ...rose, alt })).toEqual({
+      status: 'refused',
+      problems: [{ kind, picture: 2 }],
+    });
+  });
+
+  it('AC-5: adds nothing without pictures', () => {
+    // The tests of EC-017 compare the whole result without pictures.
+    expect(buildEmail({ ...parts, pictures: [] })).toStrictEqual(buildEmail(parts));
+    expect(Object.keys(built())).toEqual(['to', 'senderName', 'subject', 'html', 'text']);
+  });
+
+  it('refuses an email with only pictures', () => {
+    expect(buildEmail(change({ template: { ...template, text: '' }, pictures: [rose] }))).toEqual({
+      status: 'refused',
+      problems: [{ kind: 'empty', place: 'text' }],
+    });
   });
 });
 

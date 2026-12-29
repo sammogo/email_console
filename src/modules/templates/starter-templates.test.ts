@@ -111,7 +111,7 @@ Warm wishes,
   // partsToReplace() names a part once, so it does not notice brackets that are missing in one of
   // two places, such as "New: product name" in the subject above "[product name]" in the text.
   it.each(STARTER_TEMPLATES)('have their brackets in every place in $id', ({ content }) => {
-    const parts = partsToReplace(content);
+    const parts = partsToReplace(content, []);
     expect(parts.length).toBeGreaterThan(0);
     const rest = everyText(content).replace(/\[[^\]]*\]/g, '');
     expect(parts.filter((part) => rest.includes(part.slice(1, -1)))).toEqual([]);
@@ -120,7 +120,13 @@ Warm wishes,
 
 describe('EC-019 AC-7: naming the parts that are still there', () => {
   const partsOf = (change: Partial<TemplateContent>) =>
-    partsToReplace({ ...EMPTY_TEMPLATE, ...change });
+    partsToReplace({ ...EMPTY_TEMPLATE, ...change }, []);
+
+  it('EC-041: finds a part in the description of a picture', () => {
+    const content = { ...EMPTY_TEMPLATE, text: '[price]' };
+    const pictures = [{ alt: 'A rose' }, { alt: 'Our [product name] for [price]' }];
+    expect(partsToReplace(content, pictures)).toEqual(['[price]', '[product name]']);
+  });
 
   it.each(['subject', 'heading', 'text', 'buttonLabel'] as const)(
     'finds a part in the %s',
@@ -144,7 +150,7 @@ describe('EC-019 AC-7: naming the parts that are still there', () => {
 
   it('also names brackets that the owner typed herself, which do not prevent saving', () => {
     const content = { ...EMPTY_TEMPLATE, name: 'News', subject: 'Hello', text: 'Open [see map]' };
-    expect(partsToReplace(content)).toEqual(['[see map]']);
+    expect(partsToReplace(content, [])).toEqual(['[see map]']);
     expect(checkTemplate(content)).toEqual([]);
   });
 
