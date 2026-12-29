@@ -1141,7 +1141,7 @@
     ]
   },
   "EC-044": {
-    "status": "qa",
+    "status": "done",
     "failures": 0,
     "ticketHash": "5bf7b4d5cc1b041e080a73df71eff4eaa51cf030532c29ccf7bf95027e6db411",
     "history": [
@@ -1159,6 +1159,11 @@
         "at": "2026-12-29T13:50:32.741Z",
         "status": "qa",
         "note": "Gates passed (quick) for code 42318889cda6."
+      },
+      {
+        "at": "2026-12-29T14:56:44.267Z",
+        "status": "done",
+        "note": "QA passed. Gates passed (full) for code 4f96f45e8c5d."
       }
     ]
   },
