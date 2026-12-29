@@ -185,6 +185,17 @@ service cloud.firestore {
         && request.resource.data.customerIds.size() <= resource.data.customerIds.size() + 1;
     }
 
+    // Requests from the public unsubscribe page, which needs no sign-in. Whoever knows a code can
+    // save its request once and see that it exists. Nobody can list, change or delete requests.
+    match /unsubscribes/{code} {
+      allow get: if true;
+      allow create: if isLinkCode(code)
+        && request.resource.data.keys().hasOnly(['at', 'applied'])
+        && request.resource.data.at == request.time
+        && request.resource.data.applied == false
+        && exists(/databases/$(database)/documents/unsubscribeLinks/$(code));
+    }
+
     // Which customer moved away from an address, so that an import does not add her again. The ID is
     // that of the old address, and no name or address is saved. Nobody can delete or list these.
     match /movedAddresses/{customerId} {

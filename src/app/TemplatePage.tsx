@@ -1,5 +1,5 @@
 import { useCallback } from 'react';
-import { EMPTY_TEMPLATE } from '../modules/templates/templates.ts';
+import { EMPTY_TEMPLATE, type TemplateContent } from '../modules/templates/templates.ts';
 import { TemplateEditor, type EditorServices } from './TemplateEditor.tsx';
 import { useTask } from './use-task.ts';
 import { Waiting } from './Waiting.tsx';
@@ -8,14 +8,15 @@ const LIST = '#/templates';
 /** Leaves this page for good, so that the Back button does not return to an old form. */
 const backToList = () => window.location.replace(LIST);
 
-export function NewTemplatePage({ services }: { services: EditorServices }) {
+interface NewProps {
+  services: EditorServices;
+  /** An example to start from. Without it, the fields are empty. */
+  start?: TemplateContent;
+}
+
+export function NewTemplatePage({ services, start = EMPTY_TEMPLATE }: NewProps) {
   return (
-    <TemplateEditor
-      services={services}
-      start={EMPTY_TEMPLATE}
-      onSaved={backToList}
-      cancelAddress={LIST}
-    />
+    <TemplateEditor services={services} start={start} onSaved={backToList} cancelAddress={LIST} />
   );
 }
 

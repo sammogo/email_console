@@ -515,14 +515,39 @@
     ]
   },
   "EC-019": {
-    "status": "approved",
-    "failures": 0,
+    "status": "done",
+    "failures": 1,
     "ticketHash": "7352cf14c0935e9a59c7309699625ae8e867601821a212da87286d7540153bd6",
     "history": [
       {
         "at": "2026-12-28T17:35:52.018Z",
         "status": "approved",
         "note": "Approved by the project owner."
+      },
+      {
+        "at": "2026-12-29T03:52:45.435Z",
+        "status": "in_progress",
+        "note": "Work started."
+      },
+      {
+        "at": "2026-12-29T03:56:25.189Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code eefc28f94082."
+      },
+      {
+        "at": "2026-12-29T04:08:58.356Z",
+        "status": "in_progress",
+        "note": "The AC-6 unit test misses lost brackets when the same part also appears elsewhere, such as the Promotion subject without brackets around product name. The app itself is correct."
+      },
+      {
+        "at": "2026-12-29T04:11:03.945Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code 95cf7c402e05."
+      },
+      {
+        "at": "2026-12-29T04:24:18.583Z",
+        "status": "done",
+        "note": "QA passed. Gates passed (full) for code 95cf7c402e05."
       }
     ]
   },
@@ -627,14 +652,39 @@
     ]
   },
   "EC-025": {
-    "status": "approved",
-    "failures": 0,
+    "status": "done",
+    "failures": 1,
     "ticketHash": "406a38e835c85b3a0e1163a2b7e514d8c7350e59e1d91beea9a606cf7a1b1dbe",
     "history": [
       {
         "at": "2026-12-28T17:35:52.018Z",
         "status": "approved",
         "note": "Approved by the project owner."
+      },
+      {
+        "at": "2026-12-29T02:51:43.994Z",
+        "status": "in_progress",
+        "note": "Work started."
+      },
+      {
+        "at": "2026-12-29T03:05:14.583Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code 3221db07eb24."
+      },
+      {
+        "at": "2026-12-29T03:22:19.710Z",
+        "status": "in_progress",
+        "note": "The public page scrolls sideways at 320 px with 200% text in every state: the button has min-width 14rem, and the h1 cannot wrap (unsubscribe.css)."
+      },
+      {
+        "at": "2026-12-29T03:39:17.884Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code 8e05a0c9a3af."
+      },
+      {
+        "at": "2026-12-29T04:22:20.867Z",
+        "status": "done",
+        "note": "QA passed. Gates passed (full) for code f5fe5a772f8a."
       }
     ]
   },
