@@ -63,3 +63,10 @@ Points that agents noticed while building, to check before the first real use (E
 | EC-038 | Saving the largest template together with a new campaign that has 1,500 selected customers is proven only in the emulator. Try it once on the real database. |
 | After the build | Small tests are missing for the three buttons of `CampaignEditor.tsx`: a failed "Review" after a failed "New template", "Review" and "New template" pressed while the other one saves, a double press on "Review", and leaving during a slow "Review". They were checked only by reading. |
 | After the build | Some tests in `CampaignTemplatePage.test.tsx` and `CampaignPage.test.tsx` read the messages directly after a press. If one fails only on a busy computer, let it wait with `waitFor`. |
+| EC-026, EC-027 | The job uses only campaigns with `status: 'running'`, oldest `confirmedAt` first. The frozen email is in `template` and `details`. The site address is not saved with it. Recipients start with `status: 'waiting'` and `attempts: 0`. |
+| EC-031 | Extend `src/app/ShownCampaign.tsx`. Approved accounts can read the recipients of a campaign. |
+| EC-027, EC-032 | Add every new campaign status to `STATUSES` in `src/adapters/firebase-campaigns.ts`, to the `Campaign` type and to `STATUS_NAMES`. Otherwise the campaign is not listed and opens as "does not exist". The rules for these changes are still closed. |
+| EC-044 | Copy the pictures at the marked place in `confirmCampaign()`, before `finish()`, and update `progressAt` in every step as `changeRecipients()` does. Save how many pictures there are. |
+| EC-045 | A draft can hold leftover recipients of a stopped attempt until it is confirmed again or deleted. `audience` of a confirmed campaign still holds customer IDs and link codes. |
+| EC-038 | Confirming saves up to 400 recipients in one step, and the rules look up the same 2 documents for each. The emulator accepts it. Confirm one large made-up campaign on the real database, before the cloud job runs there. |
+| After the build | Deleting a draft that was confirmed on another device is refused correctly, but the message says that the account is not allowed to do this. |
