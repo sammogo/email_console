@@ -32,6 +32,9 @@ export interface ReportServices {
   account: OwnAccount | undefined;
 }
 
+/** How often reading the own report may fail in a run, before the emails go on without it. */
+const MAX_FAILURES = 3;
+
 /**
  * What the owner sees of this account. The report of an earlier run can say that a limit is reached,
  * so the first email of a run removes that in the same step in which it is started.
@@ -40,6 +43,9 @@ export class OwnReport {
   readonly #services: ReportServices;
   /** What this run knows: the record, or that there is none. Undefined when it must be read first. */
   #known: { record: StoredRecord | undefined } | undefined;
+  /** The last look failed, so there may be an old limit that nobody knows of. */
+  #isUnread = false;
+  #failures = 0;
 
   constructor(services: ReportServices) {
     this.#services = services;
@@ -53,12 +59,22 @@ export class OwnReport {
   look(): void {
     const { database, account } = this.#services;
     this.#known = undefined;
+    this.#isUnread = false;
     try {
       // Nothing is sent without an own account.
       this.#known = { record: database.read([pathOf(account!)])[0] };
     } catch {
-      // See above.
+      this.#isUnread = true;
+      this.#failures += 1;
     }
+  }
+
+  /**
+   * Call this for each email, before its checks, so that nothing comes between them and saving. It
+   * reads only after a failed look, and not for ever, because a slow answer holds up the emails.
+   */
+  lookIfUnread(): void {
+    if (this.#isUnread && this.#failures < MAX_FAILURES) this.look();
   }
 
   /** The change that removes an old limit. Empty when there is none, as in most runs. */
@@ -73,6 +89,7 @@ export class OwnReport {
   /** Call this after a withdrawal was refused, because the record may have changed. */
   lookAgain(): void {
     if (this.withdrawal().length > 0) this.look();
+    else this.lookIfUnread();
   }
 
   /** Call this after the withdrawal was saved. */

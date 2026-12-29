@@ -64,11 +64,10 @@ function saveProblem(
   problem: CampaignProblem | null,
 ): void {
   if (campaign.problem === problem) return;
+  // This run knows it from now on, whether or not it can be saved.
+  campaign.problem = problem;
   const { path, updateTime } = campaign;
   const result = database.save([{ path, updateTime, data: { problem } }]);
   // Otherwise another run changed the campaign meanwhile, and the next run tries again.
-  if (result.status === 'saved') {
-    campaign.updateTime = result.updateTimes[0]!;
-    campaign.problem = problem;
-  }
+  if (result.status === 'saved') campaign.updateTime = result.updateTimes[0]!;
 }

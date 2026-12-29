@@ -190,6 +190,7 @@ class QueueRun {
     const email = { ...built.email, subject: `[Test] ${built.email.subject}` };
     // Read before checking and saving, as for a recipient.
     const sendingAt = clock.now();
+    this.#ownReport.lookIfUnread();
     const check = checkBeforeTest(this.#services, email.to);
     if (check === 'not-approved') return fail(check);
     if (check === 'not-chosen') {
@@ -304,7 +305,8 @@ class QueueRun {
     // LATEST_HAND_OVER then also limits how old the check can be when Gmail gets the email, even
     // when saving takes several tries.
     const sendingAt = clock.now();
-    // This comes first. A request that is applied meanwhile is then found by the check.
+    this.#ownReport.lookIfUnread();
+    // This comes before the check. A request that is applied meanwhile is then found by the check.
     const isLooked = this.#attempt(() => this.#requests.look());
     if (isLooked === false) this.#isUnclear = true;
     // It is unclear whether she may get it, so she keeps waiting.

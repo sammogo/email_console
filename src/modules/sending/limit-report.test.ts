@@ -127,6 +127,18 @@ describe('EC-031 AC-6: the report of the daily limit', () => {
     expect(report()!.queue).toEqual([{ campaignId: 'aster', emails: 1 }]);
   });
 
+  it('leaves it out also when another copy changed that campaign, so that nothing was saved', () => {
+    const { add, run, report, store } = setUp(2);
+    add('zinnia', { pictureCount: 1, confirmedAt: new Date(0) });
+    const watch: WatchSteps = ({ kind, changes }, moment) => {
+      if (kind !== 'save' || moment !== 'before' || !changes[0]?.data['problem']) return;
+      store.put('campaigns/zinnia', store.data('campaigns/zinnia')!);
+    };
+    expect(() => run({ watch })).toThrow(new JobError('damaged-pictures'));
+    expect(store.data('campaigns/zinnia')).not.toHaveProperty('problem');
+    expect(report()!.queue).toEqual([{ campaignId: 'aster', emails: 1 }]);
+  });
+
   it('includes a campaign whose picture is repaired in the same run', () => {
     const { add, run, report, store } = setUp(2);
     const zinnia = { pictureCount: 1, confirmedAt: new Date(0), problem: 'damaged-pictures' };
@@ -223,6 +235,28 @@ describe('EC-030, EC-031: the report of the limit together with test emails', ()
       expect(world.report()).toBeUndefined();
     }
     expect(left).toBeGreaterThan(20);
+  });
+
+  it('is gone before a test leaves, when reading it failed only once', () => {
+    const world = setUpRaised();
+    const steps: string[] = [];
+    const watch: WatchSteps = ({ kind, paths }, moment) => {
+      if (moment !== 'before') return;
+      steps.push(`${kind} ${paths[0]}`);
+      const isFirst = steps.filter((step) => step === `read ${REPORT}`).length === 1;
+      if (isFirst && steps.at(-1) === `read ${REPORT}`) throw new JobError('no-answer');
+    };
+    const during: [string, unknown][] = [];
+    const send = ({ to }: EmailMessage) => during.push([to, world.report()]);
+    expect(world.run({ watch, send })).toEqual({ sent: 6 });
+    expect(during[0]).toEqual([OWNER, undefined]);
+    // The new read comes before the check, which stays the last step before saving.
+    const start = steps.indexOf(`save ${TEST}`);
+    expect(steps.slice(start - 3, start)).toEqual([
+      `read ${REPORT}`,
+      `read ${REPORT}`,
+      `read allowedUsers/${OWNER}`,
+    ]);
   });
 
   it('a test that uses the last place leaves a new report for the campaigns', () => {
@@ -407,6 +441,84 @@ describe('EC-031 AC-6: the report of an earlier run, while this one sends', () =
       new JobError('damaged-record'),
     );
     expect(sent).toBe(5);
+  });
+
+  /** Reading the report fails so many times. Returns the steps of the run. */
+  const runWithFailures = (world: ReturnType<typeof setUp>, failures: number) => {
+    const steps: string[] = [];
+    let failed = 0;
+    const watch: WatchSteps = ({ kind, paths }, moment) => {
+      if (moment !== 'before') return;
+      steps.push(`${kind} ${paths[0]}`);
+      if (kind !== 'read' || paths[0] !== REPORT || failed >= failures) return;
+      failed += 1;
+      throw new JobError('no-answer');
+    };
+    const during: boolean[] = [];
+    let problem: unknown;
+    try {
+      world.run({ watch, send: () => during.push(world.report() !== undefined) });
+    } catch (error) {
+      problem = error;
+    }
+    const looks = steps.filter((step) => step === `read ${REPORT}`).length;
+    return { steps, during, problem, looks };
+  };
+
+  it('one failed read is repeated before the check of the first email', () => {
+    const world = setUpRaised();
+    const { steps, during, problem, looks } = runWithFailures(world, 1);
+    expect(during).toEqual(Array(5).fill(false));
+    expect(problem).toBeUndefined();
+    // The one that failed, the new one, and the one for the final report after the removal.
+    expect(looks).toBe(3);
+    const start = steps.findIndex((step) => /^save campaigns.*recipients/.test(step));
+    expect(steps.slice(start - 3, start)).toEqual([
+      `read ${REPORT}`,
+      'find unsubscribes',
+      expect.stringMatching(/^read customers\//),
+    ]);
+    expect(world.saved()['limitReached']).toBeNull();
+  });
+
+  it('a read that always fails is tried 3 times, stops no email, and is reported at the end', () => {
+    const world = setUpRaised();
+    const { during, problem, looks } = runWithFailures(world, Infinity);
+    expect(during).toEqual(Array(5).fill(true));
+    expect(problem).toEqual(new JobError('no-answer'));
+    // And once more for the final report.
+    expect(looks).toBe(4);
+    // The next run repairs it.
+    world.clock.advanceMinutes(10);
+    expect(world.run()).toEqual({ sent: 0 });
+    expect(world.saved()['limitReached']).toBeNull();
+  });
+
+  it('the final report works when only the reads before sending failed', () => {
+    const world = setUpRaised();
+    const { during, problem, looks } = runWithFailures(world, 3);
+    expect([during.length, problem, looks]).toEqual([5, undefined, 4]);
+    expect(world.saved()).toMatchObject({ lastRunAt: world.clock.now(), limitReached: null });
+  });
+
+  it('a failed read after a conflict is repeated in the next try', () => {
+    const world = setUpRaised();
+    const starts: boolean[] = [];
+    let isFailed = false;
+    const watch: WatchSteps = ({ kind, paths }, moment) => {
+      if (moment !== 'before') return;
+      if (kind === 'read' && paths[0] === REPORT && starts.length === 1 && !isFailed) {
+        isFailed = true;
+        throw new JobError('no-answer');
+      }
+      if (kind !== 'save' || paths[1] !== 'worker/state' || starts.length >= 2) return;
+      starts.push(paths.includes(REPORT));
+      world.store.put('worker/state', world.store.data('worker/state')!);
+    };
+    const during: unknown[] = [];
+    expect(world.run({ watch, send: () => during.push(world.report()) })).toEqual({ sent: 5 });
+    expect([isFailed, starts]).toEqual([true, [true, false]]);
+    expect(during).toEqual(Array(5).fill(undefined));
   });
 
   /** Another copy of the same account changes the record before each of the first saves. */
