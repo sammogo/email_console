@@ -6,6 +6,7 @@ import { FakeClock } from './fake-clock.ts';
 import { FakeCustomers } from './fake-customers.ts';
 import { FakeGroups } from './fake-groups.ts';
 import { FakeSuppressions } from './fake-suppressions.ts';
+import { FakeTemplates } from './fake-templates.ts';
 
 /** Everything a screen needs, without outside services. The "random" bytes are 1, then 2, and so on. */
 export function fakeServices(access = new FakeAccess(['owner@example.com'])) {
@@ -18,6 +19,7 @@ export function fakeServices(access = new FakeAccess(['owner@example.com'])) {
     customers: new FakeCustomers(suppressions, groups),
     groups,
     suppressions,
+    templates: new FakeTemplates(),
     clock: new FakeClock(),
     sha256: (text: string) => Promise.resolve(createHash('sha256').update(text).digest('hex')),
     randomBytes: (count: number) => {

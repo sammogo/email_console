@@ -8,6 +8,8 @@ interface Props {
   children: ReactNode;
   /** The name of the button that does it, such as "Delete". */
   confirmLabel: string;
+  /** The name of the button that does nothing. */
+  cancelLabel?: string;
   action: () => Promise<void>;
   /** Called after cancelling and after success. Stop showing the dialog then. */
   onClose: () => void;
@@ -17,7 +19,14 @@ interface Props {
  * Asks before doing something that matters. Show it only while it is needed.
  * The browser keeps the keyboard focus inside, closes it with Escape and returns the focus.
  */
-export function ConfirmDialog({ title, children, confirmLabel, action, onClose }: Props) {
+export function ConfirmDialog({
+  title,
+  children,
+  confirmLabel,
+  cancelLabel = 'Cancel',
+  action,
+  onClose,
+}: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   useEffect(() => dialog.current?.showModal(), []);
@@ -54,7 +63,7 @@ export function ConfirmDialog({ title, children, confirmLabel, action, onClose }
       <div className="buttons">
         {/* Cancel comes first, so that it has the focus when the dialog opens. */}
         <button type="button" disabled={busy} onClick={close}>
-          Cancel
+          {cancelLabel}
         </button>
         <button type="button" aria-disabled={busy} onClick={() => void run()}>
           {confirmLabel}

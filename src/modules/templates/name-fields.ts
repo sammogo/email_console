@@ -31,6 +31,8 @@ const FIELD_LIKE = new RegExp(
     `\\{\\{(?!\\{)${SPACE}*[^\\s{}.,;:!?]*(?:${SPACE}*\\})?`,
     // An end without a start.
     `(?:\\{\\s*)?(?:${NAMES})\\s*\\}\\}`,
+    // One of our names in single braces.
+    `\\{\\s*(?:${NAMES})\\s*\\}`,
   ].join('|'),
   'gi',
 );
@@ -87,6 +89,9 @@ function gap(match: string, before: string, previous: string, next: string): str
   if (closes.test(next)) return '';
   return match.replace(/\{\{[^}]*\}\}/g, '').slice(-1);
 }
+
+/** Finds correct fields as well as mistakes. Fallbacks have neither, because nothing fills them in. */
+export const hasField = (text: string): boolean => text.search(FIELD_LIKE) >= 0;
 
 /** Lists the unknown and unfinished fields in the order of the text. */
 export function fieldMistakes(text: string): FieldMistake[] {

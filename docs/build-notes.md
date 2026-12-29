@@ -25,6 +25,10 @@ Points that agents noticed while building, to check before the first real use (E
 | EC-037 | The import page is still called "Check a customer file", although it also saves. Older browser tests use this name. |
 | EC-021 | Reuse `useSelection`, `SelectCustomers`, `CustomerList` and `SearchCustomers`. "Clear selection" still works while a save is running, so the message afterwards can name customers who are no longer selected. |
 | EC-026 | `fillIn()` uses a regular expression with a lookbehind. Check that Apps Script accepts it when the worker first uses it. |
-| EC-016 | Call `fieldMistakes()` for the subject, heading, text and button label. Show a repeated mistake once. Names in single braces, such as `{firstName}`, are not reported by it. |
 | EC-017, EC-023, EC-024, EC-030 | Use `footerText()` and `checkDetails()` from `src/modules/campaigns/business-details.ts`. The footer is plain text, so make it safe before using it in HTML. |
 | All with a text area | In browser tests, find a text area with `getByRole('textbox', { name })`. An exact `getByLabel()` stops finding it when it holds text. |
+| EC-019 | The words for a missing name in the examples cannot contain a field. `checkTemplate()` refuses it. |
+| EC-019, EC-047 | `TemplateEditor` takes `start`, `onSaved` and `cancelAddress`, and works at any address. |
+| EC-021 | Call `useUnsavedChanges()` from `src/app/leaving.ts`, so that the panel asks before typed work is lost. |
+| All with a slow action | Check `useIsOpen()` before changing the address after saving. Otherwise a late reply pulls the owner away from another screen. |
+| After the build | Suggest to the project owner that `src/modules/templates/` joins `criticalCode` in `harness/gates.json`, because it decides what customers read. Mutation tests do not cover it now. |

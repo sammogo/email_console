@@ -121,6 +121,10 @@ td {
   padding: 0.5rem 0;
 }
 
+.list .buttons {
+  padding-bottom: 0.5rem;
+}
+
 .selectable {
   display: flex;
   align-items: center;

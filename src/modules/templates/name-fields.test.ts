@@ -186,6 +186,8 @@ describe('fieldMistakes', () => {
     ['Hi {firstName}} you', 'unfinished', '{firstName}}'],
     ['Hi firstName}} you', 'unfinished', 'firstName}}'],
     ['Hi {{', 'unfinished', '{{'],
+    ['EC-016: Hi {firstName}, you', 'unfinished', '{firstName}'],
+    ['EC-016: Hi { FULLNAME }', 'unfinished', '{ FULLNAME }'],
   ])('reports the mistake in "%s" as %s', (text, kind, mistake) => {
     expect(fieldMistakes(text)).toEqual([{ kind, text: mistake }]);
   });
