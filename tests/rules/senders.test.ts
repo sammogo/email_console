@@ -134,6 +134,9 @@ describe('EC-042 AC-6: campaigns', () => {
     await assertFails(updateDoc(doc(database, 'campaigns', 'one'), { status: 'draft' }));
     await assertFails(setDoc(doc(database, 'campaigns', 'four'), { status: 'running', counts }));
     await assertFails(deleteDoc(doc(database, 'campaigns', 'one')));
-    await assertFails(getDocs(collection(database, 'campaigns', 'one', 'recipients')));
+    // EC-024 lets the panel read the recipients, but not change them.
+    const recipients = collection(database, 'campaigns', 'one', 'recipients');
+    expect((await getDocs(recipients)).size).toBe(0);
+    await assertFails(setDoc(doc(recipients, FIRST), { status: 'waiting' }));
   });
 });

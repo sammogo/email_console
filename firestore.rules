@@ -82,18 +82,110 @@ service cloud.firestore {
         && request.resource.data.dailyLimit <= 400;
     }
 
-    // The panel changes only drafts. It also reads the counts of running campaigns.
+    // Nothing was sent yet.
+    function isNewCounts(data) {
+      return data.keys().hasOnly(['total', 'sent', 'failed', 'uncertain', 'skipped'])
+        && data.total is int && data.total > 0
+        && data.sent == 0 && data.failed == 0 && data.uncertain == 0 && data.skipped == 0;
+    }
+
+    // The panel changes only drafts, and confirms them: draft -> preparing -> running. The cloud
+    // job looks only at running campaigns, and from then on the panel can change nothing.
     match /campaigns/{id} {
+      function changesOnly(names) {
+        return request.resource.data.diff(resource.data).affectedKeys().hasOnly(names);
+      }
+
+      function changesDraft() {
+        return resource.data.status == 'draft'
+          && isDraft(request.resource.data)
+          && request.resource.data.createdBy == resource.data.createdBy
+          && request.resource.data.createdAt == resource.data.createdAt;
+      }
+
+      function startsAttempt() {
+        return resource.data.status == 'draft'
+          && request.resource.data.status == 'preparing'
+          && changesOnly(['status', 'attemptId', 'progressAt'])
+          && request.resource.data.attemptId is string
+          && request.resource.data.attemptId.matches('[0-9a-f]{32}')
+          && request.resource.data.progressAt == request.time;
+      }
+
+      // Each step also sends the ID of its attempt. That of an old attempt would be a change.
+      function continuesAttempt() {
+        return resource.data.status == 'preparing'
+          && changesOnly(['progressAt'])
+          && request.resource.data.progressAt == request.time;
+      }
+
+      // Anybody may do this after 5 minutes without progress.
+      function releasesAttempt() {
+        return resource.data.status == 'preparing'
+          && isDraft(request.resource.data)
+          && changesOnly(['status', 'attemptId', 'progressAt'])
+          && request.time >= resource.data.progressAt + duration.value(5, 'm');
+      }
+
+      function finishesAttempt() {
+        return resource.data.status == 'preparing'
+          && request.resource.data.status == 'running'
+          && changesOnly(['status', 'progressAt', 'template', 'details', 'counts', 'confirmedBy',
+            'confirmedAt'])
+          && !('progressAt' in request.resource.data)
+          && isTemplate(request.resource.data.template)
+          && isBusiness(request.resource.data.details)
+          && isNewCounts(request.resource.data.counts)
+          && request.resource.data.confirmedBy == ownAddress()
+          && request.resource.data.confirmedAt == request.time;
+      }
+
       allow read: if isApproved();
       allow create: if isApproved()
         && isDraft(request.resource.data)
         && request.resource.data.createdBy == ownAddress();
       allow update: if isApproved()
-        && resource.data.status == 'draft'
-        && isDraft(request.resource.data)
-        && request.resource.data.createdBy == resource.data.createdBy
-        && request.resource.data.createdAt == resource.data.createdAt;
+        && (changesDraft() || startsAttempt() || continuesAttempt() || releasesAttempt()
+          || finishesAttempt());
       allow delete: if isApproved() && resource.data.status == 'draft';
+    }
+
+    // A customer as she was when the campaign was confirmed. The ID is that of the customer.
+    function isRecipient(id, data) {
+      return data.keys().hasOnly(['email', 'firstName', 'lastName', 'linkCode', 'neutralGreeting',
+          'status', 'attempts', 'attemptId'])
+        && data.email is string && data.email.size() <= 254
+        && id == hashing.sha256(data.email).toHexString().lower()
+        && data.firstName is string && data.firstName.size() <= 100
+        && data.lastName is string && data.lastName.size() <= 100
+        && isLinkCode(data.linkCode)
+        // Missing unless the owner chose it.
+        && (!('neutralGreeting' in data) || data.neutralGreeting == true)
+        && data.status == 'waiting'
+        && data.attempts == 0;
+    }
+
+    // The frozen list of a campaign. Every change must also change `progressAt` of the campaign in
+    // the same step. The rules above allow that only to the current attempt, so an old one can
+    // neither add nor delete anything here. After confirming, only the cloud job changes the list.
+    //
+    // Firestore allows 20 look-ups for one step. All entries of a step look up the same 2
+    // documents, allowedUsers and the campaign, and the same document counts once.
+    match /campaigns/{id}/recipients/{customerId} {
+      function campaign() {
+        return getAfter(/databases/$(database)/documents/campaigns/$(id)).data;
+      }
+
+      allow read: if isApproved();
+      allow create, update: if isApproved()
+        && isRecipient(customerId, request.resource.data)
+        && campaign().status == 'preparing'
+        && campaign().progressAt == request.time
+        && campaign().attemptId == request.resource.data.attemptId;
+      // A draft can still have entries of an attempt that stopped.
+      allow delete: if isApproved()
+        && (campaign().status == 'draft'
+          || (campaign().status == 'preparing' && campaign().progressAt == request.time));
     }
 
     // At least 128 random bits as hexadecimal text.

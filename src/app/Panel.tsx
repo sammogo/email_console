@@ -103,18 +103,15 @@ export function Panel({ address: account, services }: { address: string; service
         ) : campaignId && review ? (
           <>
             <PageHeading name="Review campaign" />
-            <ReviewPage key={campaignId} services={services} id={campaignId} />
+            <ReviewPage key={campaignId} services={services} account={account} id={campaignId} />
           </>
         ) : campaignId ? (
-          <>
-            <PageHeading name="Edit campaign" />
-            <EditCampaignPage
-              key={campaignId}
-              services={services}
-              account={account}
-              id={campaignId}
-            />
-          </>
+          <EditCampaignPage
+            key={campaignId}
+            services={services}
+            account={account}
+            id={campaignId}
+          />
         ) : campaignTemplate ? (
           <>
             <PageHeading name="New template" />

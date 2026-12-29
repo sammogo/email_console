@@ -1,51 +1,55 @@
 import { useCallback, useState } from 'react';
-import { campaignName, type Draft, type DraftStore } from '../modules/campaigns/drafts.ts';
+import { loadCampaigns, type Campaign } from '../modules/campaigns/campaigns.ts';
+import { deleteDraft, type AttemptStore } from '../modules/campaigns/confirm.ts';
+import { campaignName, type DraftStore } from '../modules/campaigns/drafts.ts';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
 import { EmptyState } from './parts.tsx';
+import { STATUS_NAMES, waitingText } from './ShownCampaign.tsx';
 import { useTask } from './use-task.ts';
 import { Waiting } from './Waiting.tsx';
 
-export function CampaignsPage({
-  services: { campaigns },
-}: {
-  services: { campaigns: DraftStore };
-}) {
-  const { outcome, retry } = useTask(useCallback(() => campaigns.listDrafts(), [campaigns]));
+type Store = DraftStore & AttemptStore;
+
+export function CampaignsPage({ services: { campaigns } }: { services: { campaigns: Store } }) {
+  const { outcome, retry } = useTask(useCallback(() => loadCampaigns(campaigns), [campaigns]));
   if (outcome.status !== 'done') return <Waiting outcome={outcome} retry={retry} />;
   return <CampaignList store={campaigns} loaded={outcome.value} />;
 }
 
-const newestFirst = (a: Draft, b: Draft) => b.createdAt.getTime() - a.createdAt.getTime();
+const newestFirst = (a: Campaign, b: Campaign) => b.createdAt.getTime() - a.createdAt.getTime();
 
-function CampaignList({ store, loaded }: { store: DraftStore; loaded: Draft[] }) {
-  const [drafts, setDrafts] = useState(() => loaded.toSorted(newestFirst));
-  const [deleting, setDeleting] = useState<Draft>();
+function CampaignList({ store, loaded }: { store: Store; loaded: Campaign[] }) {
+  const [campaigns, setCampaigns] = useState(() => loaded.toSorted(newestFirst));
+  const [deleting, setDeleting] = useState<Campaign>();
   return (
     <>
       <p>
         <a href="#/campaigns/new">New campaign</a>
       </p>
-      {drafts.length === 0 ? (
+      {campaigns.length === 0 ? (
         <EmptyState>
           There are no campaigns yet. Create the first one with the link above.
         </EmptyState>
       ) : (
         <ul className="list" aria-label="Campaigns">
-          {drafts.map((draft) => (
-            <li key={draft.id}>
-              <a href={`#/campaigns/${draft.id}`}>
-                <div>{campaignName(draft)}</div>
-                <div>Draft</div>
+          {campaigns.map((campaign) => (
+            <li key={campaign.id}>
+              <a href={`#/campaigns/${campaign.id}`}>
+                <div>{campaignName(campaign)}</div>
+                <div>{STATUS_NAMES[campaign.status]}</div>
+                {campaign.status === 'running' && <div>{waitingText(campaign)}</div>}
               </a>
-              <div className="buttons">
-                <button
-                  type="button"
-                  aria-label={`Delete ${campaignName(draft)}`}
-                  onClick={() => setDeleting(draft)}
-                >
-                  Delete
-                </button>
-              </div>
+              {campaign.status === 'draft' && (
+                <div className="buttons">
+                  <button
+                    type="button"
+                    aria-label={`Delete ${campaignName(campaign)}`}
+                    onClick={() => setDeleting(campaign)}
+                  >
+                    Delete
+                  </button>
+                </div>
+              )}
             </li>
           ))}
         </ul>
@@ -55,8 +59,8 @@ function CampaignList({ store, loaded }: { store: DraftStore; loaded: Draft[] })
           title="Delete campaign?"
           confirmLabel="Delete"
           action={async () => {
-            await store.removeDraft(deleting.id);
-            setDrafts(drafts.filter(({ id }) => id !== deleting.id));
+            await deleteDraft(store, deleting.id);
+            setCampaigns(campaigns.filter(({ id }) => id !== deleting.id));
           }}
           onClose={() => setDeleting(undefined)}
         >

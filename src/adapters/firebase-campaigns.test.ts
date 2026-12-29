@@ -12,8 +12,12 @@ import { FirebaseCampaigns } from './firebase-campaigns.ts';
 // Queries and paths become plain text here. tests/rules/campaigns.test.ts uses a real database.
 vi.mock('firebase/firestore', () => ({
   Bytes: { fromUint8Array: (value: Uint8Array) => ({ saved: value }) },
-  collection: (_database: unknown, name: string) => name,
-  doc: (_database: unknown, ...path: string[]) => path.join('/'),
+  collection: (_database: unknown, ...path: string[]) => path.join('/'),
+  // The parent is the database or a collection.
+  doc: (parent: string, ...path: string[]) =>
+    (parent === 'database' ? path : [parent, ...path]).join('/'),
+  deleteField: () => 'no value',
+  serverTimestamp: () => 'time of the database',
   where: (...condition: string[]) => condition.join(' '),
   query: (...parts: string[]) => parts.join(' where '),
   getDocFromServer: vi.fn(),
@@ -49,6 +53,7 @@ const entry = (status?: string) =>
         ...created,
         createdAt: { toDate: () => created.createdAt },
         status,
+        ...(status !== 'draft' && { attemptId: 'mine' }),
       },
   }) as never;
 
@@ -154,4 +159,168 @@ it('EC-021 AC-1: lists only the drafts', async () => {
   vi.mocked(getDocsFromServer).mockResolvedValue({ docs: [entry('draft')] } as never);
   expect(await store.listDrafts()).toEqual([draft]);
   expect(getDocsFromServer).toHaveBeenCalledExactlyOnceWith('campaigns where status == draft');
+});
+
+const NOT_MINE = [undefined, 'draft', 'running'];
+const shared = { id: 'one', name: 'Spring news', createdAt: created.createdAt };
+
+it('EC-024 AC-5: starts to prepare a draft only while it is unchanged', async () => {
+  const start = (isUnchanged: boolean, attemptId = 'mine') =>
+    store.startAttempt('one', attemptId, (saved) => {
+      expect(saved).toEqual(draft);
+      return isUnchanged;
+    });
+  const started = { status: 'preparing', attemptId: 'mine', progressAt: 'time of the database' };
+  expect(await calls('draft', () => start(true))).toEqual({
+    result: 'started',
+    done: [read, ['update', 'campaigns/one', started]],
+  });
+  expect(await calls('draft', () => start(false))).toEqual({ result: 'changed', done: [read] });
+  // The answer to the same attempt was lost.
+  expect(await calls('preparing', () => start(true))).toEqual({ result: 'started', done: [read] });
+  const other = await calls('preparing', () => start(true, 'other'));
+  expect(other).toEqual({ result: 'not-a-draft', done: [read] });
+  for (const status of [undefined, 'running']) {
+    const { result, done } = await calls(status, () => start(true));
+    expect([result, done]).toEqual(['not-a-draft', [read]]);
+  }
+});
+
+it('EC-024 AC-5: changes the list only as the current attempt, and shows its progress', async () => {
+  const ana = {
+    email: 'ana@example.com',
+    firstName: 'Ana',
+    lastName: '',
+    linkCode: 'code of ana',
+    status: 'waiting' as const,
+    attempts: 0,
+  };
+  const change = (attemptId = 'mine') =>
+    store.changeRecipients('one', attemptId, { save: [{ id: 'ana', ...ana }], remove: ['bea'] });
+  expect(await calls('preparing', change)).toEqual({
+    result: true,
+    done: [
+      read,
+      ['delete', 'campaigns/one/recipients/bea'],
+      ['set', 'campaigns/one/recipients/ana', { ...ana, attemptId: 'mine' }],
+      ['update', 'campaigns/one', { attemptId: 'mine', progressAt: 'time of the database' }],
+    ],
+  });
+  for (const status of NOT_MINE) {
+    expect(await calls(status, change)).toEqual({ result: false, done: [read] });
+  }
+  const old = await calls('preparing', () => change('old'));
+  expect(old).toEqual({ result: false, done: [read] });
+});
+
+it('EC-024 AC-5: finishes only the current attempt', async () => {
+  const frozen = {
+    template: { ...EMPTY_TEMPLATE, updatedAt: created.createdAt },
+    details: { name: 'Example Shop', address: '', email: '', phone: '' },
+    counts: { total: 1, sent: 0, failed: 0, uncertain: 0, skipped: 0 },
+    confirmedBy: 'owner@example.com',
+  };
+  const finish = (attemptId = 'mine') => store.finishAttempt('one', attemptId, frozen);
+  const running = {
+    ...frozen,
+    status: 'running',
+    attemptId: 'mine',
+    progressAt: 'no value',
+    confirmedAt: 'time of the database',
+  };
+  expect(await calls('preparing', finish)).toEqual({
+    result: true,
+    done: [read, ['update', 'campaigns/one', running]],
+  });
+  for (const status of NOT_MINE) {
+    expect(await calls(status, finish)).toEqual({ result: false, done: [read] });
+  }
+  const old = await calls('preparing', () => finish('old'));
+  expect(old).toEqual({ result: false, done: [read] });
+});
+
+it('EC-024 AC-3: makes a stopped campaign a draft again, without its attempt', async () => {
+  const release = () => store.releaseStopped('one');
+  const change = { status: 'draft', attemptId: 'no value', progressAt: 'no value' };
+  expect(await calls('preparing', release)).toEqual({
+    result: true,
+    done: [read, ['update', 'campaigns/one', change]],
+  });
+  expect(await calls('draft', release)).toEqual({ result: true, done: [read] });
+  for (const status of [undefined, 'running']) {
+    expect(await calls(status, release)).toEqual({ result: false, done: [read] });
+  }
+});
+
+it('EC-024 AC-4: lists everybody who is saved, and removes leftovers only from a draft', async () => {
+  vi.mocked(getDocsFromServer).mockResolvedValue({ docs: [{ id: 'ana' }, { id: 'bea' }] } as never);
+  expect(await store.listRecipientIds('one')).toEqual(['ana', 'bea']);
+  expect(getDocsFromServer).toHaveBeenCalledExactlyOnceWith('campaigns/one/recipients');
+  const remove = () => store.removeLeftovers('one', ['ana', 'bea']);
+  expect((await calls('draft', remove)).done).toEqual([
+    read,
+    ['delete', 'campaigns/one/recipients/ana'],
+    ['delete', 'campaigns/one/recipients/bea'],
+  ]);
+  for (const status of [undefined, 'preparing', 'running']) {
+    expect((await calls(status, remove)).done).toEqual([read]);
+  }
+});
+
+it.each([
+  ['draft', { ...shared, status: 'draft' }],
+  ['preparing', { ...shared, status: 'preparing', attemptId: 'mine' }],
+  ['another status', undefined],
+  [undefined, undefined],
+])('EC-024: gets a campaign with its status (%s)', async (status, expected) => {
+  vi.mocked(getDocFromServer).mockResolvedValue(entry(status));
+  expect(await store.getCampaign('one')).toEqual(expected);
+  expect(getDocFromServer).toHaveBeenCalledExactlyOnceWith('campaigns/one');
+});
+
+it('EC-024 AC-1: lists all campaigns, also a damaged one', async () => {
+  const counts = { total: 3, sent: 0, failed: 0, uncertain: 0, skipped: 0 };
+  const confirmedAt = new Date('2026-01-05T10:00:00.000Z');
+  const running = {
+    ...shared,
+    createdAt: { toDate: () => created.createdAt },
+    status: 'running',
+    attemptId: 'mine',
+    template: { subject: 'Hello' },
+    counts,
+    confirmedBy: 'owner@example.com',
+    confirmedAt: { toDate: () => confirmedAt },
+  };
+  const docs = [
+    entry('draft'),
+    { id: 'one', data: () => running },
+    { id: 'two', data: () => ({ status: 'running' }) },
+  ];
+  vi.mocked(getDocsFromServer).mockResolvedValue({ docs } as never);
+  expect(await store.listCampaigns()).toEqual([
+    { ...shared, status: 'draft' },
+    {
+      ...shared,
+      status: 'running',
+      attemptId: 'mine',
+      subject: 'Hello',
+      counts,
+      confirmedBy: 'owner@example.com',
+      confirmedAt,
+    },
+    {
+      id: 'two',
+      name: '',
+      createdAt: new Date(0),
+      status: 'running',
+      attemptId: '',
+      subject: '',
+      counts: { ...counts, total: 0 },
+      confirmedBy: '',
+      confirmedAt: new Date(0),
+    },
+  ]);
+  expect(getDocsFromServer).toHaveBeenCalledExactlyOnceWith(
+    'campaigns where status in draft,preparing,running',
+  );
 });

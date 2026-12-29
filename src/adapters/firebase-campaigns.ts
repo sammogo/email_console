@@ -1,14 +1,20 @@
 import {
   collection,
+  deleteField,
   doc,
   getDocFromServer,
   getDocsFromServer,
   query,
+  serverTimestamp,
   where,
+  type DocumentReference,
   type DocumentSnapshot,
   type Firestore,
   type Timestamp,
+  type Transaction,
 } from 'firebase/firestore';
+import type { Campaign } from '../modules/campaigns/campaigns.ts';
+import type { AttemptStore, FrozenContent, Recipient } from '../modules/campaigns/confirm.ts';
 import {
   readCounts,
   type CampaignCounts,
@@ -20,12 +26,18 @@ import type { Template } from '../modules/templates/templates.ts';
 import { setTemplate } from './firebase-templates.ts';
 import { saveTogether } from './firebase-transaction.ts';
 
+const STATUSES: Campaign['status'][] = ['draft', 'preparing', 'running'];
+
 /**
- * `campaigns/{id}` holds a campaign, with its `status` and, once it is confirmed, its `counts`.
+ * `campaigns/{id}` holds a campaign, with its `status` and, once it is confirmed, its `counts` and
+ * a copy of everything that is sent. `campaigns/{id}/recipients/{customerId}` is its frozen list.
  * Saving uses transactions, because without a connection they fail, while setDoc() would wait
  * without an end.
+ *
+ * While a campaign is prepared, `attemptId` says which attempt may write and `progressAt` when it
+ * last did. Each step changes `progressAt`, so the database can refuse a step of an old attempt.
  */
-export class FirebaseCampaigns implements CampaignStore, DraftStore {
+export class FirebaseCampaigns implements CampaignStore, DraftStore, AttemptStore {
   readonly #database: Firestore;
 
   constructor(database: Firestore) {
@@ -82,6 +94,105 @@ export class FirebaseCampaigns implements CampaignStore, DraftStore {
     });
   }
 
+  async getCampaign(id: string): Promise<Campaign | undefined> {
+    const entry = await getDocFromServer(this.#campaign(id));
+    return STATUSES.includes(statusOf(entry) as Campaign['status']) ? toCampaign(entry) : undefined;
+  }
+
+  async listCampaigns(): Promise<Campaign[]> {
+    const campaigns = collection(this.#database, 'campaigns');
+    const { docs } = await getDocsFromServer(query(campaigns, where('status', 'in', STATUSES)));
+    return docs.map(toCampaign);
+  }
+
+  releaseStopped(id: string): Promise<boolean> {
+    return saveTogether(this.#database, async (transaction) => {
+      const entry = this.#campaign(id);
+      const status = statusOf(await transaction.get(entry));
+      // The rules refuse this until 5 minutes have passed since `progressAt`.
+      if (status === 'preparing') {
+        transaction.update(entry, {
+          status: 'draft',
+          attemptId: deleteField(),
+          progressAt: deleteField(),
+        });
+      }
+      // It is a draft already when another device was faster, or when an answer was lost.
+      return status === 'preparing' || status === 'draft';
+    });
+  }
+
+  startAttempt(id: string, attemptId: string, isUnchanged: (draft: Draft) => boolean) {
+    return saveTogether(this.#database, async (transaction) => {
+      const entry = this.#campaign(id);
+      const saved = await transaction.get(entry);
+      // This was already saved, but the answer was lost.
+      if (isCurrent(saved, attemptId)) return 'started';
+      if (!isDraft(saved)) return 'not-a-draft';
+      if (!isUnchanged(toDraft(saved))) return 'changed';
+      transaction.update(entry, {
+        status: 'preparing',
+        attemptId,
+        progressAt: serverTimestamp(),
+      });
+      return 'started';
+    });
+  }
+
+  async listRecipientIds(id: string): Promise<string[]> {
+    return (await getDocsFromServer(this.#recipients(id))).docs.map((entry) => entry.id);
+  }
+
+  changeRecipients(
+    id: string,
+    attemptId: string,
+    { save, remove }: { save: Recipient[]; remove: string[] },
+  ): Promise<boolean> {
+    return this.#inAttempt(id, attemptId, (transaction, entry) => {
+      const recipients = this.#recipients(id);
+      for (const customerId of remove) transaction.delete(doc(recipients, customerId));
+      for (const { id: customerId, ...fields } of save) {
+        transaction.set(doc(recipients, customerId), { ...fields, attemptId });
+      }
+      // With the ID, because the rules refuse to change it. That stops an old attempt.
+      transaction.update(entry, { attemptId, progressAt: serverTimestamp() });
+    });
+  }
+
+  finishAttempt(id: string, attemptId: string, content: FrozenContent): Promise<boolean> {
+    return this.#inAttempt(id, attemptId, (transaction, entry) => {
+      transaction.update(entry, {
+        ...content,
+        status: 'running',
+        attemptId,
+        progressAt: deleteField(),
+        confirmedAt: serverTimestamp(),
+      });
+    });
+  }
+
+  removeLeftovers(id: string, customerIds: string[]): Promise<void> {
+    return saveTogether(this.#database, async (transaction) => {
+      if (!isDraft(await transaction.get(this.#campaign(id)))) return;
+      const recipients = this.#recipients(id);
+      for (const customerId of customerIds) transaction.delete(doc(recipients, customerId));
+    });
+  }
+
+  /** Does one step, but only while this attempt is the current one. */
+  #inAttempt(
+    id: string,
+    attemptId: string,
+    change: (transaction: Transaction, entry: DocumentReference) => void,
+  ): Promise<boolean> {
+    return saveTogether(this.#database, async (transaction) => {
+      const entry = this.#campaign(id);
+      if (!isCurrent(await transaction.get(entry), attemptId)) return false;
+      change(transaction, entry);
+      return true;
+    });
+  }
+
   async #withStatus(status: string) {
     const campaigns = collection(this.#database, 'campaigns');
     return (await getDocsFromServer(query(campaigns, where('status', '==', status)))).docs;
@@ -90,9 +201,16 @@ export class FirebaseCampaigns implements CampaignStore, DraftStore {
   #campaign(id: string) {
     return doc(this.#database, 'campaigns', id);
   }
+
+  #recipients(id: string) {
+    return collection(this.#database, 'campaigns', id, 'recipients');
+  }
 }
 
-const isDraft = (entry: DocumentSnapshot) => entry.data()?.['status'] === 'draft';
+const statusOf = (entry: DocumentSnapshot): unknown => entry.data()?.['status'];
+const isDraft = (entry: DocumentSnapshot) => statusOf(entry) === 'draft';
+const isCurrent = (entry: DocumentSnapshot, attemptId: string) =>
+  statusOf(entry) === 'preparing' && entry.data()?.['attemptId'] === attemptId;
 
 /** Only the fields that the owner can change. */
 const contentOf = ({ name, templateId, audience }: DraftContent) => ({
@@ -106,4 +224,31 @@ function toDraft(entry: DocumentSnapshot): Draft {
     createdAt: Timestamp;
   };
   return { ...contentOf(fields), id: entry.id, createdBy, createdAt: createdAt.toDate() };
+}
+
+const toText = (value: unknown) => (typeof value === 'string' ? value : '');
+/** A missing date is long ago, so that one damaged entry does not hide all campaigns. */
+const toDate = (value: unknown) => (value as Timestamp | undefined)?.toDate() ?? new Date(0);
+
+function toCampaign(entry: DocumentSnapshot): Campaign {
+  const saved = entry.data()!;
+  const status = saved['status'] as Campaign['status'];
+  const shared = {
+    id: entry.id,
+    name: toText(saved['name']),
+    createdAt: toDate(saved['createdAt']),
+  };
+  if (status === 'draft') return { ...shared, status };
+  const attemptId = toText(saved['attemptId']);
+  if (status === 'preparing') return { ...shared, status, attemptId };
+  const template = saved['template'] as Partial<Template> | undefined;
+  return {
+    ...shared,
+    status,
+    attemptId,
+    counts: readCounts(saved['counts']),
+    subject: toText(template?.subject),
+    confirmedBy: toText(saved['confirmedBy']),
+    confirmedAt: toDate(saved['confirmedAt']),
+  };
 }

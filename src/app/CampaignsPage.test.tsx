@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { fakeServices } from '../adapters/fakes/fake-services.ts';
 import { createDraft, EMPTY_DRAFT } from '../modules/campaigns/drafts.ts';
+import { EMPTY_TEMPLATE } from '../modules/templates/templates.ts';
 import { CampaignsPage } from './CampaignsPage.tsx';
 
 beforeEach(() => {
@@ -58,6 +59,34 @@ it('EC-021 AC-1: lists the drafts, newest first, also one without a name', async
     ['SpringDraft', '#/campaigns/Spring'],
   ]);
   expect(services.campaigns.reads).toBe(3);
+});
+
+it('EC-024 AC-1, AC-3: shows the status and the waiting emails, and deletes only drafts', async () => {
+  const services = await setUp('Spring', 'Summer', 'Autumn');
+  const { campaigns, clock } = services;
+  for (const name of ['Summer', 'Autumn']) await campaigns.startAttempt(name, 'a', () => true);
+  await campaigns.finishAttempt('Autumn', 'a', {
+    template: { ...EMPTY_TEMPLATE, updatedAt: clock.now() },
+    details: { name: '', address: '', email: '', phone: '' },
+    counts: { total: 1400, sent: 0, failed: 0, uncertain: 0, skipped: 0 },
+    confirmedBy: 'owner@example.com',
+  });
+  const { unmount } = render(<CampaignsPage services={services} />);
+  await screen.findByRole('list', { name: 'Campaigns' });
+  expect(rows()).toEqual([
+    ['AutumnSending1,400 waiting', '#/campaigns/Autumn'],
+    ['SummerBeing prepared', '#/campaigns/Summer'],
+    ['SpringDraft', '#/campaigns/Spring'],
+  ]);
+  const buttons = () => screen.getAllByRole('button').map((one) => one.getAttribute('aria-label'));
+  expect(buttons()).toEqual(['Delete Spring']);
+  unmount();
+
+  clock.advanceMinutes(5);
+  render(<CampaignsPage services={services} />);
+  await screen.findByRole('list', { name: 'Campaigns' });
+  expect(rows()[1]).toEqual(['SummerDraft', '#/campaigns/Summer']);
+  expect(buttons()).toEqual(['Delete Summer', 'Delete Spring']);
 });
 
 it('EC-021 AC-6: deletes only the chosen draft, after confirming', async () => {

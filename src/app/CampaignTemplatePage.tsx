@@ -8,8 +8,8 @@ import {
   newTemplateAddress,
   type CampaignTemplate,
 } from './campaign-template-address.ts';
-import { MissingDraft } from './CampaignPage.tsx';
 import { ExamplesPage } from './ExamplesPage.tsx';
+import { MissingDraft } from './ShownCampaign.tsx';
 import { TemplateEditor, type EditorServices } from './TemplateEditor.tsx';
 import { useTask } from './use-task.ts';
 import { Waiting } from './Waiting.tsx';

@@ -891,6 +891,24 @@ describe('EC-021: deleted parts', () => {
     const link = screen.getByRole('link', { name: 'Back to Campaigns' });
     expect(link.getAttribute('href')).toBe('#/campaigns');
   });
+
+  it('EC-024 AC-3: shows a campaign that is being prepared, and edits it when it is a draft again', async () => {
+    const services = await setUp();
+    await createDraft(services, { id: 'one', createdBy: OWNER }, complete);
+    await services.campaigns.startAttempt('one', 'a', () => true);
+    render(<EditCampaignPage services={services} account={OWNER} id="one" />);
+    expect(await screen.findByText(/^Being prepared/)).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Campaign');
+    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('May sale');
+    expect(screen.queryByRole('textbox')).toBeNull();
+    // It did not read what can be chosen.
+    expect(services.templates.reads).toBe(0);
+    services.clock.advanceMinutes(5);
+    await press('Check again');
+    expect(await screen.findByRole('button', { name: 'Save' })).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Edit campaign');
+    expect(nameField().value).toBe('May sale');
+  });
 });
 
 describe('EC-021: when something is missing', () => {
