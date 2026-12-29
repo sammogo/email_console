@@ -43,6 +43,7 @@ const CLOSED: Record<string, string> = {
   testEmails: 'one',
   unsubscribeLinks: CODE,
   movedAddresses: ID,
+  erasures: CODE,
   suppressions: ID,
   worker: 'state',
 };

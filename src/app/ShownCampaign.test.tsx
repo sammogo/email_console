@@ -231,6 +231,30 @@ describe('EC-031 AC-3, AC-4: the customers behind a number', () => {
     expect(services.campaigns.resultReads).toEqual([3, 5, 2]);
   });
 
+  it('EC-045 AC-8: shows "Deleted customer" and unchanged numbers', async () => {
+    const services = await setUp({ ...newCounts(20), sent: 17, failed: 1, skipped: 2 });
+    const erased = { email: '', firstName: '', lastName: '', isErased: true as const };
+    services.campaigns.results = {
+      failed: [{ ...person('ana', 'refused-by-gmail'), ...erased }],
+      skipped: [{ ...person('bea', 'customer-deleted'), ...erased }, person('cleo', 'bounced')],
+    };
+    await open(services);
+    expect(numbers()).toEqual([
+      ...['17 sent', '1 failed', '0 uncertain', '2 skipped', '0 remaining'],
+    ]);
+    await toggle('1 failed');
+    await settle();
+    expect(rows('failed')).toEqual([
+      ['Deleted customer', expect.stringContaining('Gmail refused the email')],
+    ]);
+    await toggle('2 skipped');
+    await settle();
+    expect(rows('skipped')).toEqual([
+      ['Deleted customer', 'Customer deleted before this email was sent.'],
+      ['cleo Example cleo@example.com', expect.stringContaining('marked as bounced')],
+    ]);
+  });
+
   it('AC-4: says that an uncertain email may have arrived and is not sent again', async () => {
     const services = await setUp({ ...newCounts(10), uncertain: 1 });
     services.campaigns.results = { uncertain: [person('ana', 'run-stopped')] };

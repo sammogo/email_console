@@ -1263,7 +1263,7 @@
     ]
   },
   "EC-045": {
-    "status": "in_progress",
+    "status": "qa",
     "failures": 0,
     "ticketHash": "7a3a5db0600f1bd479539884b5954d097e170df6363913ddc05cb70859ef085e",
     "history": [
@@ -1276,6 +1276,11 @@
         "at": "2026-12-29T21:56:02.765Z",
         "status": "in_progress",
         "note": "Work started."
+      },
+      {
+        "at": "2026-12-29T22:34:45.880Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code eb49054f1eb2."
       }
     ]
   },

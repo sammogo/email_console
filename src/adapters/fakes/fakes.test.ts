@@ -124,6 +124,16 @@ describe('FakeJobDatabase', () => {
     expect(database.find(query).map(({ path }) => path)).toEqual(['a/1', 'a/2']);
   });
 
+  it('EC-045: finds the next page, with or without a condition', () => {
+    const database = new FakeJobDatabase(new FakeClock());
+    for (const id of [3, 1, 4, 2]) database.put(`a/${id}`, { isOdd: id % 2 === 1 });
+    const page = { collection: 'a', limit: 2 };
+    const pathsAfter = (after: string) => database.find({ ...page, after }).map(({ path }) => path);
+    expect(['', 'a/2', 'a/4'].map(pathsAfter)).toEqual([['a/1', 'a/2'], ['a/3', 'a/4'], []]);
+    const odd = database.find({ ...page, field: 'isOdd', is: true, after: 'a/1' });
+    expect(odd.map(({ path }) => path)).toEqual(['a/3']);
+  });
+
   it('EC-027: saves all changes or none, and only with the right times', () => {
     const database = new FakeJobDatabase(new FakeClock());
     const one = { path: 'a/1', updateTime: undefined, data: { x: 1, y: 1 } };

@@ -29,7 +29,7 @@ const setUp = (total = 3) => {
       if (moment === 'before') saves += 1;
       watch(saves, moment);
     };
-    saveOutcome(store.connect(steps), campaign, ana!, outcome);
+    return saveOutcome(store.connect(steps), campaign, ana!, outcome);
   };
   return { store, campaign, save, saves: () => saves };
 };
@@ -173,6 +173,15 @@ describe('EC-027: saving a result', () => {
     expect(store.data(ONE)!.counts).toEqual(counted({ uncertain: 1 }));
     // It goes on with the current counts.
     expect(campaign.counts).toEqual(counted({ uncertain: 1 }));
+  });
+
+  it('EC-045: says true only when this call certainly saved it', () => {
+    expect(setUp().save({ status: 'sent' })).toBe(true);
+    const lost = setUp();
+    const isSaved = lost.save({ status: 'sent' }, (number, moment) => {
+      if (number === 1 && moment === 'after') throw new JobError('maybe-saved');
+    });
+    expect(isSaved).toBe(false);
   });
 
   it('saves nothing for a recipient who does not exist', () => {

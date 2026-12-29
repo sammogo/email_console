@@ -486,12 +486,12 @@ describe('EC-027: sending a campaign', () => {
 });
 
 describe('EC-027: the queue', () => {
-  it('reads 5 documents when there is nothing to do', () => {
+  it('reads 6 documents when there is nothing to do', () => {
     const world = new World();
     expect(world.run()).toEqual({ sent: 0 });
-    // It looks for requests, for whom an earlier run left behind (EC-032), for running campaigns and
-    // for tests, and reports its account (EC-043).
-    expect([world.store.reads, world.store.writes]).toEqual([5, 1]);
+    // It looks for requests, for whom an earlier run left behind (EC-032), for deleted customers
+    // (EC-045), for running campaigns and for tests, and reports its account (EC-043).
+    expect([world.store.reads, world.store.writes]).toEqual([6, 1]);
   });
 
   it('sends the oldest confirmed campaign first, and only running ones', () => {
@@ -568,10 +568,10 @@ describe('EC-027: the queue', () => {
   it('reads and writes little for 100 emails of a campaign with 1,400 recipients', () => {
     const world = new World(100).addCampaign('one', numbered(1400));
     expect(world.run()).toEqual({ sent: 100 });
-    // No request, nobody left behind, the campaign, nobody who is "sending", no test, the limit with
-    // its state and the chosen account, 6 searches for 20 who wait, for each email 1 to look for new
-    // requests, 5 for the check and 1 right before Gmail (EC-032), and the report.
-    expect(world.store.reads).toBe(1 + 1 + 1 + 1 + 1 + 3 + 6 * 20 + 7 * 101 + 1);
+    // No request, nobody left behind, nobody to erase, the campaign, nobody who is "sending", no test,
+    // the limit with its state and the chosen account, 6 searches for 20 who wait, for each email 1 to
+    // look for new requests, 5 for the check and 1 right before Gmail (EC-032), and the report.
+    expect(world.store.reads).toBe(1 + 1 + 1 + 1 + 1 + 1 + 3 + 6 * 20 + 7 * 101 + 1);
     // 4 for each email. For the one that Gmail refused, 2 to start and 2 to undo it. The report.
     expect(world.store.writes).toBe(4 * 100 + 4 + 1);
   });
@@ -579,10 +579,10 @@ describe('EC-027: the queue', () => {
   it('does not search again after a search that found everybody', () => {
     const world = new World().addCampaign('one', numbered(20));
     world.run();
-    expect(world.store.reads).toBe(9 + 20 + 7 * 20 + 1);
+    expect(world.store.reads).toBe(10 + 20 + 7 * 20 + 1);
     const smaller = new World().addCampaign('one', numbered(19));
     smaller.run();
-    expect(smaller.store.reads).toBe(9 + 19 + 7 * 19);
+    expect(smaller.store.reads).toBe(10 + 19 + 7 * 19);
   });
 });
 
@@ -618,11 +618,13 @@ describe('EC-027: the time of a run', () => {
     world.runWith(({ kind, paths }, moment) => {
       if (kind !== 'find' || moment !== 'after') return;
       searches.push(paths[0]!);
-      if (searches.length === 4) world.clock.advanceMinutes(5);
+      if (searches.length === 5) world.clock.advanceMinutes(5);
     });
-    // The requests, the running campaigns, those who are "sending" in each of them, and the tests.
+    // The requests of both kinds, the running campaigns, those who are "sending" in each of them, and
+    // the tests.
     expect(searches).toEqual([
       'unsubscribes',
+      'erasures',
       'campaigns',
       'campaigns/one/recipients',
       'campaigns/two/recipients',
@@ -713,10 +715,10 @@ describe('EC-027: damaged data', () => {
     const starts = refuseStarts(world, (path) => path.startsWith('campaigns/one/'));
     expect(starts).toEqual([...names.slice(0, 3), 'bea']);
     expect(world.sentTo()).toEqual(['bea']);
-    // No request, nobody left behind, 2 campaigns, nobody who is "sending" in both, no test, the limit
-    // with its state and the chosen account, one search for 20 who wait, Bea, 4 checks, each with a
-    // look for new requests, the campaign right before Bea's email, and the report.
-    expect(world.store.reads).toBe(1 + 1 + 2 + 2 + 1 + 3 + 20 + 1 + 4 * 6 + 1 + 1);
+    // No request, nobody left behind, nobody to erase, 2 campaigns, nobody who is "sending" in both, no
+    // test, the limit with its state and the chosen account, one search for 20 who wait, Bea, 4 checks,
+    // each with a look for new requests, the campaign right before Bea's email, and the report.
+    expect(world.store.reads).toBe(1 + 1 + 1 + 2 + 2 + 1 + 3 + 20 + 1 + 4 * 6 + 1 + 1);
     world.expectConsistent('one');
     world.expectConsistent('two');
   });
@@ -728,7 +730,7 @@ describe('EC-027: damaged data', () => {
     const starts = refuseStarts(world, (path) => refused.some((name) => path.endsWith(name)));
     expect(starts).toEqual(names.slice(0, 20));
     // 20 checks, and 17 of them led to an email.
-    expect(world.store.reads).toBe(9 + 20 + 6 * 20 + 17);
+    expect(world.store.reads).toBe(10 + 20 + 6 * 20 + 17);
   });
 
   it('counts only refusals in a row, and separately for each campaign', () => {
@@ -1236,8 +1238,8 @@ describe('EC-029: the daily limit', () => {
     expect(world.campaign().status).toBe('finished');
     expect(world.mostInOneDay()).toBe(100);
     // 250 emails with their checks, and 432 runs of which most find the limit reached. Free are
-    // 150,000 and 60,000.
-    expect(world.store.reads).toBeLessThan(6000);
+    // 150,000 and 60,000. EC-045: each run also looks once for deleted customers.
+    expect(world.store.reads).toBeLessThan(6000 + 432);
     // EC-031: on days 2 and 3, places become free during 2 runs. Each first removes the old limit
     // from the report of the account.
     expect(world.store.writes).toBe(4 * 250 + 432 + 4);
@@ -1338,22 +1340,22 @@ describe('EC-029: the daily limit', () => {
     expect(world.sentAt()).toHaveLength(1);
   });
 
-  it('AC-7: reads 5 documents for an empty queue, and asks Gmail only for the report', () => {
+  it('AC-7: reads 6 documents for an empty queue, and asks Gmail only for the report', () => {
     const world = new World().addCampaign('one', ['ana'], { status: 'finished' });
     let asked = 0;
     world.emailsLeft = () => (asked += 1);
     expect(world.run()).toEqual({ sent: 0 });
-    expect([world.store.reads, world.store.writes]).toEqual([5, 1]);
+    expect([world.store.reads, world.store.writes]).toEqual([6, 1]);
     expect(asked).toBe(1);
   });
 
   // EC-032: one of them is the last recipient, who is remembered until the next email.
-  it('reads 10 documents and writes only its report at the limit, without searching who waits', () => {
+  it('reads 11 documents and writes only its report at the limit, without searching who waits', () => {
     const world = new World().setLimit(3).addCampaign('one', numbered(50));
     world.run();
     const { reads, writes } = world.store;
     expect(world.run()).toEqual({ sent: 0 });
-    expect([world.store.reads - reads, world.store.writes - writes]).toEqual([10, 1]);
+    expect([world.store.reads - reads, world.store.writes - writes]).toEqual([11, 1]);
   });
 
   it('counts an attempt that failed', () => {

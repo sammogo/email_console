@@ -39,6 +39,8 @@ export class FakeCustomers implements CustomerStore, ImportStore {
   readonly links = new Map<string, string[]>();
   /** The unsubscribe code of the customer who moved away from an ID. */
   readonly moved = new Map<string, string>();
+  /** The requests to erase deleted customers, by unsubscribe code. */
+  readonly erasures = new Map<string, { customerId: string; done: boolean }>();
   readonly #customers = new Map<string, Customer>();
   readonly #suppressions: FakeSuppressions;
   readonly #groups: FakeGroups;
@@ -164,7 +166,15 @@ export class FakeCustomers implements CustomerStore, ImportStore {
 
   async remove(customer: CustomerKey): Promise<boolean> {
     await this.#connect();
-    return this.#current(customer) !== undefined && this.#customers.delete(customer.id);
+    if (!this.#current(customer)) return false;
+    this.#customers.delete(customer.id);
+    this.erasures.set(customer.linkCode, { customerId: customer.id, done: false });
+    return true;
+  }
+
+  async hasOpenErasures(): Promise<boolean> {
+    await this.#connect();
+    return [...this.erasures.values()].some(({ done }) => !done);
   }
 
   async withLinkCode(linkCode: string): Promise<Customer | undefined> {

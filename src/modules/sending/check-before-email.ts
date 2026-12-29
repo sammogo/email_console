@@ -2,6 +2,7 @@
 import { cleanAddress } from '../suppression/address.ts';
 import { checkRecipient, readEntry } from '../suppression/do-not-send.ts';
 import type { EmailParts } from './build-email.ts';
+import { ERASURES } from './erased.ts';
 import type { JobDatabase, StoredRecord } from './job-database.ts';
 import { JobError } from './job-problem.ts';
 import { campaignOf } from './left-behind.ts';
@@ -47,11 +48,14 @@ export function checkBeforeEmail(
   // Her request counts from the moment it exists, also when it is not applied yet.
   if (request || reasons.includes('unsubscribed')) return blocked('unsubscribed');
   if (reasons.includes('bounced')) return blocked('bounced');
-  if (!customer) return blocked('customer-gone');
-  const currentCode = customer.data['linkCode'];
-  if (typeof currentCode !== 'string') throw new JobError('damaged-record');
-  // She was deleted, and somebody was added again with the same address.
-  if (currentCode !== linkCode) return blocked('customer-gone');
+  const currentCode = customer?.data['linkCode'];
+  if (customer && typeof currentCode !== 'string') throw new JobError('damaged-record');
+  // With another code, somebody was added again with the same address.
+  if (currentCode !== linkCode) {
+    // This second call is rare, and nothing that it finds can allow the email.
+    const [erasure] = database.read([`${ERASURES}/${linkCode}`]);
+    return blocked(erasure ? 'customer-deleted' : 'customer-gone');
+  }
   if (!mayReceive) throw new JobError('damaged-record');
   return { status: 'may-receive' };
 }

@@ -46,17 +46,19 @@ export class FirestoreRest implements JobDatabase {
     this.#root = `projects/${projectId}/databases/(default)/documents`;
   }
 
-  find({ collection, field, limit, ...condition }: RecordQuery): StoredRecord[] {
+  find(query: RecordQuery): StoredRecord[] {
+    const { collection, limit } = query;
+    const after = 'after' in query ? query.after : undefined;
     const parts = collection.split('/');
     const collectionId = parts.pop();
     const parent = parts.map((part) => `/${encodeURIComponent(part)}`).join('');
-    const comparison =
-      'from' in condition
-        ? { op: 'GREATER_THAN_OR_EQUAL', value: toRest(condition.from) }
-        : { op: 'EQUAL', value: toRest(condition.is) };
-    const where = { fieldFilter: { field: { fieldPath: quoted(field) }, ...comparison } };
     const answer = this.#post(`${parent}:runQuery`, {
-      structuredQuery: { from: [{ collectionId }], where, limit },
+      structuredQuery: {
+        from: [{ collectionId }],
+        ...(query.field !== undefined && { where: toFilter(query) }),
+        ...(after !== undefined && this.#pageAfter(after)),
+        limit,
+      },
     });
     // An entry without a document only tells the time of reading.
     return understand(answer, (entries: { document?: RestDocument }[]) =>
@@ -123,6 +125,15 @@ export class FirestoreRest implements JobDatabase {
     }
   }
 
+  /** Firestore has an index for this order by itself, also together with one compared field. */
+  #pageAfter(path: string): object {
+    const values = [{ referenceValue: this.#nameOf(path) }];
+    return {
+      orderBy: [{ field: { fieldPath: '__name__' }, direction: 'ASCENDING' }],
+      ...(path && { startAt: { values, before: false } }),
+    };
+  }
+
   #nameOf(path: string): string {
     return `${this.#root}/${path}`;
   }
@@ -154,6 +165,14 @@ const isText = (value: unknown): value is string => typeof value === 'string';
 
 /** Every field name may be written like this, also one with special characters. */
 const quoted = (field: string): string => `\`${field.replace(/[\\`]/g, '\\$&')}\``;
+
+function toFilter(query: Extract<RecordQuery, { field: string }>): object {
+  const comparison =
+    'from' in query
+      ? { op: 'GREATER_THAN_OR_EQUAL', value: toRest(query.from) }
+      : { op: 'EQUAL', value: toRest(query.is) };
+  return { fieldFilter: { field: { fieldPath: quoted(query.field) }, ...comparison } };
+}
 
 function readAnswer(code: number, text: string): Answer {
   let body: unknown;

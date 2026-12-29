@@ -141,12 +141,13 @@ export class FirebaseCampaigns implements CampaignStore, DraftStore, AttemptStor
       limit(RESULTS_PER_READ),
     );
     return (await getDocsFromServer(page)).docs.map((entry) => {
-      const { email, firstName, lastName, reason } = entry.data();
+      const { email, firstName, lastName, reason, isErased } = entry.data();
       return {
         id: entry.id,
         email: toText(email),
         firstName: toText(firstName),
         lastName: toText(lastName),
+        ...(isErased === true && { isErased: true as const }),
         reason: typeof reason === 'string' ? reason : undefined,
       };
     });

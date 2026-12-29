@@ -115,9 +115,14 @@ it('keeps what was typed when saving fails', async () => {
 it('EC-007 AC-7: deletes her after confirming and shows the list', async () => {
   const { services, id } = await openAna();
   await press('Delete customer');
-  expect(screen.getByRole('dialog', { name: 'Delete customer?' }).textContent).toContain(
-    'Ana will be deleted. This cannot be undone. If she unsubscribed, her address stays blocked.',
-  );
+  const dialog = within(screen.getByRole('dialog', { name: 'Delete customer?' }));
+  // EC-045 AC-8: it explains the effect on past campaigns.
+  for (const text of [
+    'Ana will be deleted. If she unsubscribed, her address stays blocked.',
+    'Her name and address are also removed from past campaigns, usually within 10 minutes. This cannot be undone. Emails in your Gmail and backup files you already downloaded still contain them.',
+  ]) {
+    expect(dialog.getByText(text)).toBeTruthy();
+  }
   await confirm('Cancel');
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(await services.customers.get(id)).toBeDefined();

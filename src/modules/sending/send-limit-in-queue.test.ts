@@ -227,9 +227,9 @@ describe('EC-029: a job that cannot send for a while', () => {
       expect(world.run(undefined, undefined, () => 0)).toEqual({ sent: 0 });
       world.clock.advanceMinutes(10);
     }
-    // No request, nobody left behind, the campaign, nobody who is "sending", no test, the limit with
-    // its state and the chosen account, and the report.
-    expect([world.store.reads - reads, world.store.writes - writes]).toEqual([144 * 9, 144]);
+    // No request, nobody left behind, nobody to erase, the campaign, nobody who is "sending", no test,
+    // the limit with its state and the chosen account, and the report.
+    expect([world.store.reads - reads, world.store.writes - writes]).toEqual([144 * 10, 144]);
     expect(world.statuses()).toEqual(['waiting', 'waiting']);
     expect(world.attempts()).toEqual([0, 0]);
     expect(world.places()).toEqual([]);

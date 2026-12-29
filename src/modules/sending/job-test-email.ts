@@ -5,6 +5,7 @@
 import { cleanAddress } from '../suppression/address.ts';
 import { TEST_CODE } from '../suppression/link-code.ts';
 import type { EmailParts } from './build-email.ts';
+import { NOBODY } from './erased.ts';
 import { hasEmail, hasTexts, type FrozenEmail, type HeldRecord } from './job-campaign.ts';
 import type { Fields, JobDatabase, StoredRecord } from './job-database.ts';
 import { JobError } from './job-problem.ts';
@@ -77,7 +78,8 @@ export const findTests = (database: JobDatabase): StoredRecord[] =>
 /**
  * Saves what became of a test, exactly once. `test` is the record as this run read or saved it. When
  * it was changed since then, this is already saved or another run decided. With a final status, the
- * test needs the job only for its pictures, so that a crash cannot leave them for ever.
+ * test needs the job only for its pictures, so that a crash cannot leave them for ever. Nobody needs
+ * the previewed customer after that. She may even be deleted already, while her preview was open.
  */
 export function saveTestOutcome(
   database: JobDatabase,
@@ -89,7 +91,10 @@ export function saveTestOutcome(
   const data: Fields = {
     ...outcome,
     ...(isDelayed && { isDelayed }),
-    ...(outcome.status !== 'waiting' && { needsJob: test.data['pictureCount'] !== 0 }),
+    ...(outcome.status !== 'waiting' && {
+      needsJob: test.data['pictureCount'] !== 0,
+      ...NOBODY,
+    }),
   };
   let problem: unknown;
   for (let tries = 0; tries < SAVE_TRIES; tries++) {
@@ -117,7 +122,7 @@ export function saveDelay(database: JobDatabase, { path, updateTime, data }: Sto
 export function endTest(database: JobDatabase, { path, updateTime, data }: StoredRecord): void {
   if (isOpenTest(data['status'])) return;
   const isFinal = FINAL.includes(data['status']);
-  const change = { needsJob: false, ...(!isFinal && STOPPED) };
+  const change = { needsJob: false, ...(!isFinal && { ...STOPPED, ...NOBODY }) };
   const pictures = NUMBERS.map((number) => `${path}/pictures/${number}`);
   // When this is refused, another copy of the job did the same.
   database.save([{ path, updateTime, data: change }], pictures);

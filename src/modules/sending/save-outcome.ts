@@ -1,5 +1,6 @@
 /** Saves what became of a recipient, exactly once and always together with the campaign's counts. */
 import { remaining, type CampaignCounts } from '../campaigns/counts.ts';
+import type { DELETED } from './erased.ts';
 import { readCounted, type CountedCampaign, type HeldRecord } from './job-campaign.ts';
 import type { JobDatabase, RecordChange } from './job-database.ts';
 import { JobError } from './job-problem.ts';
@@ -9,7 +10,9 @@ export type Outcome =
   /** She gets another turn. `attempts` is only there when it must change. */
   | { status: 'waiting'; attempts?: number }
   | { status: 'sent' }
-  | { status: 'skipped'; reason: OutcomeReasons['skipped'] }
+  | { status: 'skipped'; reason: Exclude<OutcomeReasons['skipped'], 'customer-deleted'> }
+  /** Always together with erasing her name and address. */
+  | typeof DELETED
   | { status: 'failed'; reason: OutcomeReasons['failed'] }
   | { status: 'uncertain'; reason: OutcomeReasons['uncertain'] };
 
@@ -24,24 +27,26 @@ export const SAVE_TRIES = 10;
  * The step that saves the last outcome also finishes the campaign, even when it was just paused. So a
  * campaign is finished exactly when nobody is "waiting" or "sending", also when two runs end at the
  * same moment. The one exception is a cancelled campaign, which stays cancelled.
+ *
+ * Returns true when this call certainly saved it. After false, only the record itself can tell.
  */
 export function saveOutcome(
   database: JobDatabase,
   campaign: CountedCampaign,
   recipient: HeldRecord,
   outcome: Outcome,
-): void {
+): boolean {
   let problem: unknown;
   for (let tries = 0; tries < SAVE_TRIES; tries++) {
     try {
-      if (tries > 0 && !isUnchanged(database, campaign, recipient)) return;
+      if (tries > 0 && !isUnchanged(database, campaign, recipient)) return false;
       const counts = countWith(campaign.counts, outcome);
       const result = database.save(changesFor(campaign, recipient, outcome, counts));
       if (result.status === 'saved') {
         campaign.counts = counts;
         // There is no second time when only the recipient was saved.
         campaign.updateTime = result.updateTimes[1] ?? campaign.updateTime;
-        return;
+        return true;
       }
       problem = new JobError('result-not-saved');
     } catch (error) {

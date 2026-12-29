@@ -18,9 +18,10 @@ interface Choice {
 
 /** Only what is given is saved. */
 const check = (
-  saved: { customer?: object; entry?: object; request?: object },
+  saved: { customer?: object; entry?: object; request?: object; erasure?: object },
   email = ana.email,
   { choice = { senderId: SHOP.id }, account = SHOP, campaign = { status: 'running' } }: Choice = {},
+  isGone = false,
 ) => {
   const store = new FakeJobDatabase(new FakeClock());
   if (campaign) store.put('campaigns/one', { ...campaign });
@@ -28,6 +29,7 @@ const check = (
   if (saved.customer) store.put('customers/ana-id', { ...saved.customer });
   if (saved.entry) store.put('suppressions/ana-id', { ...saved.entry });
   if (saved.request) store.put('unsubscribes/code1', { ...saved.request });
+  if (saved.erasure) store.put('erasures/code1', { ...saved.erasure });
   const steps: DatabaseStep[] = [];
   const database = store.connect((step, moment) => {
     if (moment === 'before') steps.push(step);
@@ -37,13 +39,16 @@ const check = (
     const services = { database, account: account ?? undefined };
     return checkBeforeEmail(services, recipient, { ...ana, email });
   } finally {
-    // One call, so that all answers are from the same moment.
+    // One call, so that all answers are from the same moment. Only a reason to block her may add one.
     const paths = [
       ...['customers/ana-id', 'suppressions/ana-id', 'unsubscribes/code1'],
       'campaigns/one',
       'settings/sender',
     ];
-    expect(steps).toEqual([{ kind: 'read', paths, changes: [] }]);
+    expect(steps).toEqual([
+      { kind: 'read', paths, changes: [] },
+      ...(isGone ? [{ kind: 'read', paths: ['erasures/code1'], changes: [] }] : []),
+    ]);
   }
 };
 const blocked = (reason: string) => ({ status: 'blocked', reason });
@@ -118,11 +123,27 @@ describe('EC-028: the check before an email', () => {
     ['who unsubscribed', { entry: UNSUBSCRIBED }, 'unsubscribed'],
     ['who bounced', { entry: BOUNCED }, 'bounced'],
   ])('AC-3: blocks a deleted customer %s', (_name, saved, reason) => {
-    expect(check(saved)).toEqual(blocked(reason));
+    const isGone = reason === 'customer-gone';
+    expect(check(saved, undefined, undefined, isGone)).toEqual(blocked(reason));
   });
 
   it('AC-3: blocks her when somebody else has her address now', () => {
-    expect(check({ customer: { ...ana, linkCode: 'code2' } })).toEqual(blocked('customer-gone'));
+    const saved = { customer: { ...ana, linkCode: 'code2' } };
+    expect(check(saved, undefined, undefined, true)).toEqual(blocked('customer-gone'));
+  });
+
+  it.each([
+    ['nobody has her address', {}],
+    ['somebody else has her address', { customer: { ...ana, linkCode: 'code2' } }],
+  ])('EC-045 AC-3: knows that she was deleted when %s', (_name, saved) => {
+    const erasure = { done: true };
+    expect(check({ ...saved, erasure }, undefined, undefined, true)).toEqual(
+      blocked('customer-deleted'),
+    );
+  });
+
+  it('EC-045: ignores a request to erase somebody who is a customer', () => {
+    expect(check({ customer: ana, erasure: {} })).toEqual({ status: 'may-receive' });
   });
 
   it.each([

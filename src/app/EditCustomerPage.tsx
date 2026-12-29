@@ -89,8 +89,15 @@ function EditCustomer({ services, customer }: { services: EditServices; customer
           }}
           onClose={() => setDeleting(false)}
         >
-          {firstName || lastName || email} will be deleted. This cannot be undone. If she
-          unsubscribed, her address stays blocked.
+          <p>
+            {firstName || lastName || email} will be deleted. If she unsubscribed, her address stays
+            blocked.
+          </p>
+          <p>
+            Her name and address are also removed from past campaigns, usually within 10 minutes.
+            This cannot be undone. Emails in your Gmail and backup files you already downloaded
+            still contain them.
+          </p>
         </ConfirmDialog>
       )}
     </>

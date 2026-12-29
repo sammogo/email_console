@@ -9,6 +9,7 @@ import {
   readTestEmail,
   saveDelay,
   saveTestOutcome,
+  type TestOutcome,
 } from './job-test-email.ts';
 import { JobError } from './job-problem.ts';
 
@@ -24,6 +25,8 @@ const TEST = {
   ...{ to: OWNER, template: TEMPLATE, details: DETAILS, customerId: 'ana', pictureCount: 2 },
   ...{ firstName: 'Ana', lastName: 'Lopez', status: 'waiting', attempts: 1, needsJob: true },
 };
+/** The previewed customer after the test has its result. */
+const NOBODY = { customerId: '', firstName: '', lastName: '' };
 const setUp = (data: Record<string, unknown> = TEST) => {
   const store = new FakeJobDatabase(new FakeClock());
   store.put(PATH, data);
@@ -116,6 +119,22 @@ describe('EC-030: saving what became of a test', () => {
     expect(store.data(PATH)).not.toHaveProperty('isDelayed');
   });
 
+  it.each<TestOutcome>([
+    { status: 'sent' },
+    { status: 'failed', reason: 'refused-by-gmail' },
+    { status: 'uncertain', reason: 'run-stopped' },
+  ])('EC-045 AC-2: forgets the previewed customer with the result %j', (outcome) => {
+    const { store, record } = setUp();
+    saveTestOutcome(store, record, outcome);
+    expect(store.data(PATH)).toEqual({ ...TEST, ...outcome, ...NOBODY });
+  });
+
+  it('EC-045: keeps the previewed customer for another try', () => {
+    const { store, record } = setUp();
+    saveTestOutcome(store, record, { status: 'waiting' });
+    expect(store.data(PATH)).toEqual(TEST);
+  });
+
   it('a waiting test keeps what it needs, and can be delayed', () => {
     const { store, record } = setUp({ ...TEST, pictureCount: 0 });
     saveTestOutcome(store, record, { status: 'waiting', attempts: 0 }, true);
@@ -181,8 +200,8 @@ describe('EC-030: ending a test', () => {
   it.each(['new', undefined])('makes one with the status "%s" uncertain', (status) => {
     const { store, record } = withPictures(status);
     endTest(store, record);
-    const expected = { status: 'uncertain', reason: 'run-stopped', needsJob: false };
-    expect(store.data(PATH)).toMatchObject(expected);
+    const expected = { status: 'uncertain', reason: 'run-stopped', needsJob: false, ...NOBODY };
+    expect(store.data(PATH)).toEqual({ ...TEST, ...expected });
     expect(left(store)).toBe(0);
   });
 
