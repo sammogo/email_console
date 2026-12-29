@@ -1,6 +1,8 @@
 import {
+  collection,
   doc,
   getDocFromServer,
+  getDocsFromServer,
   Timestamp,
   type DocumentReference,
   type DocumentSnapshot,
@@ -24,6 +26,11 @@ export class FirebaseSuppressions implements SuppressionStore {
 
   async get(customerId: string): Promise<Entry> {
     return toEntry(await getDocFromServer(this.#document(customerId)));
+  }
+
+  async list(): Promise<ReadonlyMap<string, Entry>> {
+    const { docs } = await getDocsFromServer(collection(this.#database, 'suppressions'));
+    return new Map(docs.map((entry) => [entry.id, toEntry(entry)]));
   }
 
   update(customerId: string, change: (entry: Entry) => Entry): Promise<Entry> {

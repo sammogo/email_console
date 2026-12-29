@@ -32,3 +32,4 @@ Points that agents noticed while building, to check before the first real use (E
 | EC-021 | Call `useUnsavedChanges()` from `src/app/leaving.ts`, so that the panel asks before typed work is lost. |
 | All with a slow action | Check `useIsOpen()` before changing the address after saving. Otherwise a late reply pulls the owner away from another screen. |
 | After the build | Suggest to the project owner that `src/modules/templates/` joins `criticalCode` in `harness/gates.json`, because it decides what customers read. Mutation tests do not cover it now. |
+| EC-021, EC-023 | `workOutRecipients()` can also skip a customer as `damaged-entry`. Show a text for it. Up to 50 queries run one after another for 1,500 customers selected by hand, so show that it is working. |

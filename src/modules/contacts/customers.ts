@@ -21,6 +21,9 @@ export interface Customer {
 
 export type TypedCustomer = Pick<Customer, 'email' | 'firstName' | 'lastName'>;
 
+/** Firestore allows no more values in one query. */
+export const GROUPS_PER_READ = 30;
+
 export interface CustomerStore extends CurrentCustomers {
   /**
    * Saves a customer and her unsubscribe link in one step.
@@ -29,6 +32,21 @@ export interface CustomerStore extends CurrentCustomers {
    */
   add(customer: Customer): Promise<boolean>;
   get(id: string): Promise<Customer | undefined>;
+  /**
+   * Reads each ID once, in several steps, and leaves out those that no customer has. What was read
+   * last comes last, because a customer can change between two steps.
+   */
+  getMany(ids: string[]): Promise<Customer[]>;
+  /**
+   * Reads all customers at one moment. With pages, a customer whose address changes meanwhile
+   * could be missed or read twice.
+   */
+  listAll(): Promise<Customer[]>;
+  /**
+   * Reads everyone who is in at least one of these groups at one moment, and each of them once.
+   * Refuses an empty list and more than GROUPS_PER_READ groups.
+   */
+  listInGroups(groupIds: string[]): Promise<Customer[]>;
   /** Counts the customers without reading them. */
   count(): Promise<number>;
   /** Reads at most `limit` customers, newest first, starting after the given one. */
