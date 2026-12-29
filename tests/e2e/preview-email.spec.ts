@@ -722,3 +722,42 @@ test('EC-018: a lost connection is explained, and trying again works', async ({
     .filter((url) => !url.startsWith('https://www.google.com/images/cleardot.gif?'));
   expect(others).toEqual([]);
 });
+
+// The preview removes the address of the unsubscribe link, so only this problem shows which address
+// the panel really used. The link must begin with the address where the panel is open.
+for (const { origin, expected } of [
+  { origin: 'http://localhost:4173', expected: [] },
+  {
+    origin: 'http://[::1]:4173',
+    expected: [
+      'The unsubscribe link cannot work at the web address where the Email Console is open now.',
+    ],
+  },
+]) {
+  test(`EC-018 AC-3: the panel at ${origin} uses its own address for the unsubscribe link`, async ({
+    page,
+    context,
+  }) => {
+    // The test server does not listen at [::1], so its answers from SITE are used there. Chrome does
+    // not know that such a page is local, and would not let it use the emulators without asking.
+    if (origin.includes('[::1]')) {
+      await context.grantPermissions(['local-network-access'], { origin });
+      await page.route(
+        (url) => url.origin === origin,
+        async (route) => {
+          const url = route.request().url().replace(origin, SITE);
+          await route.fulfill({ response: await route.fetch({ url }) });
+        },
+      );
+    }
+    await seed();
+    await page.goto(`${origin}/${LIST}`);
+    await page.getByLabel('Email address').fill('owner@example.com');
+    await button(page, 'Sign in for testing').click();
+    await page.getByRole('list', { name: 'Templates' }).getByRole('link').click();
+    await openPreview(page);
+    expect(new URL(page.url()).origin).toBe(origin);
+    await expect(mail(page).getByText('Hi Mia,', { exact: true })).toBeVisible();
+    await expect(problems(page)).toHaveText(expected);
+  });
+}

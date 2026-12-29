@@ -3,4 +3,6 @@ import { connect } from '../adapters/connect.ts';
 import { App } from './App.tsx';
 import './app.css';
 
-createRoot(document.getElementById('root')!).render(<App connect={connect} />);
+createRoot(document.getElementById('root')!).render(
+  <App connect={() => connect(window.location.origin)} />,
+);

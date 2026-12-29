@@ -34,7 +34,7 @@ it('AC-7: a browser may add the local owner to the emulator', async () => {
 });
 
 it('AC-7: signs in to the real emulators, where only the local owner is approved', async () => {
-  const { access } = await connect();
+  const { access } = await connect('http://127.0.0.1:4173');
   const accounts: (string | null)[] = [];
   access.onAccount((address) => accounts.push(address));
 

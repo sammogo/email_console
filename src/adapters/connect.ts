@@ -43,8 +43,11 @@ export interface Services
   siteAddress: string;
 }
 
-/** Connects to real Firebase on the hosted site, and only to the emulators during development. */
-export async function connect(): Promise<Services> {
+/**
+ * Connects to real Firebase on the hosted site, and only to the emulators during development.
+ * `origin` is where the panel is open, such as "https://shop.example.com".
+ */
+export async function connect(origin: string): Promise<Services> {
   // After a failed request, Firestore writes the whole request to the console, with customer details.
   setLogLevel('silent');
   const connection = import.meta.env.DEV
@@ -65,6 +68,6 @@ export async function connect(): Promise<Services> {
     sha256,
     randomBytes,
     // buildEmail() accepts only this name for the local computer.
-    siteAddress: window.location.origin.replace(/^http:\/\/localhost(?=:|$)/, 'http://127.0.0.1'),
+    siteAddress: origin.replace(/^http:\/\/localhost(?=:|$)/, 'http://127.0.0.1'),
   };
 }
