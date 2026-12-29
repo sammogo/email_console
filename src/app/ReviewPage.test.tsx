@@ -658,6 +658,50 @@ describe('EC-024: confirming', () => {
     expect(showLink().getAttribute('href')).toBe(CAMPAIGN);
   });
 
+  describe('when another device confirmed meanwhile, and the connection is lost', () => {
+    const confirmElsewhere = async (services: Fakes) => {
+      const { review } = await openReview(services, ID);
+      const result = await confirmCampaign(services, review!, 'helper@example.com');
+      expect(result).toEqual({ status: 'confirmed' });
+    };
+    const expectNothingFalse = async (services: Fakes) => {
+      await alert();
+      services.campaigns.stepsLeft = Infinity;
+      expect(await services.campaigns.getCampaign(ID)).toMatchObject({ status: 'running' });
+      expect(document.body.textContent).not.toMatch(
+        /nothing (is|was|has been) sent|is not confirmed/i,
+      );
+    };
+
+    it('does not say that nothing is sent when the other one was faster', async () => {
+      const services = await setUp();
+      await open(services);
+      const { campaigns } = services;
+      const start = campaigns.startAttempt.bind(campaigns);
+      vi.spyOn(campaigns, 'startAttempt').mockImplementationOnce(async (...values) => {
+        await confirmElsewhere(services);
+        // This step still gets its answer, but reading the status afterwards fails.
+        campaigns.stepsLeft = 1;
+        return start(...values);
+      });
+      await press('Confirm and send');
+      await expectNothingFalse(services);
+    });
+
+    it('does not say that nothing is sent when this device slept for 5 minutes', async () => {
+      const services = await setUp();
+      await open(services);
+      const { campaigns } = services;
+      vi.spyOn(campaigns, 'changeRecipients').mockImplementationOnce(async () => {
+        services.clock.advanceMinutes(5);
+        await confirmElsewhere(services);
+        throw campaigns.problem;
+      });
+      await press('Confirm and send');
+      await expectNothingFalse(services);
+    });
+  });
+
   it('explains when the campaign cannot be checked again, and forgets that afterwards', async () => {
     const services = await setUp();
     await open(services);
