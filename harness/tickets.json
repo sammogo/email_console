@@ -594,8 +594,8 @@
     ]
   },
   "EC-021": {
-    "status": "blocked",
-    "failures": 3,
+    "status": "in_progress",
+    "failures": 0,
     "ticketHash": "386c44897bc4f638d9d37c5798129fd01d070a654b0cb362f0faaf9b4494c51a",
     "history": [
       {
@@ -637,6 +637,11 @@
         "at": "2026-12-29T05:07:44.068Z",
         "status": "blocked",
         "note": "Select all customers: its late answer is not awaited. With a slow connection, Save stores fewer customers than the screen shows, and Clear selection is undone."
+      },
+      {
+        "at": "2026-12-29T05:08:06.226Z",
+        "status": "in_progress",
+        "note": "Unblocked: Cause: the selection is changed from several places, and a late answer can change it after the owner went on. New approach: the selection itself owns reading all customers. Any change by the owner cancels that reading, and everything that uses the selection waits until it is finished."
       }
     ]
   },
