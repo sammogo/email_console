@@ -86,3 +86,8 @@ Points that agents noticed while building, to check before the first real use (E
 | EC-032 | Add "paused" and "cancelled" to `src/modules/sending/has-sent-before.ts`. Otherwise a lost `worker/state` could be taken for the very first run, and more emails than the limit could be sent. |
 | EC-035, EC-046 | A backup without `worker/state` makes sending pause for 24 hours once after restoring finished campaigns. That is safe. Tell the owner. |
 | EC-038 | If `worker/state` holds a kind of value the job does not know, every run fails until that record is deleted by hand in the Firebase console. The job itself never writes such a value. |
+| EC-031, EC-033, EC-045 | The reason for "skipped", "failed" and "uncertain" is a short code in the field `reason`. All codes are in `src/modules/sending/outcome-reason.ts`. Recipients saved before EC-028 have none. |
+| EC-032, EC-043 | Read the campaign's status and `settings/sender` in the same call as the last check, in `src/modules/sending/check-before-email.ts`. |
+| EC-035, EC-046 | The job compares when `unsubscribeLinks` and `movedAddresses` were saved, to know whom an old link concerns. A restore gives all records new times, so save `unsubscribeLinks` before `movedAddresses`. |
+| EC-038 | `unsubscribes` is searched by `at`. Firestore indexes single fields by itself, but the emulator cannot prove it. Check one run on the real database. |
+| Owner | An unsubscribe blocks every address the link ever had. If a customer was saved with somebody else's address by mistake, and she unsubscribes later, that address is blocked too, because its owner may have received her emails. It cannot be undone. |
