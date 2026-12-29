@@ -184,6 +184,30 @@ describe('EC-027: saving a result', () => {
     expect(isSaved).toBe(false);
   });
 
+  it.each([
+    ['running', true],
+    ['paused', false],
+    ['cancelled', false],
+  ])(
+    'EC-045 AC-5: for a running campaign only, when it is %s by now, saves: %s',
+    (status, isSaved) => {
+      const { store, campaign } = setUp();
+      const [ana] = store.read([ANA]);
+      // The run has not noticed it, so the first try is refused.
+      store.put(ONE, { ...store.data(ONE), status });
+      const failed = { status: 'failed', reason: 'cannot-be-built' } as const;
+      expect(saveOutcome(store, campaign, ana!, failed, ['running'])).toBe(isSaved);
+      expect(store.data(ANA)!.status).toBe(isSaved ? 'failed' : 'sending');
+      expect(store.data(ONE)).toMatchObject({ status, counts: counted({ failed: +isSaved }) });
+      expect(campaign.status).toBe(status);
+      // Now it knows the status, and does not even try.
+      const writes = store.writes;
+      const [again] = store.read([ANA]);
+      if (!isSaved) saveOutcome(store, campaign, again!, failed, ['running']);
+      expect(store.writes).toBe(writes);
+    },
+  );
+
   it('saves nothing for a recipient who does not exist', () => {
     const { store, campaign } = setUp();
     const gone = { path: 'campaigns/one/recipients/bea', updateTime: 'before' };

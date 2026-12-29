@@ -199,14 +199,18 @@ describe('EC-045 AC-3: somebody who is waiting', () => {
     expect(world.isDone('ana')).toBe(true);
   });
 
-  it('still adds up when the campaign is cancelled at the same moment', () => {
+  it('is not counted when the campaign is cancelled at the same moment', () => {
     const world = new World().add('one', 'running', { ana: 'waiting', bea: 'waiting' });
     const cancel = () =>
       world.store.put('campaigns/one', { ...world.campaign('one'), status: 'cancelled' });
     world.deleted('ana').run(once(isSaving('campaigns/one'), 'before', cancel));
-    const counts = { ...newCounts(2), skipped: 1 };
-    expect(world.campaign('one')).toMatchObject({ status: 'cancelled', counts });
-    expect(world.person('one', 'ana')).toEqual(erased('ana', 'skipped', DELETED));
+    const cancelled = { status: 'cancelled', counts: newCounts(2) };
+    expect(world.campaign('one')).toMatchObject(cancelled);
+    expect(world.request('ana')).toMatchObject({ done: false, left: ['campaigns/one'] });
+    world.run();
+    expect(world.campaign('one')).toMatchObject(cancelled);
+    expect(world.person('one', 'ana')).toEqual(erased('ana', 'waiting'));
+    expect(world.isDone('ana')).toBe(true);
   });
 });
 

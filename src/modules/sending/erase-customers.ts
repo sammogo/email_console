@@ -245,10 +245,13 @@ class Erasing {
     return true;
   }
 
-  /** Counts her as skipped, exactly once. This can finish the campaign. */
+  /**
+   * Counts her as skipped, exactly once. This can finish the campaign. When the owner cancels it at
+   * this moment, nothing is saved, and the next run erases only her name and address.
+   */
   #skip(campaign: StoredRecord, entry: StoredRecord): boolean {
     const counted: CountedCampaign = readCounted(campaign);
-    const isSaved = saveOutcome(this.#database, counted, entry, DELETED);
+    const isSaved = saveOutcome(this.#database, counted, entry, DELETED, OPEN);
     // The next customer in this campaign needs the new counts.
     campaign.updateTime = counted.updateTime;
     Object.assign(campaign.data, { status: counted.status, counts: counted.counts });
@@ -341,9 +344,9 @@ class Erasing {
 const nextAfter = (found: StoredRecord[]): string | undefined =>
   found.length < PAGE ? undefined : found[PAGE - 1]!.path;
 
-/** Only here can somebody who is waiting still get her email. */
-const isOpen = ({ data: { status } }: StoredRecord): boolean =>
-  status === 'running' || status === 'paused';
+/** Only in these campaigns can somebody who is waiting still get her email. */
+const OPEN: readonly unknown[] = ['running', 'paused'];
+const isOpen = ({ data: { status } }: StoredRecord): boolean => OPEN.includes(status);
 
 /** Anything else would make Firestore refuse everything that is read together with it. */
 const isId = (id: unknown): id is string => typeof id === 'string' && /^[A-Za-z0-9-]+$/.test(id);

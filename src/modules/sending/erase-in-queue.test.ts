@@ -414,6 +414,105 @@ describe('EC-045 AC-5: a deletion between any two steps', () => {
     expect(world.campaign()).toMatchObject({ status: 'cancelled', counts: newCounts(2) });
   });
 
+  /** Why somebody can get a result before the job has asked whether the campaign is running. */
+  const early: [string, (world: World) => void, object][] = [
+    [
+      'whose email cannot be built',
+      (world) => world.store.put(world.pathOf('ana'), { ...world.person('ana'), email: 'ana' }),
+      { status: 'failed', reason: 'cannot-be-built' },
+    ],
+    [
+      'who unsubscribed',
+      (world) => world.store.put('unsubscribes/codeana', { at: world.clock.now(), applied: false }),
+      { status: 'skipped', reason: 'unsubscribed' },
+    ],
+  ];
+  const stops = ['paused', 'cancelled'];
+  it.each(early.flatMap((one) => stops.map((status) => [...one, status] as const)))(
+    'decides nothing about somebody %s after the campaign was stopped',
+    (_name, change, result, status) => {
+      const world = new World().add('first', ['bea']);
+      world.clock.advanceMinutes(1);
+      world.add('one', ['ana', 'cleo']);
+      world.run(NOTHING, (name) => {
+        if (name !== 'bea') return;
+        change(world);
+        world.setStatus(status);
+      });
+      expect(world.sent).toEqual(['bea']);
+      expect(world.person('ana')).toMatchObject({ status: 'waiting', firstName: 'ana' });
+      expect(world.campaign()).toMatchObject({ status, counts: newCounts(2) });
+      if (status === 'cancelled') return;
+      // It is decided once when the campaign goes on, so the job does not try for ever.
+      world.setStatus('running');
+      world.run();
+      expect(world.person('ana')).toMatchObject(result);
+      expect(world.campaign().status).toBe('finished');
+    },
+  );
+
+  it('decides nothing after it noticed the stop while it ended an old "sending"', () => {
+    const world = new World().add('one', ['ana', 'bea']);
+    world.store.put(world.pathOf('ana'), { ...world.person('ana'), email: 'ana' });
+    const sendingAt = world.clock.now();
+    const old = { ...world.person('bea'), status: 'sending', attempts: 1, sendingAt };
+    world.store.put(world.pathOf('bea'), old);
+    world.clock.advanceMinutes(11);
+    const isEnding = ({ changes }: DatabaseStep) => changes[0]?.data['status'] === 'uncertain';
+    world.run(once(isEnding, 'before', () => world.setStatus('cancelled')));
+    expect(world.person('bea')).toMatchObject({ status: 'uncertain' });
+    expect(world.person('ana')).toMatchObject({ status: 'waiting' });
+    const counts = { ...newCounts(2), uncertain: 1 };
+    expect(world.campaign()).toMatchObject({ status: 'cancelled', counts });
+  });
+
+  it.each<[string, (world: World) => void]>([
+    [
+      'is on the do-not-send list',
+      (world) => world.store.put('suppressions/ana', { bouncedAt: world.clock.now() }),
+    ],
+    [
+      'unsubscribes during the run',
+      (world) => world.store.put('unsubscribes/codeana', { at: world.clock.now(), applied: false }),
+    ],
+  ])('erases her in a campaign that was confirmed very late, when she also %s', (_name, block) => {
+    const world = new World().add('first', ['bea']);
+    world.delete('ana');
+    world.clock.advanceMinutes(6);
+    world.run();
+    expect(world.isDone('ana')).toBe(true);
+    world.add('first', ['bea']);
+    world.clock.advanceMinutes(1);
+    world.add('one', ['ana']);
+    world.store.remove('customers/ana');
+    world.run(NOTHING, () => block(world));
+    expect(world.person('ana')).toMatchObject(SKIPPED);
+    world.expectErased('ana');
+    expect(world.sent).not.toContain('ana');
+  });
+
+  it('keeps her waiting when nobody can read whether she was deleted', () => {
+    const world = new World().add('one', ['ana']);
+    const isAsked = ({ paths }: DatabaseStep) => paths[1] === 'erasures/codeana';
+    const refuse = once(isAsked, 'before', () => {
+      throw new JobError('damaged-record');
+    });
+    const request = once(
+      ({ kind, paths }) => kind === 'find' && paths[0] === 'campaigns/one/recipients',
+      'after',
+      () => world.store.put('unsubscribes/codeana', { at: world.clock.now(), applied: false }),
+    );
+    const watch: WatchSteps = (step, moment) => {
+      request(step, moment);
+      refuse(step, moment);
+    };
+    expect(() => world.run(watch)).toThrow(expect.objectContaining({ problem: 'damaged-record' }));
+    expect(world.sent).toEqual([]);
+    expect(world.person('ana')).toMatchObject({ status: 'waiting' });
+    world.run();
+    expect(world.person('ana')).toMatchObject({ status: 'skipped', reason: 'unsubscribed' });
+  });
+
   const expectDoneWithoutTest = (world: World) => {
     world.finish();
     world.expectErased('ana');

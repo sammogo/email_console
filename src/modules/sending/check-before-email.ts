@@ -45,19 +45,31 @@ export function checkBeforeEmail(
     cleanAddress(email),
     entry && readEntry(entry.data),
   );
+  const isGone = isGoneWith(linkCode, customer);
+  // This second call is rare, and nothing that it finds can allow the email. It comes before the
+  // other reasons, because only this one also erases her name and address.
+  if (isGone && database.read([`${ERASURES}/${linkCode}`])[0]) return blocked('customer-deleted');
   // Her request counts from the moment it exists, also when it is not applied yet.
   if (request || reasons.includes('unsubscribed')) return blocked('unsubscribed');
   if (reasons.includes('bounced')) return blocked('bounced');
-  const currentCode = customer?.data['linkCode'];
-  if (customer && typeof currentCode !== 'string') throw new JobError('damaged-record');
-  // With another code, somebody was added again with the same address.
-  if (currentCode !== linkCode) {
-    // This second call is rare, and nothing that it finds can allow the email.
-    const [erasure] = database.read([`${ERASURES}/${linkCode}`]);
-    return blocked(erasure ? 'customer-deleted' : 'customer-gone');
-  }
-  if (!mayReceive) throw new JobError('damaged-record');
+  if (isGone) return blocked('customer-gone');
+  // The entry on the list or the customer is damaged.
+  if (!mayReceive || customer?.data['linkCode'] !== linkCode) throw new JobError('damaged-record');
   return { status: 'may-receive' };
+}
+
+/** Whether the owner deleted her, for somebody who gets no email anyway. */
+export function isDeleted(database: JobDatabase, path: string, linkCode: string): boolean {
+  const id = path.slice(path.lastIndexOf('/') + 1);
+  const [customer, erasure] = database.read([`customers/${id}`, `${ERASURES}/${linkCode}`]);
+  return erasure !== undefined && isGoneWith(linkCode, customer);
+}
+
+/** With another code, somebody was added again with the same address. A damaged one says nothing. */
+function isGoneWith(linkCode: string, customer: StoredRecord | undefined): boolean {
+  if (!customer) return true;
+  const current = customer.data['linkCode'];
+  return typeof current === 'string' && current !== linkCode;
 }
 
 const blocked = (reason: SkippedReason): EmailCheck => ({ status: 'blocked', reason });

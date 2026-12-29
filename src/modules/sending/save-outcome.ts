@@ -28,6 +28,11 @@ export const SAVE_TRIES = 10;
  * campaign is finished exactly when nobody is "waiting" or "sending", also when two runs end at the
  * same moment. The one exception is a cancelled campaign, which stays cancelled.
  *
+ * What Gmail did with an email is saved whatever the owner does with the campaign. But an outcome for
+ * somebody who is still waiting is only right while the campaign has one of the statuses in `onlyIn`.
+ * In any other, nothing is saved. The campaign is saved in the same step and only when it is as it
+ * was read, so a status that is out of date never counts.
+ *
  * Returns true when this call certainly saved it. After false, only the record itself can tell.
  */
 export function saveOutcome(
@@ -35,11 +40,13 @@ export function saveOutcome(
   campaign: CountedCampaign,
   recipient: HeldRecord,
   outcome: Outcome,
+  onlyIn?: readonly unknown[],
 ): boolean {
   let problem: unknown;
   for (let tries = 0; tries < SAVE_TRIES; tries++) {
     try {
       if (tries > 0 && !isUnchanged(database, campaign, recipient)) return false;
+      if (onlyIn && !onlyIn.includes(campaign.status)) return false;
       const counts = countWith(campaign.counts, outcome);
       const result = database.save(changesFor(campaign, recipient, outcome, counts));
       if (result.status === 'saved') {
