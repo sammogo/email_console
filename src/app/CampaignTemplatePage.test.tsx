@@ -340,6 +340,7 @@ describe('EC-047: opening the address', () => {
       template: { ...hello, updatedAt: services.clock.now() },
       details: { name: 'Example Shop', address: '', email: '', phone: '' },
       counts: newCounts(2),
+      pictureCount: 0,
       confirmedBy: OWNER,
     });
     open(hash, services);

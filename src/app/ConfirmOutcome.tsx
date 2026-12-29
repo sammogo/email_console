@@ -22,6 +22,7 @@ const ELSEWHERE: Record<Campaign['status'], string> = {
   preparing:
     'This campaign is already being prepared, perhaps on another device. If that stopped, it becomes a draft again after 5 minutes, or tomorrow if today’s free limit is used up.',
   running: 'This campaign was already confirmed, perhaps on another device. It is sent only once.',
+  finished: 'This campaign was already confirmed and sent, perhaps from another device.',
 };
 
 export function ConfirmOutcome({ result, id }: { result: NotConfirmed; id: string }) {

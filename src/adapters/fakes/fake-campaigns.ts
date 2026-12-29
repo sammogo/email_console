@@ -60,9 +60,18 @@ export class FakeCampaigns implements CampaignStore, DraftStore, AttemptStore {
     return saved.sort((a, b) => a.id.localeCompare(b.id));
   }
 
+  /** Does what the cloud job does with the last result of a confirmed campaign. */
+  endSending(id: string, counts: CampaignCounts): void {
+    const saved = this.#campaigns.get(id)!;
+    saved.status = 'finished';
+    saved.frozen!.counts = counts;
+  }
+
   runningCounts(): Promise<CampaignCounts[]> {
     return this.#step(() => {
-      const own = [...this.#campaigns.values()].flatMap(({ frozen }) => frozen?.counts ?? []);
+      const own = [...this.#campaigns.values()].flatMap(({ status, frozen }) =>
+        frozen && status === 'running' ? frozen.counts : [],
+      );
       const all = [...this.running, ...own];
       this.reads += all.length;
       return all;
@@ -226,10 +235,10 @@ export class FakeCampaigns implements CampaignStore, DraftStore, AttemptStore {
 
 function toCampaign({ draft, status, attemptId, frozen }: Saved): Campaign {
   const shared = { id: draft.id, name: draft.name, createdAt: draft.createdAt };
-  if (frozen) {
+  if (frozen && (status === 'running' || status === 'finished')) {
     const { counts, template, confirmedBy, confirmedAt } = frozen;
     const { subject } = template;
-    return { ...shared, status: 'running', attemptId, counts, subject, confirmedBy, confirmedAt };
+    return { ...shared, status, attemptId, counts, subject, confirmedBy, confirmedAt };
   }
   return status === 'preparing' ? { ...shared, status, attemptId } : { ...shared, status: 'draft' };
 }

@@ -11,6 +11,7 @@ const parts: EmailParts = {
     buttonUrl: 'https://example.com/spring?a=1&b=2',
     fallbacks: { firstName: 'there', lastName: '', fullName: 'friend' },
   },
+  pictures: [],
   customer: { email: 'ana@example.com', firstName: 'Ana', lastName: 'Lopez', linkCode: 'abc' },
   details: {
     name: 'Example Shop',
@@ -63,7 +64,7 @@ interface Changes {
   pictures?: EmailParts['pictures'];
 }
 const change = ({ template, customer, details, siteAddress, pictures }: Changes): EmailParts => ({
-  pictures,
+  pictures: pictures ?? parts.pictures,
   template: { ...parts.template, ...template },
   customer: { ...parts.customer, ...customer },
   details: { ...parts.details, ...details },
@@ -594,7 +595,6 @@ describe('EC-041: pictures', () => {
 
   it('AC-5: adds nothing without pictures', () => {
     // The tests of EC-017 compare the whole result without pictures.
-    expect(buildEmail({ ...parts, pictures: [] })).toStrictEqual(buildEmail(parts));
     expect(Object.keys(built())).toEqual(['to', 'senderName', 'subject', 'html', 'text']);
   });
 

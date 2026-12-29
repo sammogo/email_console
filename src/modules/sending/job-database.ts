@@ -40,9 +40,15 @@ export type SaveResult =
  * whether it was saved. With every other error, nothing was saved.
  */
 export interface JobDatabase {
-  /** In no special order, because sorting would need an index. */
+  /**
+   * In no special order, because sorting would need an index. A record with a value of an unknown
+   * kind comes without any data, so that it cannot hide the others.
+   */
   find(query: RecordQuery): StoredRecord[];
-  /** Reads records in one call, in this order. Undefined means that there is certainly none. */
+  /**
+   * Reads records in one call, in this order. Undefined means that there is certainly none. Fails
+   * when one of them has a value of an unknown kind.
+   */
   read(paths: string[]): (StoredRecord | undefined)[];
   /** Saves all changes in one step, or none of them. */
   save(changes: RecordChange[]): SaveResult;

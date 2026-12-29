@@ -40,8 +40,7 @@ const TEXTS = { subject: '[Subject]', text: '[Text]' };
 export function previewEmail(parts: EmailParts): PreviewedEmail {
   const result = buildEmail(parts);
   const problems = result.status === 'refused' ? result.problems : [];
-  const { pictures = [], customer } = parts;
-  const start = { ...parts, pictures, customer: { ...customer, linkCode: NO_CODE } };
+  const start = { ...parts, customer: { ...parts.customer, linkCode: NO_CODE } };
   // repair() removes every problem, so this is never refused.
   const { email } = buildEmail(problems.reduce(repair, start)) as Extract<
     BuildEmailResult,
@@ -50,7 +49,7 @@ export function previewEmail(parts: EmailParts): PreviewedEmail {
   return { email: { ...email, html: withoutAddresses(email.html) }, problems };
 }
 
-function repair(parts: Required<EmailParts>, problem: EmailProblem): Required<EmailParts> {
+function repair(parts: EmailParts, problem: EmailProblem): EmailParts {
   const { template, customer, details } = parts;
   switch (problem.kind) {
     case 'incomplete-details':

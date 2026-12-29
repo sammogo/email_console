@@ -4,6 +4,7 @@ import { DailyLimitError, TemporarySendError } from '../../modules/sending/email
 import { FakeCampaigns } from './fake-campaigns.ts';
 import { FakeClock } from './fake-clock.ts';
 import { FakeGmail } from './fake-gmail.ts';
+import { FakeJobDatabase } from './fake-job-database.ts';
 
 const email = {
   to: 'ana@example.com',
@@ -37,6 +38,70 @@ describe('FakeCampaigns', () => {
       campaigns.changeRecipients('one', 'a', { save: [], remove: ids });
     await expect(change(remove)).rejects.toThrow();
     expect(await change(remove.slice(1))).toBe(true);
+  });
+});
+
+describe('FakeJobDatabase', () => {
+  const waiting = { collection: 'a/b/c', field: 'status', is: 'waiting', limit: 2 };
+
+  it('EC-027: finds only matching records of one collection, and counts what it reads', () => {
+    const database = new FakeJobDatabase(new FakeClock());
+    expect(database.find(waiting)).toEqual([]);
+    for (const path of ['a/b/c/3', 'a/b/c/2', 'a/b/c/1', 'a/b', 'a/b/c/0/d/1']) {
+      database.put(path, { status: path === 'a/b/c/1' ? 'sent' : 'waiting' });
+    }
+    expect(database.find(waiting).map(({ path }) => path)).toEqual(['a/b/c/2', 'a/b/c/3']);
+    expect(database.find({ ...waiting, limit: 1 })).toHaveLength(1);
+    expect(database.read(['a/b/c/9', 'a/b'])).toMatchObject([undefined, { path: 'a/b' }]);
+    expect(database.reads).toBe(1 + 2 + 1 + 2);
+    expect(database.list('a/b/c')).toEqual([
+      { status: 'sent' },
+      { status: 'waiting' },
+      { status: 'waiting' },
+    ]);
+  });
+
+  it('EC-027: saves all changes or none, and only with the right times', () => {
+    const database = new FakeJobDatabase(new FakeClock());
+    const one = { path: 'a/1', updateTime: undefined, data: { x: 1, y: 1 } };
+    const first = database.save([one]);
+    const [saved] = database.read(['a/1']);
+    expect(first).toEqual({ status: 'saved', updateTimes: [saved!.updateTime] });
+    expect(database.save([{ ...one, path: 'a/2' }, one])).toEqual({ status: 'changed' });
+    expect(database.data('a/2')).toBeUndefined();
+    // The time is new, although the clock did not move.
+    const change = { ...saved!, data: { y: 2 } };
+    expect(database.save([change]).status).toBe('saved');
+    expect(database.save([change])).toEqual({ status: 'changed' });
+    expect(database.data('a/1')).toEqual({ x: 1, y: 2 });
+    expect(database.writes).toBe(2);
+  });
+
+  it('EC-027: can fail before a step, and lose its answer', () => {
+    const database = new FakeJobDatabase(new FakeClock());
+    const steps: unknown[] = [];
+    let failAt = 'before';
+    const run = database.connect(({ kind, paths }, moment) => {
+      steps.push([kind, paths, moment]);
+      if (kind === 'save' && moment === failAt) throw new Error('Stopped');
+    });
+    const save = () => run.save([{ path: 'a/1', updateTime: undefined, data: { x: 1 } }]);
+    expect(save).toThrow('Stopped');
+    expect(database.data('a/1')).toBeUndefined();
+    failAt = 'after';
+    expect(save).toThrow('Stopped');
+    expect(database.data('a/1')).toEqual({ x: 1 });
+    run.read(['a/1']);
+    run.find({ ...waiting, collection: 'a' });
+    expect(steps).toEqual([
+      ['save', ['a/1'], 'before'],
+      ['save', ['a/1'], 'before'],
+      ['save', ['a/1'], 'after'],
+      ['read', ['a/1'], 'before'],
+      ['read', ['a/1'], 'after'],
+      ['find', ['a'], 'before'],
+      ['find', ['a'], 'after'],
+    ]);
   });
 });
 

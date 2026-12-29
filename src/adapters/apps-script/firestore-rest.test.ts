@@ -109,6 +109,27 @@ describe('find', () => {
     expect(database.find(waiting)).toEqual([]);
   });
 
+  it('EC-027: gives a record with an unknown kind of value without data, and all others', () => {
+    const { apps, database } = setUp();
+    const strange = { ...ana.fields, picture: { bytesValue: 'AQID' } };
+    apps.answer([
+      { document: { ...ana, name: `${ROOT}/campaigns/one/recipients/a`, fields: strange } },
+      { document: ana },
+    ]);
+    expect(database.find(waiting)).toEqual([
+      { path: 'campaigns/one/recipients/a', updateTime: TIME, data: {} },
+      ANA,
+    ]);
+  });
+
+  it('EC-027: still fails when it cannot tell which record it is', () => {
+    const { apps, database } = setUp();
+    apps.answer([{ document: { ...ana, updateTime: undefined } }, { document: ana }]);
+    expect(() => database.find(waiting)).toThrow(
+      expect.objectContaining({ problem: 'damaged-answer' }),
+    );
+  });
+
   it('EC-026: cannot leave the project with a strange ID', () => {
     const { apps, database } = setUp();
     database.find({ ...waiting, collection: 'campaigns/a?b/recipients' });

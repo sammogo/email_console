@@ -218,6 +218,7 @@ it('EC-024 AC-5: finishes only the current attempt', async () => {
     template: { ...EMPTY_TEMPLATE, updatedAt: created.createdAt },
     details: { name: 'Example Shop', address: '', email: '', phone: '' },
     counts: { total: 1, sent: 0, failed: 0, uncertain: 0, skipped: 0 },
+    pictureCount: 0,
     confirmedBy: 'owner@example.com',
   };
   const finish = (attemptId = 'mine') => store.finishAttempt('one', attemptId, frozen);
@@ -321,6 +322,13 @@ it('EC-024 AC-1: lists all campaigns, also a damaged one', async () => {
     },
   ]);
   expect(getDocsFromServer).toHaveBeenCalledExactlyOnceWith(
-    'campaigns where status in draft,preparing,running',
+    'campaigns where status in draft,preparing,running,finished',
   );
+});
+
+it('EC-027: gets a finished campaign with its counts', async () => {
+  const counts = { total: 3, sent: 1, failed: 1, uncertain: 1, skipped: 0 };
+  const data = () => ({ status: 'finished', counts });
+  vi.mocked(getDocFromServer).mockResolvedValue({ id: 'one', data } as never);
+  expect(await store.getCampaign('one')).toMatchObject({ id: 'one', status: 'finished', counts });
 });

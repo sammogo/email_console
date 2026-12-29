@@ -21,9 +21,10 @@ export interface EmailParts {
   template: Omit<TemplateContent, 'name'>;
   /**
    * All pictures of the template in their order, with `undefined` for one that could not be read.
-   * Leave this out only when the template has none, because nothing else notices that they are gone.
+   * Give an empty list only when the template has none, because nothing else notices that they are
+   * gone.
    */
-  pictures?: readonly (TemplatePicture | undefined)[];
+  pictures: readonly (TemplatePicture | undefined)[];
   customer: Pick<Customer, 'email' | 'firstName' | 'lastName' | 'linkCode' | 'neutralGreeting'>;
   details: BusinessDetails;
   /** Where the unsubscribe page is, such as "https://shop.example.com". */
@@ -76,7 +77,7 @@ const WEB_ADDRESS = new RegExp(
  */
 export function buildEmail({
   template,
-  pictures = [],
+  pictures,
   customer,
   details,
   siteAddress,

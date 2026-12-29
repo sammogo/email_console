@@ -15,6 +15,11 @@ const MESSAGES = {
   'damaged-answer': 'The answer of Firestore could not be understood.',
   'maybe-saved': 'The answer to a save was lost. The change may be saved or not.',
   'no-email-count': 'Gmail did not tell how many emails are left today.',
+  'result-not-saved':
+    'A result could not be saved, because the campaign changed all the time. A later run continues.',
+  'damaged-campaign': 'A running campaign is damaged, so nothing is sent for it.',
+  'campaign-with-pictures':
+    'A campaign has pictures, which this job cannot send yet. Its emails keep waiting.',
 } as const;
 
 export type JobProblem = keyof typeof MESSAGES;

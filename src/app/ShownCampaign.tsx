@@ -1,8 +1,9 @@
 /** Shows a campaign that is no longer a draft. She can look at it, but not change it. */
-import type {
-  Campaign,
-  ConfirmedCampaign,
-  LockedCampaign,
+import {
+  isConfirmed,
+  type Campaign,
+  type ConfirmedCampaign,
+  type LockedCampaign,
 } from '../modules/campaigns/campaigns.ts';
 import { remaining } from '../modules/campaigns/counts.ts';
 import { campaignName } from '../modules/campaigns/drafts.ts';
@@ -13,10 +14,14 @@ export const STATUS_NAMES: Record<Campaign['status'], string> = {
   draft: 'Draft',
   preparing: 'Being prepared',
   running: 'Sending',
+  finished: 'Finished',
 };
 
-export const waitingText = ({ counts }: Pick<ConfirmedCampaign, 'counts'>): string =>
-  `${remaining(counts).toLocaleString('en-US')} waiting`;
+/** Such as "3 waiting", or "2 sent" when nobody is waiting any more. */
+export const progressText = ({ status, counts }: ConfirmedCampaign): string =>
+  status === 'finished'
+    ? `${counts.sent.toLocaleString('en-US')} sent`
+    : `${remaining(counts).toLocaleString('en-US')} waiting`;
 
 interface Props {
   /** Missing when there is no such campaign. */
@@ -41,11 +46,7 @@ export function ShownCampaign({ campaign, onCheck }: Props) {
   return (
     <>
       <h2>{campaignName(campaign)}</h2>
-      {campaign.status === 'running' ? (
-        <Confirmed campaign={campaign} />
-      ) : (
-        <Preparing onCheck={onCheck} />
-      )}
+      {isConfirmed(campaign) ? <Confirmed campaign={campaign} /> : <Preparing onCheck={onCheck} />}
       <p>
         <a href={LIST}>Back to Campaigns</a>
       </p>
@@ -59,10 +60,10 @@ function Confirmed({ campaign }: { campaign: ConfirmedCampaign }) {
     <>
       <dl aria-label="Campaign">
         <dt>Status</dt>
-        <dd>{STATUS_NAMES.running}</dd>
+        <dd>{STATUS_NAMES[campaign.status]}</dd>
         <dt>Emails</dt>
         <dd>
-          {waitingText(campaign)} of {counts.total.toLocaleString('en-US')}
+          {progressText(campaign)} of {counts.total.toLocaleString('en-US')}
         </dd>
         <dt>Subject</dt>
         <dd>{subject}</dd>

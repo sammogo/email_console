@@ -851,7 +851,7 @@
     ]
   },
   "EC-027": {
-    "status": "in_progress",
+    "status": "qa",
     "failures": 0,
     "ticketHash": "935402267c30ea2b230f21da46a01ebeda5492704d9b04ef600f736ca9fa2cb6",
     "history": [
@@ -864,6 +864,11 @@
         "at": "2026-12-29T11:10:01.665Z",
         "status": "in_progress",
         "note": "Work started."
+      },
+      {
+        "at": "2026-12-29T11:27:48.169Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code 2d0bc8445a5f."
       }
     ]
   },
