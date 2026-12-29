@@ -10,7 +10,8 @@ interface AnyCampaign {
 
 /** A campaign that was confirmed. Nobody can change its email or recipients any more. */
 export interface ConfirmedCampaign extends AnyCampaign {
-  status: 'running';
+  /** The cloud job finishes it, together with the result of the last email. */
+  status: 'running' | 'finished';
   /** The attempt that saved it. */
   attemptId: string;
   counts: CampaignCounts;
@@ -25,6 +26,10 @@ export type Campaign =
   /** Its recipients are being saved. The cloud job does not look at it yet. */
   | (AnyCampaign & { status: 'preparing'; attemptId: string })
   | ConfirmedCampaign;
+
+/** Whether the cloud job may send it or has already sent it. */
+export const isConfirmed = (campaign: Campaign): campaign is ConfirmedCampaign =>
+  campaign.status === 'running' || campaign.status === 'finished';
 
 /** She can look at it, but not change it. */
 export type LockedCampaign = Exclude<Campaign, { status: 'draft' }>;

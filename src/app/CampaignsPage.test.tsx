@@ -69,6 +69,7 @@ it('EC-024 AC-1, AC-3: shows the status and the waiting emails, and deletes only
     template: { ...EMPTY_TEMPLATE, updatedAt: clock.now() },
     details: { name: '', address: '', email: '', phone: '' },
     counts: { total: 1400, sent: 0, failed: 0, uncertain: 0, skipped: 0 },
+    pictureCount: 0,
     confirmedBy: 'owner@example.com',
   });
   const { unmount } = render(<CampaignsPage services={services} />);
@@ -87,6 +88,25 @@ it('EC-024 AC-1, AC-3: shows the status and the waiting emails, and deletes only
   await screen.findByRole('list', { name: 'Campaigns' });
   expect(rows()[1]).toEqual(['SummerDraft', '#/campaigns/Summer']);
   expect(buttons()).toEqual(['Delete Summer', 'Delete Spring']);
+});
+
+it('EC-027: lists a finished campaign, which cannot be deleted', async () => {
+  const services = await setUp('Spring');
+  const { campaigns, clock } = services;
+  const counts = { total: 1400, sent: 1398, failed: 1, uncertain: 1, skipped: 0 };
+  await campaigns.startAttempt('Spring', 'a', () => true);
+  await campaigns.finishAttempt('Spring', 'a', {
+    template: { ...EMPTY_TEMPLATE, updatedAt: clock.now() },
+    details: { name: '', address: '', email: '', phone: '' },
+    counts,
+    pictureCount: 0,
+    confirmedBy: 'owner@example.com',
+  });
+  campaigns.endSending('Spring', counts);
+  render(<CampaignsPage services={services} />);
+  await screen.findByRole('list', { name: 'Campaigns' });
+  expect(rows()).toEqual([['SpringFinished1,398 sent', '#/campaigns/Spring']]);
+  expect(screen.queryByRole('button')).toBeNull();
 });
 
 it('EC-021 AC-6: deletes only the chosen draft, after confirming', async () => {

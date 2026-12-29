@@ -32,6 +32,7 @@ describe('connectJob', () => {
     expect(siteAddress).toBe(typed.trim().toLowerCase());
     const result = buildEmail({
       template: { ...EMPTY_TEMPLATE, subject: 'Hello', text: 'Hi' },
+      pictures: [],
       customer: { email: 'ana@example.com', firstName: 'Ana', lastName: '', linkCode: 'code1' },
       details: { name: 'Shop', address: '1 Main Street', email: 'shop@example.com', phone: '' },
       siteAddress,

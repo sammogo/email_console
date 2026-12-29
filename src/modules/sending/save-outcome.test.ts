@@ -1,0 +1,167 @@
+import { describe, expect, it } from 'vitest';
+import { FakeClock } from '../../adapters/fakes/fake-clock.ts';
+import { FakeJobDatabase, type WatchSteps } from '../../adapters/fakes/fake-job-database.ts';
+import { newCounts } from '../campaigns/counts.ts';
+import { JobError } from './job-problem.ts';
+import { SAVE_TRIES, saveOutcome, type Outcome } from './save-outcome.ts';
+
+const ONE = 'campaigns/one';
+const ANA = 'campaigns/one/recipients/ana';
+
+const setUp = (total = 3) => {
+  const store = new FakeJobDatabase(new FakeClock());
+  store.put(ONE, { name: 'Spring', status: 'running', counts: newCounts(total) });
+  store.put(ANA, { status: 'sending', attempts: 1 });
+  const [one, ana] = store.read([ONE, ANA]);
+  const campaign = { path: ONE, updateTime: one!.updateTime, counts: newCounts(total) };
+  let saves = 0;
+  /** `watch` can change something or fail around each save, and gets the number of the save. */
+  const save = (
+    outcome: Outcome,
+    watch: (save: number, moment: 'before' | 'after') => void = () => {},
+  ) => {
+    const steps: WatchSteps = ({ kind }, moment) => {
+      if (kind !== 'save') return;
+      if (moment === 'before') saves += 1;
+      watch(saves, moment);
+    };
+    saveOutcome(store.connect(steps), campaign, ana!, outcome);
+  };
+  return { store, campaign, save, saves: () => saves };
+};
+const counted = (change: object, total = 3) => ({ ...newCounts(total), ...change });
+/** Another run saves one of its own results. */
+const countElsewhere = (store: FakeJobDatabase) => {
+  const { counts, ...others } = store.data(ONE) as { counts: ReturnType<typeof newCounts> };
+  store.put(ONE, { ...others, counts: { ...counts, sent: counts.sent + 1 } });
+};
+
+describe('EC-027: saving a result', () => {
+  it.each(['sent', 'failed', 'uncertain', 'skipped'] as const)(
+    'AC-7: saves "%s" and the counts in one step',
+    (status) => {
+      const { store, campaign, save } = setUp();
+      save({ status });
+      expect(store.writes).toBe(2);
+      expect(store.data(ANA)).toEqual({ status, attempts: 1 });
+      expect(store.data(ONE)).toEqual({
+        name: 'Spring',
+        status: 'running',
+        counts: counted({ [status]: 1 }),
+      });
+      // The next result can be saved without reading again.
+      expect(campaign).toEqual({
+        path: ONE,
+        updateTime: store.read([ONE])[0]!.updateTime,
+        counts: counted({ [status]: 1 }),
+      });
+    },
+  );
+
+  it('AC-1: finishes the campaign together with the last result', () => {
+    const { store, save } = setUp(1);
+    save({ status: 'sent' });
+    expect(store.data(ONE)).toMatchObject({ status: 'finished', counts: counted({ sent: 1 }, 1) });
+  });
+
+  it('changes only the recipient when she gets another turn', () => {
+    const { store, campaign, save } = setUp(1);
+    const { updateTime } = campaign;
+    save({ status: 'waiting', attempts: 0 });
+    expect(store.data(ANA)).toEqual({ status: 'waiting', attempts: 0 });
+    expect(store.writes).toBe(1);
+    expect(campaign).toEqual({ path: ONE, updateTime, counts: newCounts(1) });
+    expect(store.data(ONE)).toMatchObject({ status: 'running', counts: newCounts(1) });
+  });
+
+  it('AC-7: counts correctly when another run changes the counts again and again', () => {
+    const { store, campaign, save, saves } = setUp(20);
+    save({ status: 'failed' }, (_save, moment) => {
+      if (moment === 'before' && saves() < SAVE_TRIES) countElsewhere(store);
+    });
+    expect(saves()).toBe(10);
+    expect(store.data(ANA)!.status).toBe('failed');
+    expect(store.data(ONE)!.counts).toEqual(counted({ sent: 9, failed: 1 }, 20));
+    expect(campaign.counts).toEqual(counted({ sent: 9, failed: 1 }, 20));
+  });
+
+  it('AC-7: finishes the campaign when the other run saved its last result first', () => {
+    const { store, save } = setUp(2);
+    save({ status: 'sent' }, (number, moment) => {
+      if (number === 1 && moment === 'before') countElsewhere(store);
+    });
+    expect(store.data(ONE)).toMatchObject({ status: 'finished', counts: counted({ sent: 2 }, 2) });
+  });
+
+  it('gives up after 10 tries, and leaves everything as it is', () => {
+    const { store, save, saves } = setUp(50);
+    expect(() =>
+      save({ status: 'sent' }, (_save, moment) => {
+        if (moment === 'before') countElsewhere(store);
+      }),
+    ).toThrow(expect.objectContaining({ problem: 'result-not-saved' }));
+    expect(saves()).toBe(10);
+    expect(store.data(ANA)).toEqual({ status: 'sending', attempts: 1 });
+    expect(store.data(ONE)!.counts).toEqual(counted({ sent: 10 }, 50));
+  });
+
+  it.each(['before', 'after'] as const)(
+    'AC-7: counts once when the answer is lost (%s saving)',
+    (when) => {
+      const { store, campaign, save, saves } = setUp();
+      save({ status: 'sent' }, (number, moment) => {
+        if (number === 1 && moment === when) throw new JobError('maybe-saved');
+      });
+      expect(saves()).toBe(when === 'after' ? 1 : 2);
+      expect(store.data(ANA)!.status).toBe('sent');
+      expect(store.data(ONE)!.counts).toEqual(counted({ sent: 1 }));
+      expect(campaign.counts).toEqual(counted({ sent: 1 }));
+      expect(campaign.updateTime).toBe(store.read([ONE])[0]!.updateTime);
+    },
+  );
+
+  it('reports the last problem when nothing helps', () => {
+    const { store, save, saves } = setUp();
+    expect(() =>
+      save({ status: 'sent' }, () => {
+        throw new JobError('free-limit');
+      }),
+    ).toThrow(expect.objectContaining({ problem: 'free-limit' }));
+    expect(saves()).toBe(10);
+    expect(store.writes).toBe(0);
+  });
+
+  it('changes nothing when another run decided about her meanwhile', () => {
+    const { store, campaign, save } = setUp();
+    save({ status: 'sent' }, (number, moment) => {
+      if (number > 1 || moment === 'after') return;
+      store.put(ANA, { status: 'uncertain', attempts: 1 });
+      store.put(ONE, { ...store.data(ONE), counts: counted({ uncertain: 1 }) });
+    });
+    expect(store.data(ANA)!.status).toBe('uncertain');
+    expect(store.data(ONE)!.counts).toEqual(counted({ uncertain: 1 }));
+    // It goes on with the current counts.
+    expect(campaign.counts).toEqual(counted({ uncertain: 1 }));
+  });
+
+  it('saves nothing for a recipient who does not exist', () => {
+    const { store, campaign } = setUp();
+    const gone = { path: 'campaigns/one/recipients/bea', updateTime: 'before' };
+    saveOutcome(store, campaign, gone, { status: 'sent' });
+    expect(store.writes).toBe(0);
+  });
+
+  it.each([
+    ['is gone', 'campaigns/two', undefined],
+    ['has damaged counts', ONE, { counts: { total: 3 } }],
+  ])('fails when the campaign %s', (_name, path, data) => {
+    const { store } = setUp();
+    if (data) store.put(ONE, data);
+    const campaign = { path, updateTime: 'before', counts: newCounts(3) };
+    const [ana] = store.read([ANA]);
+    expect(() => saveOutcome(store, campaign, ana!, { status: 'sent' })).toThrow(
+      expect.objectContaining({ problem: 'damaged-campaign' }),
+    );
+    expect(store.data(ANA)!.status).toBe('sending');
+  });
+});

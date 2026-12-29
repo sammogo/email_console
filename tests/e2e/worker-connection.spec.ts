@@ -1,7 +1,9 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync, rmSync } from 'node:fs';
 import { loadWorker } from '../../harness/lib/worker-simulator.ts';
+import { FirestoreRest } from '../../src/adapters/apps-script/firestore-rest.ts';
 import { FakeAppsScript } from '../../src/adapters/fakes/fake-apps-script.ts';
+import type { Fields } from '../../src/modules/sending/job-database.ts';
 import { EMULATOR_TOKEN, fetchFromEmulator } from '../rules/apps-script-emulator.ts';
 import { PROJECT_ID } from '../support/emulators.ts';
 import { expect, test } from './support/test.ts';
@@ -42,6 +44,66 @@ test('EC-026: AC-7 the built job ends without an error and sends nothing when th
   ]);
   expect(apps.emails).toEqual([]);
   expect(apps.isLocked).toBe(false);
+});
+
+test('EC-027: a campaign that the built job sent is shown as finished, and cannot be changed', async ({
+  page,
+}) => {
+  const apps = new FakeAppsScript();
+  apps.token = EMULATOR_TOKEN;
+  apps.properties = { ...apps.properties, PROJECT_ID };
+  apps.UrlFetchApp.fetch = fetchFromEmulator;
+  const { UrlFetchApp, ScriptApp, LockService, PropertiesService, MailApp } = apps;
+  const now = new Date();
+  const person = { firstName: 'Ana', lastName: '', linkCode: 'a'.repeat(32) };
+  const waiting = { ...person, status: 'waiting', attempts: 0 };
+  const campaign = `campaigns/${'d'.repeat(32)}`;
+  const recipients = `${campaign}/recipients`;
+  const create = (path: string, data: Fields) => ({ path, updateTime: undefined, data });
+  const saved = new FirestoreRest(apps, PROJECT_ID).save([
+    create(campaign, {
+      name: 'May sale',
+      status: 'running',
+      createdBy: 'owner@example.com',
+      createdAt: now,
+      confirmedBy: 'owner@example.com',
+      confirmedAt: now,
+      attemptId: 'b'.repeat(32),
+      template: {
+        ...{ name: 'News', subject: 'Hello {{firstName}}', heading: '', text: 'We have news.' },
+        ...{ buttonLabel: '', buttonUrl: '', updatedAt: now },
+        fallbacks: { firstName: 'there', lastName: '', fullName: 'there' },
+      },
+      details: { name: 'Shop', address: '1 Main Street', email: 'shop@example.com', phone: '' },
+      counts: { total: 3, sent: 0, failed: 0, uncertain: 0, skipped: 0 },
+      pictureCount: 0,
+    }),
+    create(`${recipients}/ana`, { ...waiting, email: 'ana@example.com' }),
+    create(`${recipients}/bea`, { ...waiting, email: 'bea@example.com' }),
+    // No email can be built for this address.
+    create(`${recipients}/cleo`, { ...waiting, email: 'cleo' }),
+  ]);
+  expect(saved.status).toBe('saved');
+
+  const services = { UrlFetchApp, ScriptApp, LockService, PropertiesService, MailApp };
+  expect(loadWorker(buildJob(), services).runQueue()).toEqual({ sent: 2 });
+  expect(apps.emails.map(({ to }) => to)).toEqual(['ana@example.com', 'bea@example.com']);
+
+  await page.goto('/#/campaigns');
+  await page.getByLabel('Email address').fill('owner@example.com');
+  await page.getByRole('button', { name: 'Sign in for testing' }).click();
+  const row = page.getByRole('list', { name: 'Campaigns' }).getByRole('listitem');
+  await expect(row).toContainText('Finished');
+  await expect(row).toContainText('2 sent');
+  await expect(row.getByRole('button')).toHaveCount(0);
+  await row.getByRole('link').click();
+  const facts = page.locator('dl[aria-label="Campaign"] dd');
+  await expect(facts.nth(0)).toHaveText('Finished');
+  await expect(facts.nth(1)).toHaveText('2 sent of 3');
+  await expect(facts.nth(2)).toHaveText('Hello {{firstName}}');
+  const main = page.getByRole('main');
+  await expect(main.getByRole('textbox')).toHaveCount(0);
+  await expect(main.getByRole('button')).toHaveCount(0);
 });
 
 test('EC-026: AC-7 the built job contains nothing that Apps Script does not have', () => {

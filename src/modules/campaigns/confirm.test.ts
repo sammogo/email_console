@@ -130,6 +130,8 @@ describe('EC-024 AC-1: confirming', () => {
       template: { ...CONTENT, updatedAt: services.clock.now() },
       details: DETAILS,
       counts: counts(2),
+      // EC-027: the job must not send the email without its picture.
+      pictureCount: 1,
       confirmedBy: 'owner@example.com',
       confirmedAt: services.clock.now(),
     });
@@ -649,6 +651,21 @@ describe('EC-024: failures', () => {
     expect(await lost.campaigns.runningCounts()).toEqual([]);
   });
 
+  it('EC-027: is confirmed when the job already sent everything before the answer came', async () => {
+    const services = await three();
+    const { campaigns } = services;
+    const finish = campaigns.finishAttempt.bind(campaigns);
+    vi.spyOn(campaigns, 'finishAttempt').mockImplementationOnce(async (...values) => {
+      await finish(...values);
+      campaigns.endSending('one', { ...counts(3), sent: 3 });
+      throw campaigns.problem;
+    });
+    expect(await confirm(services, await reviewOf(services))).toEqual({ status: 'confirmed' });
+    expect(await statusOf(services)).toBe('finished');
+    // Nothing is waiting any more.
+    expect(await campaigns.runningCounts()).toEqual([]);
+  });
+
   it('says that the campaign is confirmed when the last step only sees its own success', async () => {
     const services = await three();
     const { campaigns } = services;
@@ -800,6 +817,7 @@ describe('EC-024: opening', () => {
         template: { ...CONTENT, updatedAt: new Date(0) },
         details: DETAILS,
         counts: counts(3),
+        pictureCount: 0,
         confirmedBy: 'owner@example.com',
       });
     };

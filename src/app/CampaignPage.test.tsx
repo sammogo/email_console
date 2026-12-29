@@ -955,6 +955,7 @@ describe('EC-024: when the status changes while a stopped campaign is opened', (
         template: { ...EMPTY_TEMPLATE, subject: 'Hello', updatedAt: services.clock.now() },
         details: { name: 'Example Shop', address: '', email: '', phone: '' },
         counts: newCounts(3),
+        pictureCount: 0,
         confirmedBy: OWNER,
       });
     });

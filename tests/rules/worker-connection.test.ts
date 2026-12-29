@@ -1,11 +1,18 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing';
-import { doc, getDoc, setDoc, Timestamp, type Firestore } from 'firebase/firestore';
+import { Bytes, doc, getDoc, setDoc, Timestamp, type Firestore } from 'firebase/firestore';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { loadWorker } from '../../harness/lib/worker-simulator.ts';
 import { FirestoreRest } from '../../src/adapters/apps-script/firestore-rest.ts';
 import { FakeAppsScript } from '../../src/adapters/fakes/fake-apps-script.ts';
+import { fakeServices } from '../../src/adapters/fakes/fake-services.ts';
+import { FirebaseCampaigns } from '../../src/adapters/firebase-campaigns.ts';
+import type { ConfirmedCampaign } from '../../src/modules/campaigns/campaigns.ts';
+import { confirmCampaign, openReview } from '../../src/modules/campaigns/confirm.ts';
+import { EMPTY_DRAFT } from '../../src/modules/campaigns/drafts.ts';
+import type { TemplatePicture } from '../../src/modules/templates/pictures.ts';
+import { EMPTY_TEMPLATE } from '../../src/modules/templates/templates.ts';
 import { FIRESTORE, PROJECT_ID } from '../support/emulators.ts';
 import { EMULATOR_TOKEN, fetchFromEmulator } from './apps-script-emulator.ts';
 
@@ -196,23 +203,177 @@ describe('EC-026: the cloud job with the local Firestore', () => {
     ]);
   }, 60_000);
 
-  it('runs the built file with an empty queue and with a waiting campaign', async () => {
+  it('EC-027: finds a record with an unknown kind of value without hiding the others', async () => {
+    await put(ANA, { ...ana, picture: Bytes.fromUint8Array(new Uint8Array([1, 2])) });
+    await put('campaigns/one/recipients/bea', ana);
+    const { database } = connect();
+    const query = { collection: 'campaigns/one/recipients', field: 'status', limit: 10 };
+    expect(database.find({ ...query, is: 'waiting' })).toEqual([
+      { path: ANA, updateTime: expect.any(String) as string, data: {} },
+      { path: 'campaigns/one/recipients/bea', updateTime: expect.any(String) as string, data: ana },
+    ]);
+  }, 60_000);
+
+  it('EC-027: gets the same update time from a save and from reading', async () => {
+    await put(ANA, ana);
+    const { database } = connect();
+    for (let times = 0; times < 5; times++) {
+      const [before] = database.read([ANA]);
+      const result = database.save([{ ...before!, data: { attempts: times } }]);
+      const [after] = database.read([ANA]);
+      expect(result).toEqual({ status: 'saved', updateTimes: [after!.updateTime] });
+    }
+  }, 60_000);
+});
+
+describe('EC-027: the built job with a campaign that the panel confirmed', () => {
+  let code = '';
+  beforeAll(() => {
     execFileSync(process.execPath, ['harness/bin/build-worker.ts']);
-    const code = readFileSync('dist/worker/Code.js', 'utf8');
+    code = readFileSync('dist/worker/Code.js', 'utf8');
+  });
+
+  /** One copy of the job, which has its own lock. `later` moves its clock forward. */
+  const copy = () => {
     const { apps, answers } = connect();
+    let later = 0;
+    class MovedDate extends Date {
+      constructor(value?: number | string) {
+        super(value ?? Date.now() + later * 60_000);
+      }
+    }
     const { UrlFetchApp, ScriptApp, LockService, PropertiesService, MailApp } = apps;
     const services = { UrlFetchApp, ScriptApp, LockService, PropertiesService, MailApp };
-    const worker = loadWorker(code, services);
-    expect(worker.runQueue()).toEqual({ sent: 0 });
-    await put('campaigns/one', campaign);
-    await put(ANA, ana);
-    expect(worker.runQueue()).toEqual({ sent: 0 });
-    expect(answers).toEqual([
-      { code: 200, status: undefined },
-      { code: 200, status: undefined },
-    ]);
+    const { runQueue } = loadWorker(code, { ...services, Date: MovedDate });
+    const advanceMinutes = (minutes: number) => {
+      later += minutes;
+    };
+    return { apps, answers, runQueue, advanceMinutes };
+  };
+  const rose: TemplatePicture = {
+    data: new Uint8Array([1]),
+    type: 'image/jpeg',
+    width: 10,
+    height: 10,
+    alt: 'A rose',
+    position: 'above',
+  };
+  /** Confirms a campaign as the panel does. Everything except the campaigns comes from fakes. */
+  const confirm = (names: string[], pictures: TemplatePicture[] = []) =>
+    inPanel(async (database) => {
+      const services = { ...fakeServices(), campaigns: new FirebaseCampaigns(database) };
+      const { business, clock, customers, senders, templates, campaigns } = services;
+      const createdAt = clock.now();
+      await business.save({ name: 'Shop', address: '1 Main Street', email: '', phone: '555-0100' });
+      senders.entries = [{ id: 's', email: 's@example.com', lastRunAt: createdAt, emailsLeft: 9 }];
+      senders.chosen = 's';
+      const content = { ...EMPTY_TEMPLATE, name: 'News', subject: 'News for {{firstName}}' };
+      const text = 'Hi {{firstName}} {{lastName}},\n\nsee https://example.com/élan.';
+      await templates.add({ ...content, text, id: 'spring', updatedAt: createdAt }, pictures);
+      for (const id of names) {
+        const person = { id, email: `${id}@example.com`, firstName: id, lastName: '' };
+        await customers.add({ ...person, linkCode: `code${id}`, createdAt });
+      }
+      const audience = { ...EMPTY_DRAFT.audience, everyone: true };
+      const draft = { id: 'one', name: 'May sale', templateId: 'spring', audience };
+      await campaigns.addDraft({ ...draft, createdBy: 'owner@example.com', createdAt });
+      const { review } = await openReview(services, 'one');
+      expect(await confirmCampaign(services, review!, 'owner@example.com')).toEqual({
+        status: 'confirmed',
+      });
+    });
+  const shown = () =>
+    inPanel((database) => new FirebaseCampaigns(database).getCampaign('one')) as Promise<
+      ConfirmedCampaign | undefined
+    >;
+  const statusOf = async (name: string) =>
+    (await stored(`campaigns/one/recipients/${name}`))!['status'] as unknown;
+
+  it('reads one document when the queue is empty', () => {
+    const { apps, answers, runQueue } = copy();
+    expect(runQueue()).toEqual({ sent: 0 });
+    expect(answers).toEqual([{ code: 200, status: undefined }]);
     expect(apps.emails).toEqual([]);
     expect(apps.isLocked).toBe(false);
-    expect(await stored(ANA)).toEqual(ana);
+  }, 60_000);
+
+  it('AC-1: sends each of 3 recipients one email, and finishes the campaign', async () => {
+    await confirm(['ana', 'bea', 'cleo']);
+    const { apps, runQueue } = copy();
+    expect(runQueue()).toEqual({ sent: 3 });
+    expect(apps.emails.map(({ to, subject }) => [to, subject])).toEqual([
+      ['ana@example.com', 'News for ana'],
+      ['bea@example.com', 'News for bea'],
+      ['cleo@example.com', 'News for cleo'],
+    ]);
+    expect(apps.emails[0]).toMatchObject({
+      name: 'Shop',
+      body: 'Hi ana,\n\nsee https://example.com/élan.\n\nShop\n1 Main Street\n555-0100\nUnsubscribe: https://shop.example.com/unsubscribe#codeana',
+    });
+    expect(await shown()).toMatchObject({
+      status: 'finished',
+      counts: { total: 3, sent: 3, failed: 0, uncertain: 0, skipped: 0 },
+    });
+    expect(await stored('campaigns/one/recipients/ana')).toMatchObject({
+      status: 'sent',
+      attempts: 1,
+      sendingAt: expect.any(Timestamp) as Timestamp,
+    });
+    expect(runQueue()).toEqual({ sent: 0 });
+    expect(apps.emails).toHaveLength(3);
+  }, 60_000);
+
+  it('AC-3: sends no second email after a crash right after Gmail accepted it', async () => {
+    await confirm(['ana', 'bea']);
+    const { apps, runQueue, advanceMinutes } = copy();
+    const fetch = apps.UrlFetchApp.fetch;
+    const send = apps.MailApp.sendEmail;
+    apps.MailApp.sendEmail = (options) => {
+      send(options);
+      apps.UrlFetchApp.fetch = () => {
+        throw new Error('The program is gone.');
+      };
+    };
+    expect(runQueue).toThrow('Firestore did not answer properly. A later run tries again.');
+    expect([await statusOf('ana'), await statusOf('bea')]).toEqual(['sending', 'waiting']);
+
+    apps.UrlFetchApp.fetch = fetch;
+    apps.MailApp.sendEmail = send;
+    expect(runQueue()).toEqual({ sent: 1 });
+    expect(await statusOf('ana')).toBe('sending');
+    expect(await shown()).toMatchObject({ status: 'running' });
+    advanceMinutes(11);
+    expect(runQueue()).toEqual({ sent: 0 });
+    expect(apps.emails.map(({ to }) => to)).toEqual(['ana@example.com', 'bea@example.com']);
+    expect(await statusOf('ana')).toBe('uncertain');
+    expect(await shown()).toMatchObject({
+      status: 'finished',
+      counts: { total: 2, sent: 1, failed: 0, uncertain: 1, skipped: 0 },
+    });
+  }, 60_000);
+
+  it('AC-4: two copies without a shared lock send each email once', async () => {
+    await confirm(['ana', 'bea', 'cleo']);
+    const [first, second] = [copy(), copy()];
+    const send = first.apps.MailApp.sendEmail;
+    let other: unknown;
+    first.apps.MailApp.sendEmail = (options) => {
+      // The second copy does everything else while the first one waits for Gmail.
+      other ??= second.runQueue();
+      send(options);
+    };
+    expect([first.runQueue(), other]).toEqual([{ sent: 1 }, { sent: 2 }]);
+    const all = [...first.apps.emails, ...second.apps.emails].map(({ to }) => to);
+    expect(all).toEqual(['ana@example.com', 'bea@example.com', 'cleo@example.com']);
+    expect(await shown()).toMatchObject({ status: 'finished', counts: { total: 3, sent: 3 } });
+  }, 60_000);
+
+  it('sends nothing of a campaign with pictures', async () => {
+    await confirm(['ana'], [rose]);
+    const { apps, runQueue } = copy();
+    expect(runQueue).toThrow('A campaign has pictures, which this job cannot send yet.');
+    expect(apps.emails).toEqual([]);
+    expect(await statusOf('ana')).toBe('waiting');
+    expect(await shown()).toMatchObject({ status: 'running' });
   }, 60_000);
 });

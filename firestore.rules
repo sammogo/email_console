@@ -130,12 +130,15 @@ service cloud.firestore {
       function finishesAttempt() {
         return resource.data.status == 'preparing'
           && request.resource.data.status == 'running'
-          && changesOnly(['status', 'progressAt', 'template', 'details', 'counts', 'confirmedBy',
-            'confirmedAt'])
+          && changesOnly(['status', 'progressAt', 'template', 'details', 'counts', 'pictureCount',
+            'confirmedBy', 'confirmedAt'])
           && !('progressAt' in request.resource.data)
           && isTemplate(request.resource.data.template)
           && isBusiness(request.resource.data.details)
           && isNewCounts(request.resource.data.counts)
+          && request.resource.data.pictureCount is int
+          && request.resource.data.pictureCount >= 0
+          && request.resource.data.pictureCount <= 3
           && request.resource.data.confirmedBy == ownAddress()
           && request.resource.data.confirmedAt == request.time;
       }

@@ -26,7 +26,7 @@ import type { Template } from '../modules/templates/templates.ts';
 import { setTemplate } from './firebase-templates.ts';
 import { saveTogether } from './firebase-transaction.ts';
 
-const STATUSES: Campaign['status'][] = ['draft', 'preparing', 'running'];
+const STATUSES: Campaign['status'][] = ['draft', 'preparing', 'running', 'finished'];
 
 /**
  * `campaigns/{id}` holds a campaign, with its `status` and, once it is confirmed, its `counts` and

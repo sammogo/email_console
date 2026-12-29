@@ -14,7 +14,13 @@ import type { Customer } from '../contacts/customers.ts';
 import type { RandomBytes } from '../suppression/link-code.ts';
 import type { Template, TemplateWithPictures } from '../templates/templates.ts';
 import type { BusinessDetails } from './business-details.ts';
-import { openDraft, type Campaign, type LockedCampaign, type StatusStore } from './campaigns.ts';
+import {
+  isConfirmed,
+  openDraft,
+  type Campaign,
+  type LockedCampaign,
+  type StatusStore,
+} from './campaigns.ts';
 import { newCounts, type CampaignCounts } from './counts.ts';
 import type { Draft, DraftContent, DraftStore } from './drafts.ts';
 import { checkReview, loadReview, type Review, type ReviewServices } from './review.ts';
@@ -34,6 +40,8 @@ export interface FrozenContent {
   template: Omit<Template, 'id'>;
   details: BusinessDetails;
   counts: CampaignCounts;
+  /** How many pictures belong to the email. The cloud job sends nothing when some are missing. */
+  pictureCount: number;
   /** The approved address in lower-case letters. */
   confirmedBy: string;
 }
@@ -139,13 +147,14 @@ export async function confirmCampaign(
     if (started === 'started' && (await saveList(campaigns, id, attemptId, recipients))) {
       // EC-044 copies the pictures here, as a part of this attempt and before the last step.
       isLastStep = true;
-      const isConfirmed = await campaigns.finishAttempt(id, attemptId, {
+      const isSaved = await campaigns.finishAttempt(id, attemptId, {
         template: withoutId(template),
         details: review.details,
         counts: newCounts(recipients.length),
+        pictureCount: template.pictures.length,
         confirmedBy: confirmedBy.toLowerCase(),
       });
-      if (isConfirmed) return { status: 'confirmed' };
+      if (isSaved) return { status: 'confirmed' };
     }
   } catch (error) {
     failure = { error };
@@ -171,7 +180,8 @@ async function readOutcome(
     return { status: 'uncertain', error: failure ? failure.error : error };
   }
   const isMine = campaign && 'attemptId' in campaign && campaign.attemptId === attemptId;
-  if (isMine && campaign?.status === 'running') return { status: 'confirmed' };
+  // The cloud job can already have finished a small one.
+  if (isMine && isConfirmed(campaign!)) return { status: 'confirmed' };
   if (failure && campaign?.status === 'draft')
     return { status: 'stopped', at: 'draft', ...failure };
   if (failure && isMine) {

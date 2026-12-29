@@ -59,6 +59,7 @@ const frozen = (total = 1): FrozenContent => ({
   template: TEMPLATE,
   details: DETAILS,
   counts: newCounts(total),
+  pictureCount: 0,
   confirmedBy: OWNER,
 });
 /** As the database holds a draft. */
@@ -275,8 +276,8 @@ describe('EC-024 AC-6: every change of the status', () => {
     await put(DRAFT);
     await assertSucceeds(updateDoc(campaign(), start()));
     await assertSucceeds(updateDoc(campaign(), progress()));
-    await assertSucceeds(updateDoc(campaign(), finish()));
-    expect((await stored())!['status']).toBe('running');
+    await assertSucceeds(updateDoc(campaign(), { ...finish(), pictureCount: 3 }));
+    expect(await stored()).toMatchObject({ status: 'running', pictureCount: 3 });
   });
 
   it('allows preparing to draft after 5 minutes only', async () => {
@@ -326,6 +327,24 @@ describe('EC-024 AC-6: every change of the status', () => {
       'a finish with another count',
       preparing(),
       () => ({ ...finish(), counts: { ...newCounts(3), opened: 1 } }),
+    ],
+    [
+      'a finish that does not say whether there are pictures',
+      preparing(),
+      () => ({ ...finish(), pictureCount: deleteField() }),
+    ],
+    ['a finish with too many pictures', preparing(), () => ({ ...finish(), pictureCount: 4 })],
+    ['a finish with fewer than 0 pictures', preparing(), () => ({ ...finish(), pictureCount: -1 })],
+    ['a finish with half a picture', preparing(), () => ({ ...finish(), pictureCount: 0.5 })],
+    ['a finish with a strange status', preparing(), () => ({ ...finish(), status: 'finished' })],
+    ['the pictures of a running campaign', running, () => ({ pictureCount: 1 })],
+    ['draft to finished', DRAFT, () => ({ status: 'finished' })],
+    ['finished to running', { ...running, status: 'finished' }, () => ({ status: 'running' })],
+    ['finished to draft', { ...running, status: 'finished' }, () => ({ status: 'draft' })],
+    [
+      'the counters of a finished campaign',
+      { ...running, status: 'finished' },
+      () => ({ 'counts.sent': 1 }),
     ],
     ['running to draft', running, () => ({ status: 'draft' })],
     [

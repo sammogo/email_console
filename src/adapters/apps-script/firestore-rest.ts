@@ -55,7 +55,7 @@ export class FirestoreRest implements JobDatabase {
     });
     // An entry without a document only tells the time of reading.
     return understand(answer, (entries: { document?: RestDocument }[]) =>
-      entries.flatMap(({ document }) => (document ? [this.#toRecord(document)] : [])),
+      entries.flatMap(({ document }) => (document ? [this.#toFound(document)] : [])),
     );
   }
 
@@ -117,6 +117,16 @@ export class FirestoreRest implements JobDatabase {
 
   #nameOf(path: string): string {
     return `${this.#root}/${path}`;
+  }
+
+  /** Without data when a value in it is of an unknown kind. */
+  #toFound({ fields, ...document }: RestDocument): StoredRecord {
+    const record = this.#toRecord(document);
+    try {
+      return { ...record, data: fromRestFields(fields) };
+    } catch {
+      return record;
+    }
   }
 
   #toRecord({ name, updateTime, fields }: RestDocument): StoredRecord {

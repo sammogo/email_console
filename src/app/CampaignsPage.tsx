@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { loadCampaigns, type Campaign } from '../modules/campaigns/campaigns.ts';
+import { isConfirmed, loadCampaigns, type Campaign } from '../modules/campaigns/campaigns.ts';
 import { deleteDraft, type AttemptStore } from '../modules/campaigns/confirm.ts';
 import { campaignName, type DraftStore } from '../modules/campaigns/drafts.ts';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
 import { EmptyState } from './parts.tsx';
-import { STATUS_NAMES, waitingText } from './ShownCampaign.tsx';
+import { progressText, STATUS_NAMES } from './ShownCampaign.tsx';
 import { useTask } from './use-task.ts';
 import { Waiting } from './Waiting.tsx';
 
@@ -50,7 +50,7 @@ function CampaignList({ store, loaded }: { store: Store; loaded: Campaign[] }) {
               <a href={`#/campaigns/${campaign.id}`}>
                 <div>{campaignName(campaign)}</div>
                 <div>{STATUS_NAMES[campaign.status]}</div>
-                {campaign.status === 'running' && <div>{waitingText(campaign)}</div>}
+                {isConfirmed(campaign) && <div>{progressText(campaign)}</div>}
               </a>
               {campaign.status === 'draft' && (
                 <div className="buttons">

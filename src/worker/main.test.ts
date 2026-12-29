@@ -1,7 +1,9 @@
 import { build } from 'esbuild';
 import { describe, expect, it } from 'vitest';
 import { loadWorker } from '../../harness/lib/worker-simulator.ts';
+import { toRestFields } from '../adapters/apps-script/firestore-values.ts';
 import { FakeAppsScript } from '../adapters/fakes/fake-apps-script.ts';
+import { FakeClock } from '../adapters/fakes/fake-clock.ts';
 import { buildEmail } from '../modules/sending/build-email.ts';
 import { EMPTY_TEMPLATE } from '../modules/templates/templates.ts';
 import manifest from './appsscript.json';
@@ -10,7 +12,7 @@ import { runQueue } from './main.ts';
 const SECRET = 'Ana Example, ana@example.com, made-up-token';
 
 describe('runQueue', () => {
-  it('EC-026, AC-1: looks for running campaigns in the project, and sends nothing yet', () => {
+  it('EC-026, AC-1: looks for running campaigns in the project, and sends nothing without one', () => {
     const apps = new FakeAppsScript();
     expect(runQueue(apps)).toEqual({ sent: 0 });
     expect(apps.requests).toHaveLength(1);
@@ -33,6 +35,43 @@ describe('runQueue', () => {
       },
     });
     expect(apps.emails).toEqual([]);
+    expect(apps.isLocked).toBe(false);
+  });
+
+  it('EC-027, AC-1: sends a waiting email with the settings and the time of the job', () => {
+    const apps = new FakeAppsScript();
+    const clock = new FakeClock();
+    const updateTime = '2026-01-05T08:00:00.123456Z';
+    const root = 'projects/demo-example-shop/databases/(default)/documents/campaigns/one';
+    const campaign = toRestFields({
+      confirmedAt: clock.now(),
+      template: { ...EMPTY_TEMPLATE, subject: 'Hello', text: 'Hi {{firstName}}' },
+      details: { name: 'Shop', address: '1 Main Street', email: 'shop@example.com', phone: '' },
+      counts: { total: 1, sent: 0, failed: 0, uncertain: 0, skipped: 0 },
+      pictureCount: 0,
+    });
+    const names = { firstName: 'Ana', lastName: '' };
+    const ana = { ...names, email: 'ana@example.com', linkCode: 'code1', attempts: 0 };
+    apps.answer([{ document: { name: root, updateTime, fields: campaign } }]);
+    apps.answer([]);
+    const name = `${root}/recipients/ana`;
+    apps.answer([{ document: { name, updateTime, fields: toRestFields(ana) } }]);
+    apps.answer({ writeResults: [{ updateTime }] });
+    apps.answer({ writeResults: [{ updateTime }, { updateTime }] });
+    expect(runQueue(apps, clock)).toEqual({ sent: 1 });
+    expect(apps.emails).toMatchObject([{ to: 'ana@example.com', name: 'Shop', subject: 'Hello' }]);
+    expect(apps.emails[0]!.body).toContain('https://shop.example.com/unsubscribe#code1');
+    expect(apps.requests).toHaveLength(5);
+    const saved = JSON.parse(apps.requests[3]!.options.payload) as { writes: unknown[] };
+    expect(saved.writes).toMatchObject([
+      {
+        update: {
+          name,
+          fields: toRestFields({ status: 'sending', attempts: 1, sendingAt: clock.now() }),
+        },
+        currentDocument: { updateTime },
+      },
+    ]);
     expect(apps.isLocked).toBe(false);
   });
 
@@ -172,6 +211,7 @@ describe('the built job', () => {
         subject: 'Hello, {{firstName}}!',
         text: 'Hi {{firstName}}, see https://shop.example.com/élan(1).',
       },
+      pictures: [],
       customer: { email: 'ana@example.com', firstName: '', lastName: '', linkCode: 'code1' },
       details: { name: 'Shop', address: '1 Main Street', email: 'shop@example.com', phone: '' },
       siteAddress: 'https://shop.example.com',

@@ -12,6 +12,7 @@ const parts: EmailParts = {
     buttonUrl: 'https://example.com/shop',
     fallbacks: { firstName: 'there', lastName: '', fullName: 'there' },
   },
+  pictures: [],
   customer: { email: 'ana@example.com', firstName: 'Ana', lastName: 'Lopez', linkCode: 'secret1' },
   details: {
     name: 'Example Shop',
