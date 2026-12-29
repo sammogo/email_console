@@ -91,9 +91,12 @@ const REQUIRED: TemplatePlace[] = ['name', 'subject', 'text'];
 const WITH_NAMES: TemplatePlace[] = ['subject', 'heading', 'text', 'buttonLabel'];
 
 /** A host with a dot, and nothing that could end the address early inside HTML. */
-const BUTTON_ADDRESS = /^https:\/\/[^\s"'<>{}\\/?#]+\.[^\s"'<>{}\\]+$/;
+const BUTTON_ADDRESS =
+  /^https:\/\/[^\s"'<>{}\\/?#:]+\.[^\s"'<>{}\\/?#:]+(?::\d{1,5})?(?:[/?#][^\s"'<>{}\\]*)?$/;
+/** Also works in Apps Script, which has no `URL`. */
+export const isButtonAddress = (address: string): boolean => BUTTON_ADDRESS.test(address);
 /** Word processors also use a vertical tab and the two Unicode line separators. */
-const LINE_BREAK = /\r\n|[\r\n\v\u2028\u2029]/g;
+export const LINE_BREAK = /\r\n|[\r\n\v\u2028\u2029]/g;
 
 const oneLine = (text: string) => text.replace(LINE_BREAK, ' ').trim();
 
@@ -134,7 +137,7 @@ export function checkTemplate(typed: TemplateContent): TemplateProblem[] {
   const { buttonLabel, buttonUrl } = content;
   if (buttonLabel && !buttonUrl) problems.push({ kind: 'no-button-address' });
   if (buttonUrl && !buttonLabel) problems.push({ kind: 'no-button-label' });
-  if (buttonUrl && !(BUTTON_ADDRESS.test(buttonUrl) && URL.canParse(buttonUrl))) {
+  if (buttonUrl && !(isButtonAddress(buttonUrl) && URL.canParse(buttonUrl))) {
     problems.push({ kind: 'invalid-address' });
   }
   return problems;
