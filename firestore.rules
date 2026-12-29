@@ -46,6 +46,17 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/senders/$(request.resource.data.senderId));
     }
 
+    // How many emails may be sent per day. The cloud job reads it too. The numbers are those of the
+    // app in src/modules/sending/daily-limit.ts.
+    match /settings/sending {
+      allow read: if isApproved();
+      allow create, update: if isApproved()
+        && request.resource.data.keys().hasOnly(['dailyLimit'])
+        && request.resource.data.dailyLimit is int
+        && request.resource.data.dailyLimit >= 1
+        && request.resource.data.dailyLimit <= 400;
+    }
+
     // The panel reads the counts of running campaigns.
     match /campaigns/{id} {
       allow read: if isApproved();

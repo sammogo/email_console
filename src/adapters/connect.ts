@@ -5,6 +5,7 @@ import type { CampaignStore } from '../modules/campaigns/counts.ts';
 import type { AddServices, CustomerStore } from '../modules/contacts/customers.ts';
 import type { ImportStore } from '../modules/contacts/import-customers.ts';
 import type { GroupServices } from '../modules/groups/groups.ts';
+import type { DailyLimitServices } from '../modules/sending/daily-limit.ts';
 import type { SenderServices } from '../modules/sending/sending-account.ts';
 import type { SuppressionServices } from '../modules/suppression/do-not-send.ts';
 import type { TemplateServices } from '../modules/templates/templates.ts';
@@ -14,6 +15,7 @@ import { FirebaseAccess } from './firebase-access.ts';
 import { FirebaseBusiness } from './firebase-business.ts';
 import { FirebaseCampaigns } from './firebase-campaigns.ts';
 import { FirebaseCustomers } from './firebase-customers.ts';
+import { FirebaseDailyLimit } from './firebase-daily-limit.ts';
 import { FirebaseGroups } from './firebase-groups.ts';
 import { FirebaseSenders } from './firebase-senders.ts';
 import { FirebaseSuppressions } from './firebase-suppressions.ts';
@@ -26,6 +28,7 @@ export interface Services
   extends
     AddServices,
     BusinessServices,
+    DailyLimitServices,
     GroupServices,
     SenderServices,
     SuppressionServices,
@@ -52,6 +55,7 @@ export async function connect(): Promise<Services> {
     business: new FirebaseBusiness(connection.firestore),
     campaigns: new FirebaseCampaigns(connection.firestore),
     customers: new FirebaseCustomers(connection.firestore),
+    dailyLimit: new FirebaseDailyLimit(connection.firestore),
     groups: new FirebaseGroups(connection.firestore),
     senders: new FirebaseSenders(connection.firestore),
     suppressions: new FirebaseSuppressions(connection.firestore),

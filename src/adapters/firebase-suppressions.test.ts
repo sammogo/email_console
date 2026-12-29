@@ -1,5 +1,11 @@
 import { FirebaseError } from 'firebase/app';
-import { getDocFromServer, runTransaction, Timestamp, type Firestore } from 'firebase/firestore';
+import {
+  getDocFromServer,
+  getDocsFromServer,
+  runTransaction,
+  Timestamp,
+  type Firestore,
+} from 'firebase/firestore';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Suppression } from '../modules/suppression/do-not-send.ts';
 import { FirebaseSuppressions } from './firebase-suppressions.ts';
@@ -7,8 +13,10 @@ import { FirebaseSuppressions } from './firebase-suppressions.ts';
 // Paths become plain text here. tests/rules/suppressions.test.ts uses a real database.
 vi.mock('firebase/firestore', async (original) => ({
   Timestamp: (await original<typeof import('firebase/firestore')>()).Timestamp,
+  collection: (_database: unknown, name: string) => name,
   doc: (_database: unknown, name: string, id: string) => `${name}/${id}`,
   getDocFromServer: vi.fn(),
+  getDocsFromServer: vi.fn(),
   runTransaction: vi.fn(),
 }));
 
@@ -35,6 +43,28 @@ describe('EC-006 AC-2: reading an entry', () => {
   it('fails when it could not be read, which is not the same as no entry', async () => {
     vi.mocked(getDocFromServer).mockRejectedValue(new Error('No answer.'));
     await expect(store.get('ana-id')).rejects.toThrow('No answer.');
+  });
+});
+
+describe('EC-020: reading the whole list', () => {
+  it('gives every entry by customer ID, also a damaged one', async () => {
+    const docs = [
+      { id: 'ana-id', ...snapshot(saved) },
+      { id: 'mia-id', ...snapshot({}) },
+    ];
+    vi.mocked(getDocsFromServer).mockResolvedValue({ docs } as never);
+    expect(await store.list()).toEqual(
+      new Map<string, unknown>([
+        ['ana-id', unsubscribed],
+        ['mia-id', 'damaged'],
+      ]),
+    );
+    expect(getDocsFromServer).toHaveBeenCalledExactlyOnceWith('suppressions');
+  });
+
+  it('fails when it could not be read, which is not the same as an empty list', async () => {
+    vi.mocked(getDocsFromServer).mockRejectedValue(new Error('No answer.'));
+    await expect(store.list()).rejects.toThrow('No answer.');
   });
 });
 

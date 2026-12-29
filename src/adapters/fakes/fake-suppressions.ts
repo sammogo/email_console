@@ -14,6 +14,12 @@ export class FakeSuppressions implements SuppressionStore {
     return Promise.resolve(this.entries.get(customerId));
   }
 
+  list(): Promise<ReadonlyMap<string, Entry>> {
+    if (this.offline) return Promise.reject(fakeError('unavailable', 'No connection.'));
+    this.reads += this.entries.size;
+    return Promise.resolve(new Map(this.entries));
+  }
+
   async update(customerId: string, change: (entry: Entry) => Entry): Promise<Entry> {
     await this.get(customerId);
     const after = change(this.entries.get(customerId));

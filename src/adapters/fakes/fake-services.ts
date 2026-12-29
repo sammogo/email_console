@@ -5,6 +5,7 @@ import { FakeBusiness } from './fake-business.ts';
 import { FakeCampaigns } from './fake-campaigns.ts';
 import { FakeClock } from './fake-clock.ts';
 import { FakeCustomers } from './fake-customers.ts';
+import { FakeDailyLimit } from './fake-daily-limit.ts';
 import { FakeGroups } from './fake-groups.ts';
 import { FakePictures } from './fake-pictures.ts';
 import { FakeSenders } from './fake-senders.ts';
@@ -21,6 +22,7 @@ export function fakeServices(access = new FakeAccess(['owner@example.com'])) {
     business: new FakeBusiness(),
     campaigns: new FakeCampaigns(),
     customers: new FakeCustomers(suppressions, groups),
+    dailyLimit: new FakeDailyLimit(),
     groups,
     senders: new FakeSenders(),
     suppressions,
