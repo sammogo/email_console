@@ -34,6 +34,8 @@ const RULES = readFileSync('firestore.rules', 'utf8');
 const CLOSED: Record<string, string> = {
   allowedUsers: 'owner@example.com',
   settings: 'business',
+  senders: 'one',
+  campaigns: 'one',
   customers: ID,
   groups: 'one',
   groupNames: 'vip',
