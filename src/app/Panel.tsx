@@ -1,8 +1,10 @@
 import type { Services } from '../adapters/connect.ts';
+import { STARTER_TEMPLATES } from '../modules/templates/starter-templates.ts';
 import { AskBeforeLeaving } from './AskBeforeLeaving.tsx';
 import { CustomerPage } from './CustomerPage.tsx';
 import { CustomersPage } from './CustomersPage.tsx';
 import { EditCustomerPage } from './EditCustomerPage.tsx';
+import { EXAMPLES, ExamplesPage } from './ExamplesPage.tsx';
 import { GroupPage } from './GroupPage.tsx';
 import { GroupsPage } from './GroupsPage.tsx';
 import { ImportPage } from './ImportPage.tsx';
@@ -36,8 +38,12 @@ function menuItemOf(address: string): string {
   if (address === IMPORT || ONE_CUSTOMER.test(address)) return CUSTOMERS;
   if (ONE_GROUP.test(address)) return GROUPS;
   if (address === NEW_TEMPLATE || ONE_TEMPLATE.test(address)) return TEMPLATES;
+  if (address === EXAMPLES || exampleAt(address)) return TEMPLATES;
   return address;
 }
+
+const exampleAt = (address: string) =>
+  STARTER_TEMPLATES.find(({ id }) => address === `${EXAMPLES}/${id}`);
 
 /**
  * The menu and the open screen. The part of the web address after "#" names the screen, so that
@@ -100,11 +106,20 @@ function MenuScreen({ address, services }: { address: string; services: Services
       </>
     );
   }
-  if (address === NEW_TEMPLATE) {
+  if (address === EXAMPLES) {
+    return (
+      <>
+        <PageHeading name="Start from an example" />
+        <ExamplesPage />
+      </>
+    );
+  }
+  const example = exampleAt(address);
+  if (address === NEW_TEMPLATE || example) {
     return (
       <>
         <PageHeading name="New template" />
-        <NewTemplatePage services={services} />
+        <NewTemplatePage key={address} services={services} start={example?.content} />
       </>
     );
   }

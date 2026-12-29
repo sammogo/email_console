@@ -7,6 +7,7 @@ import {
   type TemplateServices,
 } from '../modules/templates/templates.ts';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
+import { EXAMPLES } from './ExamplesPage.tsx';
 import { EmptyState, ErrorMessage } from './parts.tsx';
 import { useAction } from './use-action.ts';
 import { useIsOpen } from './use-is-open.ts';
@@ -27,9 +28,12 @@ function TemplateList({ services, loaded }: { services: TemplateServices; loaded
       <p>
         <a href="#/templates/new">New template</a>
       </p>
+      <p>
+        <a href={EXAMPLES}>Start from an example</a>
+      </p>
       {templates.length === 0 ? (
         <EmptyState>
-          There are no templates yet. Create the first one with the link above.
+          There are no templates yet. Create the first one with one of the links above.
         </EmptyState>
       ) : (
         <ul className="list" aria-label="Templates">
