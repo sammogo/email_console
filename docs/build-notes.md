@@ -69,3 +69,11 @@ Points that agents noticed while building, to check before the first real use (E
 | EC-044 | Copy the pictures at the marked place in `confirmCampaign()`, before `finishAttempt()`, and update `progressAt` in every step as `changeRecipients()` does. Save how many pictures there are. |
 | EC-045 | A draft can hold leftover recipients of a stopped attempt until it is confirmed again or deleted. `audience` of a confirmed campaign still holds customer IDs and link codes. |
 | EC-038 | Confirming saves up to 400 recipients in one step, and the rules look up the same 2 documents for each. The emulator accepts it. Confirm one large made-up campaign on the real database, before the cloud job runs there. |
+| EC-027 | Sort campaigns by `confirmedAt` in code, because sorting in Firestore needs an index and the emulator does not say so. After `maybe-saved`, read again before deciding, because a blind retry can report the job's own save as "changed". |
+| EC-028 | `database.find()` has no next page, and cannot remove a field or delete a record. Work through a batch and ask again. |
+| EC-029 | Google's quota page (read on 2026-12-29) counts recipients, not emails: 100 a day for a free account. It resets 24 hours after the first request, not at midnight. The same page allows 90 minutes a day for all timer runs together, so the timer must not run too often or too long. |
+| EC-029 | Ask `gmail.emailsLeft()` before the first email. It does not depend on the language of Google's messages. An unknown message makes a recipient "uncertain". |
+| EC-043 | `Session` is not in the `AppsScript` type yet, and our SHA-256 helper uses promises. Use `Utilities.computeDigest`. |
+| EC-044 | `firestore-values.ts` refuses stored bytes, and `MailAppSender` refuses an email with pictures, until this ticket adds them. |
+| EC-030, EC-044 | Google allows 200 KB for the body of an email from a free account. Check that the largest template with its footer stays below this. |
+| EC-038 | Only a real account can prove the exact error messages of Gmail, `tryLock(0)`, and names with accents or emoji in a subject. |
