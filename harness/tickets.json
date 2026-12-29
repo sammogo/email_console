@@ -594,7 +594,7 @@
     ]
   },
   "EC-021": {
-    "status": "approved",
+    "status": "in_progress",
     "failures": 0,
     "ticketHash": "386c44897bc4f638d9d37c5798129fd01d070a654b0cb362f0faaf9b4494c51a",
     "history": [
@@ -602,6 +602,46 @@
         "at": "2026-12-28T17:35:52.018Z",
         "status": "approved",
         "note": "Approved by the project owner."
+      },
+      {
+        "at": "2026-12-29T03:36:06.540Z",
+        "status": "in_progress",
+        "note": "Work started."
+      },
+      {
+        "at": "2026-12-29T03:53:34.666Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code 71d8f7cfeb26."
+      },
+      {
+        "at": "2026-12-29T04:28:26.888Z",
+        "status": "in_progress",
+        "note": "A selected customer whose address changed is not counted after she is selected again, when her new ID sorts before the old one. workOutRecipients() keeps only the last ID per link code."
+      },
+      {
+        "at": "2026-12-29T04:39:15.856Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code 157f6e583f06."
+      },
+      {
+        "at": "2026-12-29T04:44:02.628Z",
+        "status": "in_progress",
+        "note": "Ticking a customer who now has the old address of a selected customer silently removes that selected customer, because use-selection.ts stores the selection by ID and not by link code."
+      },
+      {
+        "at": "2026-12-29T04:54:06.777Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code a616e755d1da."
+      },
+      {
+        "at": "2026-12-29T05:07:44.068Z",
+        "status": "blocked",
+        "note": "Select all customers: its late answer is not awaited. With a slow connection, Save stores fewer customers than the screen shows, and Clear selection is undone."
+      },
+      {
+        "at": "2026-12-29T05:08:06.226Z",
+        "status": "in_progress",
+        "note": "Unblocked: Cause: the selection is changed from several places, and a late answer can change it after the owner went on. New approach: the selection itself owns reading all customers. Any change by the owner cancels that reading, and everything that uses the selection waits until it is finished."
       }
     ]
   },
