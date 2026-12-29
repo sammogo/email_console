@@ -1263,7 +1263,7 @@
     ]
   },
   "EC-045": {
-    "status": "approved",
+    "status": "in_progress",
     "failures": 0,
     "ticketHash": "7a3a5db0600f1bd479539884b5954d097e170df6363913ddc05cb70859ef085e",
     "history": [
@@ -1271,6 +1271,11 @@
         "at": "2026-12-28T17:35:52.018Z",
         "status": "approved",
         "note": "Approved by the project owner."
+      },
+      {
+        "at": "2026-12-29T21:56:02.765Z",
+        "status": "in_progress",
+        "note": "Work started."
       }
     ]
   },
