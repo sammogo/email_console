@@ -1144,7 +1144,7 @@
     ]
   },
   "EC-036": {
-    "status": "qa",
+    "status": "done",
     "failures": 1,
     "ticketHash": "2dae503c63711b434dd65d7cc3e715fb9c18be3b35c2661f0eac531019522ab5",
     "history": [
@@ -1167,6 +1167,11 @@
         "at": "2026-12-30T03:12:44.892Z",
         "status": "qa",
         "note": "Gates passed (quick) for code 78255a1608af."
+      },
+      {
+        "at": "2026-12-30T06:35:02.773Z",
+        "status": "done",
+        "note": "QA passed. Gates passed (full) for code a45b17f1bff6."
       }
     ]
   },
