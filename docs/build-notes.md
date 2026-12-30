@@ -74,12 +74,12 @@ Points that agents noticed while building, to check before the first real use (E
 | EC-029 | `#isOver()` in `send-queue.ts` ends a run. Give back the place in the daily limit after "limit-reached" and "too-late". Two copies of the job share that counter. |
 | EC-035, EC-046 | A backup without `worker/state` makes sending pause for 24 hours once after restoring finished campaigns. That is safe. Tell the owner. |
 | EC-038 | If `worker/state` holds a kind of value the job does not know, every run fails until that record is deleted by hand in the Firebase console. The job itself never writes such a value. |
-| EC-031, EC-033, EC-045 | The reason for "skipped", "failed" and "uncertain" is a short code in the field `reason`. All codes are in `src/modules/sending/outcome-reason.ts`. Recipients saved before EC-028 have none. |
+| EC-045 | The reason for "skipped", "failed" and "uncertain" is a short code in the field `reason`. All codes are in `src/modules/sending/outcome-reason.ts`. Recipients saved before EC-028 have none. |
 | EC-032, EC-043 | Read the campaign's status and `settings/sender` in the same call as the last check, in `src/modules/sending/check-before-email.ts`. |
 | EC-035, EC-046 | The job compares when `unsubscribeLinks` and `movedAddresses` were saved, to know whom an old link concerns. A restore gives all records new times, so save `unsubscribeLinks` before `movedAddresses`. |
 | EC-038 | `unsubscribes` is searched by `at`. Firestore indexes single fields by itself, but the emulator cannot prove it. Check one run on the real database. |
 | Owner | An unsubscribe blocks every address the link ever had. If a customer was saved with somebody else's address by mistake, and she unsubscribes later, that address is blocked too, because its owner may have received her emails. It cannot be undone. |
-| EC-033, EC-034, EC-046 | Pictures of a campaign are in `campaigns/{id}/pictures/{1..3}`, with the same fields as those of a template. |
+| EC-034, EC-046 | Pictures of a campaign are in `campaigns/{id}/pictures/{1..3}`, with the same fields as those of a template. |
 | EC-038 | Only a real account can prove that `Session.getEffectiveUser().getEmail()` returns the address in a timer run, that it is the address `MailApp` sends from, that `Utilities` gives and accepts bytes from -128 to 127, and that two accounts can write to one project. |
 | EC-038 | "Could not read the address" also appears when the address has characters we refuse. If Gmail does not tell how many emails are left, the account does not appear in Settings. |
 | After the build | A comment in `src/app/ShownCampaign.tsx` lost a space: `"3 waiting",or`. |
@@ -89,14 +89,11 @@ Points that agents noticed while building, to check before the first real use (E
 | EC-038 | Send one test with pictures and check it in a real inbox. This also proves that the real Firestore deletes the pictures of the test afterwards. |
 | After the build | Two small tests are missing for the limit report in `src/modules/sending/own-account.ts`: exactly two failed reads, and a failed read that takes more than a minute near the end of a run. They were checked only by reading. |
 | After the build | `src/modules/sending/qa-probe.test.ts` is a real test with 300 random runs. A fitting name is `random-reports.test.ts`. |
-| EC-033 | Extend `src/app/ShownCampaign.tsx` and `src/app/CampaignProgress.tsx`. Every new call of `SendLimit.start()` must also pass the `OwnReport`. |
-| EC-033 | A confirmed campaign that no longer exists says "This campaign draft does not exist." Use a text without "draft". A clearer text for "Finished, but not every email was certainly sent" would also help. |
 | EC-035, EC-046 | `senders/{id}` can hold `limitReached` with `until`, `queue` and `dailyLimit`. The job writes it again by itself, so a backup does not need it. |
 | EC-038 | The page can only say that an account reached its limit when that account runs the newest version of the job. Update the job in every account. |
 | EC-038 | The list of recipients asks for one status, ordered by document ID, 50 at a time. This should need no extra index, but the emulator cannot prove it. Open each list once on the real database. |
 | Owner | The finish date does not count waiting test emails, and is too early when Gmail allows fewer emails than the daily limit in Settings. |
 | EC-037 | Home should also show paused campaigns as current. `listRunning()` in the adapter and the fake reads only "running". `confirmedAt` stays on paused and cancelled campaigns. |
-| EC-033 | The history also needs "Paused" and "Cancelled". Cancelled campaigns say "N cancelled" instead of "N remaining". |
 | EC-035, EC-046 | `worker/state` also holds `started`, the recipients whose email was started. If it is lost after a crash, a recipient of a cancelled campaign can stay "sending". |
 | EC-036 | The job reads 7 documents for each email, and 5 when there is nothing to do. |
 | EC-038 | Update the job in every connected account at the same time. An old version does not look at the status right before Gmail, and does not know `started`. |
@@ -104,3 +101,6 @@ Points that agents noticed while building, to check before the first real use (E
 | After the build | The mutation tests of a ticket reuse earlier results of unchanged code. A change in a shared or helper file is not noticed there, so the complete `npm run verify:full` without a ticket must pass before the first real use. |
 | After the build | In the main folder, Lint also reads the copies in `.claude/worktrees/` and can run out of memory. Remove the copies before the complete run, or let the owner approve `.claude` in the ignore list of `eslint.config.js`. |
 | After the build | GitHub stops a check after 45 minutes, but the complete mutation tests take longer on this computer. The limit in `.github/workflows/ci.yml` may need to be higher. |
+| EC-034, EC-035, EC-046 | A finished campaign now has `finishedAt`. A backup should include it. |
+| EC-038 | Open the history with more than 20 campaigns once on the real database, because the emulator does not check indexes. |
+| After the build | A campaign opened from the history has only the button "Back to Campaigns". |
