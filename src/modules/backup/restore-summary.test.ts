@@ -17,6 +17,7 @@ import {
 import { planRestore } from './plan-restore.ts';
 import { openBackup } from './read-backup.ts';
 import { summarize } from './restore-summary.ts';
+import { restore } from './restore.ts';
 
 const clock = new FakeClock();
 const NONE = { add: 0, change: 0, same: 0 };
@@ -115,6 +116,24 @@ describe('EC-035: whether data was perhaps lost', () => {
     now.records.set(path, data);
     expect((await summary()).current).toBe('newer');
   });
+});
+
+it('EC-035: still warns about lost data after a restore into an empty database stopped', async () => {
+  putCustomer(before.records, 'ana');
+  putCustomer(before.records, 'bea');
+  // She pressed "Unsubscribe", and the cloud job had not handled it when the backup was made.
+  before.records.set(`unsubscribes/${fakeCode('ana')}`, { at: FAKE_DATE, applied: false });
+  const sha256 = (text: string) => Promise.resolve(hashOf(text));
+  const opened = await openBackup(new Blob([await fakeBackupFile(before)]), sha256);
+  if (opened.status !== 'opened') throw new Error(opened.status);
+  const services = { backups: now, clock, sha256 };
+  const plan = await planRestore(services, opened.backup, () => true);
+  expect(summarize(plan!).current).toBe('empty');
+  // It stops after the links and the blocks, so no customer is back yet.
+  const isWanted = () => ![...now.records.keys()].some((path) => path.startsWith('suppressions/'));
+  expect(await restore(services, plan!, isWanted, () => {})).toEqual({ status: 'stopped' });
+  // Nobody knows more than before about who unsubscribed after the backup.
+  expect((await summary()).current).toBe('nothing-newer');
 });
 
 it('EC-035: a daily limit that does not come back as it was', async () => {

@@ -1132,8 +1132,8 @@
     ]
   },
   "EC-035": {
-    "status": "qa",
-    "failures": 0,
+    "status": "in_progress",
+    "failures": 1,
     "ticketHash": "1381edd97e157b6382c9844b742d033060a1815a8aa0e33c025e79c00a0a76d8",
     "history": [
       {
@@ -1150,6 +1150,11 @@
         "at": "2026-12-30T05:51:25.858Z",
         "status": "qa",
         "note": "Gates passed (quick) for code a41a5987c0ea."
+      },
+      {
+        "at": "2026-12-30T06:24:20.885Z",
+        "status": "in_progress",
+        "note": "AC-6: a file with a list instead of a text as path is accepted (record-checks.ts). Lost database: the warning disappears after a restore that stopped (restore-summary.ts, compareAge)"
       }
     ]
   },
