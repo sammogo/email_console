@@ -31,6 +31,8 @@ export interface SenderStore {
   list(): Promise<Sender[]>;
   /** The chosen account, which may not be connected any more. */
   chosenId(): Promise<string | undefined>;
+  /** Reads one account. Gives undefined when it is not connected. */
+  get(id: string): Promise<Sender | undefined>;
   watchChosenId(watcher: Watcher<string | undefined>): StopWatching;
   /** Gives undefined when this account is not connected. */
   watchSender(id: string, watcher: Watcher<Sender | undefined>): StopWatching;

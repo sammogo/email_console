@@ -170,6 +170,9 @@ describe('EC-033: damaged entries', () => {
     expect(text()).toMatch(/damaged: 1$/);
     await userEvent.click(more()!);
     expect(text()).toMatch(/damaged: 2$/);
+    // The message is between the list and the button, and does not stop the focus.
+    expect(more()).toBeNull();
+    expect(document.activeElement).toBe(list().children[20]);
   });
 
   it('does not say that nothing was sent when no entry can be shown', async () => {

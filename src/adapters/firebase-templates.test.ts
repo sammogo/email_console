@@ -13,6 +13,8 @@ vi.mock('firebase/firestore', () => ({
   Bytes: { fromUint8Array: (value: Uint8Array) => ({ saved: value }) },
   collection: (_database: unknown, name: string) => name,
   doc: (_database: unknown, ...path: string[]) => path.join('/'),
+  query: (...parts: string[]) => parts.join(', '),
+  limit: (count: number) => `at most ${count}`,
   getDocFromServer: vi.fn(),
   getDocsFromServer: vi.fn(),
   runTransaction: vi.fn(),
@@ -146,6 +148,15 @@ it('EC-040: gets a template with its pictures in one step', async () => {
     result: undefined,
     done: [['get', 'templates/one']],
   });
+});
+
+it.each([
+  [[entry(true)], true],
+  [[], false],
+])('EC-037 AC-5: reads one template to know whether there is any', async (docs, expected) => {
+  vi.mocked(getDocsFromServer).mockResolvedValue({ docs } as never);
+  expect(await store.hasAny()).toBe(expected);
+  expect(getDocsFromServer).toHaveBeenCalledExactlyOnceWith('templates, at most 1');
 });
 
 it('EC-040: lists all templates without reading a picture', async () => {

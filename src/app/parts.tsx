@@ -17,7 +17,8 @@ export function PageHeading({ name }: { name?: string }) {
   useEffect(() => {
     document.title = pageTitle(name);
   }, [name]);
-  return <h1>{name ?? pageTitle()}</h1>;
+  // The panel gives it the focus when the pressed link is gone.
+  return <h1 tabIndex={-1}>{name ?? pageTitle()}</h1>;
 }
 
 /** The page around everything that is shown before the panel opens. */
