@@ -40,11 +40,15 @@ export interface RestoreSummary {
   /** How many records must be saved. */
   writes: number;
   /**
-   * "empty" means that there are no customers and no blocks here. With "nothing-newer", all of them
-   * are also in the backup, as after a restore that stopped. In both cases her data was perhaps lost,
-   * and with it everybody who unsubscribed after the backup.
+   * "empty" means that there are no customers and no blocks here. With "nothing-newer", the backup
+   * knows everybody who is here, as after a restore that stopped. In both cases her data was perhaps
+   * lost, and with it everybody who unsubscribed after the backup.
    */
   current: 'empty' | 'nothing-newer' | 'newer';
+  /** Data was perhaps lost, and the cloud job waits when it finds campaigns that it does not know. */
+  canPause: boolean;
+  /** How many customers are there with their old and their new address afterwards. */
+  twice: number;
   /** They come back with another name, because a current group uses theirs. */
   renamedGroups: { name: string; newName: string }[];
   /** Current groups that keep their name, because another group uses the one in the backup. */
@@ -74,6 +78,7 @@ export function summarize(plan: RestorePlan): RestoreSummary {
   const inBackup = records.settings.find(({ path }) => path === LIMIT_PATH);
   const keptLimit = limit?.data['dailyLimit'] as number;
 
+  const current = compareAge(records, now);
   const returning = campaigns.map(({ campaign }) => campaign);
   const withStatus = (status: string) =>
     returning.filter(({ data }) => data['status'] === status).map(toName);
@@ -102,7 +107,11 @@ export function summarize(plan: RestorePlan): RestoreSummary {
       moved: tally(moved, records.movedAddresses.length),
     },
     writes: countWrites(plan, known),
-    current: compareAge(records, now),
+    current,
+    // Also when an earlier restore has already brought them back.
+    canPause:
+      current !== 'newer' && records.campaigns.some(({ data }) => data['status'] !== 'draft'),
+    twice: countTwice(records, now),
     renamedGroups: groups.changes
       .map(({ id, name }) => ({ name: names.get(id) as string, newName: name }))
       .filter(({ name, newName }) => name !== newName),
@@ -125,6 +134,8 @@ export function summarize(plan: RestorePlan): RestoreSummary {
     },
   };
 }
+
+const toId = ({ path }: SavedRecord): string => idOf(path);
 
 const toName = ({ data }: SavedRecord): string => campaignName({ name: data['name'] as string });
 
@@ -156,11 +167,31 @@ function countWrites(plan: RestorePlan, knownLinks: ReadonlySet<string>): number
   ].reduce((sum, one) => sum + one, 0);
 }
 
+/**
+ * A restore that stopped has saved records that are not in the backup, such as a block from a request
+ * or for another address of the same person. But each of them is about an address or a link code that
+ * the backup knows. So only somebody whom it does not know is certainly newer.
+ */
 function compareAge(records: RecordsByKind, now: CurrentRecords): RestoreSummary['current'] {
-  const pathsOf = (all: Pick<RecordsByKind, 'customers' | 'unsubscribes' | 'suppressions'>) =>
-    [...all.customers, ...all.unsubscribes, ...all.suppressions].map(({ path }) => path);
-  const here = pathsOf(now);
+  const here = [...now.customers, ...now.unsubscribes, ...now.suppressions];
   if (here.length === 0) return 'empty';
-  const inBackup = new Set(pathsOf(records));
-  return here.every((path) => inBackup.has(path)) ? 'nothing-newer' : 'newer';
+  const known = new Set([
+    ...[...records.customers, ...records.suppressions, ...records.movedAddresses].map(toId),
+    ...[...records.unsubscribeLinks, ...records.unsubscribes].map(toId),
+    ...records.unsubscribeLinks.flatMap(({ data }) => data['customerIds'] as string[]),
+    ...records.customers.map(({ data }) => data['linkCode'] as string),
+  ]);
+  return here.every((one) => known.has(toId(one))) ? 'nothing-newer' : 'newer';
+}
+
+/** Customers with another address now, who are there with the one in the backup as well afterwards. */
+function countTwice(records: RecordsByKind, now: CurrentRecords): number {
+  // Whoever has an address now keeps her link code.
+  const codes = new Map(now.customers.map(({ path, data }) => [path, data['linkCode']]));
+  const pathsOf = Map.groupBy(codes.keys(), (path) => codes.get(path));
+  const twice = customersToRestore(records.customers).flatMap(({ path, data }) => {
+    const code = codes.get(path) ?? data['linkCode'];
+    return pathsOf.get(code)?.some((other) => other !== path) ? [code] : [];
+  });
+  return new Set(twice).size;
 }

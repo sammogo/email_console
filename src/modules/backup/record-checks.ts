@@ -49,7 +49,7 @@ const isNumber = (value: unknown): value is number =>
 const isDate: Check = (value) => value instanceof Date;
 const isYesOrNo: Check = (value) => typeof value === 'boolean';
 const isYes: Check = (value) => value === true;
-/** Pictures are not restored yet (EC-046), and CAMPAIGNS chooses by the status. */
+/** CAMPAIGNS chooses by the status. */
 const isAny: Check = () => true;
 
 /** An ID that the app makes, without anything that could be a part of another path. */
@@ -196,21 +196,22 @@ const isErasure = shape(
 );
 
 interface Kind {
-  path: RegExp;
+  path: Check;
   check: Check;
 }
-const at = (path: string) => new RegExp(`^${path}$`);
+const at = (path: string) => like(new RegExp(`^${path}$`));
 
 const KIND_CHECKS: Record<BackupKind, Kind[]> = {
   customers: [{ path: at(`customers/${CUSTOMER_ID}`), check: isCustomer }],
   groups: [{ path: at(`groups/${ID}`), check: shape({ name: text(MAX_GROUP_NAME, 1) }) }],
   templates: [{ path: at(`templates/${ID}`), check: isTemplate }],
-  templatePictures: [{ path: at(`templates/${ID}/pictures/[123]`), check: isAny }],
+  // The fields of pictures are not used yet (EC-046).
+  templatePictures: [{ path: at(`templates/${ID}/pictures/[123]`), check: isObject }],
   campaigns: [{ path: at(`campaigns/${ID}`), check: isCampaign }],
   campaignRecipients: [
     { path: at(`campaigns/${ID}/recipients/${CUSTOMER_ID}`), check: isRecipient },
   ],
-  campaignPictures: [{ path: at(`campaigns/${ID}/pictures/[123]`), check: isAny }],
+  campaignPictures: [{ path: at(`campaigns/${ID}/pictures/[123]`), check: isObject }],
   settings: [
     { path: at('settings/business'), check: isBusiness },
     { path: at('settings/sending'), check: shape({ dailyLimit: isDailyLimit }) },
@@ -229,6 +230,7 @@ const KIND_CHECKS: Record<BackupKind, Kind[]> = {
   erasures: [{ path: at(`erasures/${LINK_CODE}`), check: isErasure }],
 };
 
-/** Whether the app itself can have saved this record as one of this kind. */
-export const isRecordOf = (kind: BackupKind, { path, data }: SavedRecord): boolean =>
-  KIND_CHECKS[kind].some((one) => one.path.test(path) && one.check(data));
+/** Whether the app itself can have saved this as a record of this kind. */
+export const isRecordOf = (kind: BackupKind, record: unknown): record is SavedRecord =>
+  isObject(record) &&
+  KIND_CHECKS[kind].some((one) => one.path(record['path']) && one.check(record['data']));

@@ -3,7 +3,6 @@
  * checked. A file with one wrong record is refused completely, because a part of it could miss a
  * customer who unsubscribed.
  */
-import { isSame } from '../../shared/is-same.ts';
 import { customerId, type Sha256 } from '../suppression/address.ts';
 import {
   FORMAT_VERSION,
@@ -67,21 +66,26 @@ function readContent(content: Record<string, unknown>): OpenedBackup | undefined
     const list: unknown = records[kind];
     // A file that was cut off or put together by hand has other numbers.
     if (!Array.isArray(list) || counts[kind] !== list.length) return undefined;
-    const all = list.map(fromFileValue) as SavedRecord[];
-    if (!all.every((one) => isObject(one) && isRecordOf(kind, one))) return undefined;
+    const all = list.map((one) => fromFileValue(one));
+    if (!all.every((one) => isRecordOf(kind, one))) return undefined;
     opened[kind] = all;
   }
   return { createdAt, records: opened as RecordsByKind };
 }
 
-/** The opposite of toFileValue() in backup.ts, except for bytes. A wrong date stays as it is. */
-function fromFileValue(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(fromFileValue);
+/**
+ * The opposite of toFileValue() in backup.ts, except for bytes. A wrong date stays as it is, and so
+ * does everything that is deeper than any data of the app, because following it could fail.
+ */
+function fromFileValue(value: unknown, levelsLeft = 10): unknown {
+  if (levelsLeft === 0) return value;
+  const convert = (one: unknown) => fromFileValue(one, levelsLeft - 1);
+  if (Array.isArray(value)) return value.map(convert);
   if (!isObject(value)) return value;
-  const { $date, ...others } = value;
+  const { $date } = value;
   const isDate = Number.isInteger($date) && Number($date) >= 0 && Number($date) <= LAST_DATE;
-  if (isDate && isSame(others, {})) return new Date(Number($date));
-  return Object.fromEntries(Object.entries(value).map(([name, one]) => [name, fromFileValue(one)]));
+  if (isDate && Object.keys(value).length === 1) return new Date(Number($date));
+  return Object.fromEntries(Object.entries(value).map(([name, one]) => [name, convert(one)]));
 }
 
 /** Each record is there once, and each recipient belongs to a campaign that is no draft. */

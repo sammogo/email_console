@@ -257,7 +257,7 @@ describe('EC-035: what she must know before', () => {
       ...{ campaigns: none, recipients: none, links: none, moved: none },
     },
     ...{ writes: 1, current: 'newer', renamedGroups: [], keptGroups: [], drafts: [] },
-    ...{ cancelled: [], finished: [], withoutRecipients: [] },
+    ...{ cancelled: [], finished: [], withoutRecipients: [], canPause: false, twice: 0 },
     withoutPictures: { templates: [], campaigns: [] },
   };
   const show = (change: Partial<RestoreSummary> = {}) =>
@@ -275,18 +275,21 @@ describe('EC-035: what she must know before', () => {
 
   it.each([
     ['empty', 'There are no customers here now.'],
-    ['nothing-newer', 'Your data has nothing that is newer than this backup.'],
+    ['nothing-newer', 'There is nobody here now whom this backup does not know.'],
   ] as const)('warns about lost unsubscribes (%s)', (current, start) => {
     const [warning] = warnings(show({ current }));
     expect(warning).toContain(`${start} If your data was lost,`);
     expect(warning).toContain('cannot know who unsubscribed after January 5, 2026');
     expect(screen.queryByText(/24 hours/)).toBeNull();
     cleanup();
-    show({ current, finished: ['May'] });
+    show({ current, canPause: true });
     expect(screen.getByText(/pause once for up to 24 hours/)).toBeTruthy();
-    cleanup();
-    show({ current: 'newer', finished: ['May'] });
-    expect(screen.queryByText(/24 hours/)).toBeNull();
+  });
+
+  it('says how many customers will be there twice', () => {
+    expect(warnings(show({ twice: 2 }))).toEqual([
+      'Customers who will be there twice, because their address changed after the backup was made: 2. Do not delete the old address for now, because that would also remove the customer from your earlier campaigns.',
+    ]);
   });
 
   it('warns that deleted customers come back', () => {

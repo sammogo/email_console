@@ -7,6 +7,7 @@ import {
   fakeCampaign,
   fakeCode,
   fakeCounts,
+  fakeCustomer,
   fakeDraft,
   fakeId,
   fakeRecipient,
@@ -48,7 +49,7 @@ it('EC-035: an empty backup changes nothing', async () => {
       ...{ campaigns: NONE, recipients: NONE, links: NONE, moved: NONE },
     },
     ...{ writes: 0, current: 'empty', renamedGroups: [], keptGroups: [], drafts: [] },
-    ...{ cancelled: [], finished: [], withoutRecipients: [] },
+    ...{ cancelled: [], finished: [], withoutRecipients: [], canPause: false, twice: 0 },
     withoutPictures: { templates: [], campaigns: [] },
   });
 });
@@ -134,6 +135,105 @@ it('EC-035: still warns about lost data after a restore into an empty database s
   expect(await restore(services, plan!, isWanted, () => {})).toEqual({ status: 'stopped' });
   // Nobody knows more than before about who unsubscribed after the backup.
   expect((await summary()).current).toBe('nothing-newer');
+});
+
+describe('EC-035: a restore into an empty database that stopped', () => {
+  /** Whatever a restore saves in another form than the backup has it. */
+  const fill = ({ records }: FakeBackups) => {
+    for (const name of ['ana', 'bea', 'cleo']) putCustomer(records, name);
+    // Requests that are still open: her own, one that leads to a later code, and one of nobody.
+    const open = { at: FAKE_DATE, applied: false };
+    for (const name of ['ana', 'gone', 'nobody'])
+      records.set(`unsubscribes/${fakeCode(name)}`, open);
+    const link = (code: string, ...names: string[]) =>
+      records.set(`unsubscribeLinks/${fakeCode(code)}`, { customerIds: names.map(fakeId) });
+    link('gone', 'gone');
+    link('later', 'gone', 'gone2');
+    records.set(`movedAddresses/${fakeId('gone')}`, { linkCode: fakeCode('later') });
+    // A block that also counts for her other address.
+    link('bea', 'bea', 'bea2');
+    records.set(`suppressions/${fakeId('bea')}`, {
+      ...{ unsubscribedAt: FAKE_DATE, unsubscribedVia: 'owner' },
+    });
+    records.set('groups/a', { name: 'Loyal' });
+    records.set('groups/b', { name: 'LOYAL' });
+    records.set('templates/spring', fakeTemplate('Spring'));
+    records.set('settings/sending', { dailyLimit: 300 });
+    records.set('campaigns/a', fakeCampaign('Going', 'running'));
+    records.set(`campaigns/a/recipients/${fakeId('ana')}`, fakeRecipient('ana', 'waiting'));
+    records.set('campaigns/z', fakeDraft('Draft'));
+  };
+  const sha256 = (text: string) => Promise.resolve(hashOf(text));
+  const start = async () => {
+    fill(before);
+    const opened = await openBackup(new Blob([await fakeBackupFile(before)]), sha256);
+    if (opened.status !== 'opened') throw new Error(opened.status);
+    return async (stop: number) => {
+      const services = { backups: now, clock, sha256 };
+      const compare = async () => (await planRestore(services, opened.backup, () => true))!;
+      await restore(
+        services,
+        await compare(),
+        () => now.saved.length < stop,
+        () => {},
+      );
+      return summarize(await compare());
+    };
+  };
+
+  it('warns at every step, and the daily limit comes back as it was', async () => {
+    const stopAfter = await start();
+    await stopAfter(Infinity);
+    const steps = now.saved.length;
+    expect(steps).toBeGreaterThan(9);
+    const blocks = [...now.records.keys()].filter((path) => path.startsWith('suppressions/'));
+    const expected = ['ana', 'bea', 'bea2', 'gone', 'gone2'].map((name) => fakeId(name));
+    expect(blocks.map((path) => path.slice(13)).sort()).toEqual(expected.sort());
+    for (let stop = 1; stop <= steps; stop++) {
+      now = new FakeBackups();
+      const { current, canPause, keptLimit, writes } = await stopAfter(stop);
+      expect(current, `step ${stop}`).not.toBe('newer');
+      expect([canPause, keptLimit, writes === 0]).toEqual([true, undefined, stop === steps]);
+    }
+  });
+
+  it('warns also when the cloud job has applied a request of somebody in the backup', async () => {
+    const stopAfter = await start();
+    await stopAfter(6);
+    now.records.set(`unsubscribes/${fakeCode('cleo')}`, { at: clock.now(), applied: true });
+    now.records.set(`suppressions/${fakeId('cleo')}`, { bouncedAt: clock.now() });
+    expect((await stopAfter(0)).current).toBe('nothing-newer');
+  });
+
+  it.each([
+    [`customers/${fakeId('dora')}`, fakeCustomer('dora')],
+    [`suppressions/${fakeId('dora')}`, { bouncedAt: FAKE_DATE }],
+    [`unsubscribes/${fakeCode('dora')}`, { at: FAKE_DATE, applied: true }],
+  ])('does not warn when %s is certainly newer', async (path, data) => {
+    const stopAfter = await start();
+    now.records.set(path, data);
+    for (const stop of [0, 4, Infinity]) {
+      expect(await stopAfter(stop)).toMatchObject({ current: 'newer', canPause: false });
+    }
+  });
+});
+
+it('EC-035: counts whoever is there twice because her address changed', async () => {
+  putCustomer(before.records, 'ana');
+  putCustomer(before.records, 'bea');
+  putCustomer(now.records, 'bea');
+  expect((await summary()).twice).toBe(0);
+  putCustomer(now.records, 'ann', { linkCode: fakeCode('ana') });
+  expect((await summary()).twice).toBe(1);
+  // The restore stopped after it brought her old address back.
+  putCustomer(now.records, 'ana');
+  expect((await summary()).twice).toBe(1);
+  // A later backup has both.
+  putCustomer(before.records, 'ann', { linkCode: fakeCode('ana') });
+  expect((await summary()).twice).toBe(1);
+  // Somebody else has her old address now, and keeps it.
+  putCustomer(now.records, 'ana', { linkCode: fakeCode('other') });
+  expect((await summary()).twice).toBe(0);
 });
 
 it('EC-035: a daily limit that does not come back as it was', async () => {

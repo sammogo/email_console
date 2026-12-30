@@ -12,7 +12,7 @@ import {
   hashOf,
   putCustomer,
 } from '../../adapters/fakes/fake-records.ts';
-import { KINDS, type BackupFile } from './backup.ts';
+import { KINDS, type BackupFile, type SavedRecord } from './backup.ts';
 import { openBackup } from './read-backup.ts';
 
 type File = BackupFile & Record<string, unknown>;
@@ -127,6 +127,57 @@ describe('EC-035 AC-6: refuses', () => {
     ],
   ])('%s', async (_name, change) => {
     expect(await statusAfter(change)).toBe('damaged');
+  });
+});
+
+describe('EC-035 AC-6: answers for any content', () => {
+  const DEEP = '['.repeat(50_000) + ']'.repeat(50_000);
+  const LISTED = JSON.stringify(['groups/loyal']);
+
+  it('of any type, anywhere in the file', async () => {
+    const wrong = ['null', '5', '""', '"x"', 'true', '[]', '{}', '[null]', '{"$date":1}', LISTED];
+    /** Puts a mark at every place, one after the other. */
+    const places: string[] = [];
+    const visit = (value: unknown, change: (mark: string) => void) => {
+      if (typeof value !== 'object' || value === null) return;
+      for (const name of Object.keys(value)) {
+        const fields = value as Record<string, unknown>;
+        const kept = fields[name];
+        fields[name] = 'MARK';
+        change(name);
+        fields[name] = kept;
+        visit(kept, change);
+      }
+    };
+    const file = JSON.parse(text) as File;
+    visit(file, () => places.push(JSON.stringify(file)));
+    expect(places.length).toBeGreaterThan(80);
+    const statuses = new Set<string>();
+    for (const place of places) {
+      for (const one of [...wrong, DEEP]) {
+        statuses.add((await openText(place.replace('"MARK"', () => one))).status);
+      }
+    }
+    // Some places accept some of these, such as an empty last name, or 5 as a newer format.
+    expect([...statuses].sort()).toEqual(['damaged', 'newer-format', 'opened', 'other-file']);
+  });
+
+  it.each([
+    ['a path that is a list', '"path":"groups/loyal"', `"path":${LISTED}`],
+    ['a name that is very deep', '"name":"Loyal"', `"name":${DEEP}`],
+    ['a date with a hidden field', '{"$date":', '{"__proto__":{},"$date":'],
+  ])('%s', async (_name, from, to) => {
+    expect(text).toContain(from);
+    expect(await openText(text.replace(from, to))).toEqual({ status: 'damaged' });
+  });
+
+  it.each([null, 5, 'text', []])('a picture whose fields are %j', async (data) => {
+    const status = await statusAfter(({ records, counts }) => {
+      const picture = { path: 'campaigns/may/pictures/1', data } as unknown as SavedRecord;
+      records.campaignPictures.push(picture);
+      counts.campaignPictures = 1;
+    });
+    expect(status).toBe('damaged');
   });
 });
 

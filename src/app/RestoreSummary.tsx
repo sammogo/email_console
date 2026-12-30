@@ -47,7 +47,7 @@ export function ShownSummary({ summary }: { summary: RestoreSummary }) {
 
 function Notes({ summary, madeOn }: { summary: RestoreSummary; madeOn: string }) {
   const { tallies, writes, current, renamedGroups, keptGroups, keptLimit } = summary;
-  const { drafts, cancelled, finished, withoutRecipients, withoutPictures } = summary;
+  const { drafts, cancelled, withoutRecipients, withoutPictures, canPause, twice } = summary;
   const isPossiblyLost = current !== 'newer';
   return (
     <>
@@ -64,18 +64,25 @@ function Notes({ summary, madeOn }: { summary: RestoreSummary; madeOn: string })
         <p className="warning">
           {current === 'empty'
             ? 'There are no customers here now.'
-            : 'Your data has nothing that is newer than this backup.'}{' '}
+            : 'There is nobody here now whom this backup does not know.'}{' '}
           If your data was lost, the Email Console cannot know who unsubscribed after {madeOn}. They
           could get emails again. If you remember somebody, mark her as unsubscribed before you send
           anything.
         </p>
       )}
-      {isPossiblyLost && cancelled.length + finished.length > 0 && (
+      {canPause && (
         <p>After this restore, sending can pause once for up to 24 hours. This is normal.</p>
       )}
       {tallies.customers.add > 0 && (
         <p className="warning">
           Customers you deleted after the backup was made come back. Delete them again afterwards.
+        </p>
+      )}
+      {twice > 0 && (
+        <p className="warning">
+          Customers who will be there twice, because their address changed after the backup was
+          made: {number(twice)}. Do not delete the old address for now, because that would also
+          remove the customer from your earlier campaigns.
         </p>
       )}
       {writes > WRITES_PER_DAY && (
