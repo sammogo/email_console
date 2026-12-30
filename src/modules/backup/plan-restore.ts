@@ -5,7 +5,11 @@ import { isSame } from '../../shared/is-same.ts';
 import { restoreCampaign, restoreRecipient } from '../campaigns/restore-campaign.ts';
 import { customersToRestore, newestFirst, restoreCustomer } from '../contacts/restore-customers.ts';
 import type { Group } from '../groups/groups.ts';
-import { groupsToRestore, type RestoredGroups } from '../groups/restore-groups.ts';
+import {
+  countGroupWrites,
+  groupsToRestore,
+  type RestoredGroups,
+} from '../groups/restore-groups.ts';
 import { isDailyLimit, limitAfterRestore } from '../sending/daily-limit.ts';
 import type { Sha256 } from '../suppression/address.ts';
 import { readEntry } from '../suppression/do-not-send.ts';
@@ -201,6 +205,19 @@ function compare(backup: OpenedBackup, now: CurrentRecords, time: Date): Restore
     templates: changed(records.templates, now.others, restoreTemplate),
     campaigns: planCampaigns(records, now),
   };
+}
+
+/** Every customer as she is after the restore: those who are here now, and those who come back. */
+export const customersAfter = ({ now, customers }: RestorePlan): SavedRecord[] => {
+  const after = new Map(now.customers.map((one) => [one.path, one]));
+  for (const { path, data } of customers) after.set(path, { path, data });
+  return [...after.values()];
+};
+
+/** What the change of each group saves, in the order of the plan. */
+export function groupWrites({ now, groups }: RestorePlan): number[] {
+  const names = new Map(now.groups.map(toGroup).map(({ id, name }) => [id, name]));
+  return groups.changes.map(({ id, name }) => countGroupWrites(name, names.get(id)));
 }
 
 const toGroup = ({ path, data }: SavedRecord): Group => ({

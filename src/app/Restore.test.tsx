@@ -288,15 +288,25 @@ describe('EC-035: what she must know before', () => {
 
   it('says how many customers will be there twice', () => {
     expect(warnings(show({ twice: 2 }))).toEqual([
-      'Customers who will be there twice, because their address changed after the backup was made: 2. Do not delete the old address for now, because that would also remove the customer from your earlier campaigns.',
+      'Customers who will be there twice, because their address changed at some time: 2. Do not delete the old address for now, because that would also remove the customer from your earlier campaigns.',
     ]);
   });
 
   it('warns that deleted customers come back', () => {
     const tallies = { ...some.tallies, customers: { ...none, add: 1 } };
     expect(warnings(show({ tallies }))).toEqual([
-      'Customers you deleted after the backup was made come back. Delete them again afterwards.',
+      'If you deleted customers after the backup was made, they come back. Delete them again afterwards.',
     ]);
+  });
+
+  it('says what stays different also when there is nothing to restore', () => {
+    const container = show({ writes: 0, twice: 1, keptLimit: 50, keptGroups: ['Best'] });
+    expect(screen.getByRole('status').textContent).toMatch(/There is nothing to restore\.$/);
+    expect(screen.getByText(/It will be 50, because a restore never raises it/)).toBeTruthy();
+    expect(screen.getByRole('list', { name: 'Groups that keep their name' })).toBeTruthy();
+    expect(warnings(container)).toEqual([expect.stringContaining('at some time: 1.')]);
+    // Nothing is replaced and nothing comes back.
+    expect(container.textContent).not.toMatch(/replace the ones|comes? back/);
   });
 
   it('AC-7: says how long it takes when it is more than the free limit of a day', () => {
@@ -321,7 +331,7 @@ describe('EC-035: what she must know before', () => {
     records.set('templates/a', fakeTemplate('Spring'));
     records.set('templates/a/pictures/1', {});
     records.set('campaigns/a', fakeDraft('Draft'));
-    records.set('campaigns/b', fakeCampaign('Going', 'running'));
+    records.set('campaigns/b', fakeCampaign('Going', 'running', { pictureCount: 1 }));
     records.set('campaigns/b/pictures/1', {});
     const counts = fakeCounts(1, { sent: 1 });
     records.set('campaigns/c', fakeCampaign('Old', 'finished', { counts }));

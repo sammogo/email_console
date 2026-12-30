@@ -289,8 +289,8 @@ it('EC-035: names the groups, campaigns and templates that need attention', asyn
   records.set('templates/a/pictures/1', {});
   records.set('templates/c/pictures/1', {});
   records.set('campaigns/a', fakeDraft(''));
-  records.set('campaigns/b', fakeCampaign('Running', 'running'));
-  records.set('campaigns/b/pictures/1', {});
+  // This backup was made after an earlier restore, which left the picture out.
+  records.set('campaigns/b', fakeCampaign('Running', 'running', { pictureCount: 1 }));
   records.set(`campaigns/b/recipients/${fakeId('ana')}`, fakeRecipient('ana', 'sent'));
   const counts = fakeCounts(1, { sent: 1 });
   records.set('campaigns/c', fakeCampaign('Old', 'finished', { counts }));

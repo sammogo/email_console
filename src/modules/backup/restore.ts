@@ -24,6 +24,7 @@ import type { RestoreStep, SavedRecord } from './backup.ts';
 import {
   checkWanted,
   groupsIn,
+  groupWrites,
   readAll,
   restoreSetting,
   restoreTemplate,
@@ -107,7 +108,10 @@ class Restoring {
     );
     const business = settings.find(({ path }) => path === 'settings/business');
     if (business) this.saved.business = business.data as unknown as BusinessDetails;
-    for (const group of groups.changes) await this.#saveGroup(group);
+    const writes = groupWrites(this.#plan);
+    for (const [index, group] of groups.changes.entries()) {
+      await this.#saveGroup(group, writes[index]!);
+    }
     const known = groupsIn(backup.records);
     await this.#saveAll(customers, RECORDS_PER_STEP, ({ data }, now) =>
       restoreCustomer(data, now, known),
@@ -204,33 +208,33 @@ class Restoring {
   }
 
   /** The entry of the name makes sure that no two groups have the same one. */
-  async #saveGroup({ id, name, isNew }: RestoredGroups['changes'][number]): Promise<void> {
+  async #saveGroup(
+    { id, name, isNew }: RestoredGroups['changes'][number],
+    writes: number,
+  ): Promise<void> {
     const path = `groups/${id}`;
     const inBackup = this.#plan.backup.records.groups.find((one) => one.path === path)!;
     const entryOf = async (one: string) =>
       `groupNames/${await this.#services.sha256(nameKey(one))}`;
-    await this.#change(
-      async (step) => {
-        const now = await step.read(path);
-        // Another device deleted it, or brought it back.
-        if (!now === !isNew) return;
-        let free = name;
-        let entry = await entryOf(free);
-        let owner = await step.read(entry);
-        for (let number = 1; owner && owner['groupId'] !== id; number++) {
-          // It keeps its name, because another device has just taken the new one.
-          if (now) return;
-          free = numberedName(inBackup.data['name'] as string, number);
-          entry = await entryOf(free);
-          owner = await step.read(entry);
-        }
-        const old = now && (await entryOf(now['name'] as string));
-        if (old && old !== entry) step.remove(old);
-        if (!owner) step.save(entry, { groupId: id });
-        step.save(path, { name: free });
-      },
-      isNew ? 2 : 3,
-    );
+    await this.#change(async (step) => {
+      const now = await step.read(path);
+      // Another device deleted it, or brought it back.
+      if (!now === !isNew) return;
+      let free = name;
+      let entry = await entryOf(free);
+      let owner = await step.read(entry);
+      for (let number = 1; owner && owner['groupId'] !== id; number++) {
+        // It keeps its name, because another device has just taken the new one.
+        if (now) return;
+        free = numberedName(inBackup.data['name'] as string, number);
+        entry = await entryOf(free);
+        owner = await step.read(entry);
+      }
+      const old = now && (await entryOf(now['name'] as string));
+      if (old && old !== entry) step.remove(old);
+      if (!owner) step.save(entry, { groupId: id });
+      step.save(path, { name: free });
+    }, writes);
   }
 
   /** The rules allow the recipients only while there is no such campaign. */

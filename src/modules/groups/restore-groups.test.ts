@@ -1,11 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import type { Group } from './groups.ts';
-import { groupsToRestore, numberedName } from './restore-groups.ts';
+import { countGroupWrites, groupsToRestore, numberedName } from './restore-groups.ts';
 
 const groups = (names: Record<string, string>): Group[] =>
   Object.entries(names).map(([id, name]) => ({ id, name }));
 const plan = (backup: Record<string, string>, current: Record<string, string> = {}) =>
   groupsToRestore(groups(backup), groups(current));
+
+it.each([
+  ['a new group', undefined, 2],
+  ['another name', 'Best', 3],
+  ['only other capitals', 'LOYAL', 1],
+])('EC-035: counts what it saves for %s', (_name, current, expected) => {
+  expect(countGroupWrites('Loyal', current)).toBe(expected);
+});
 
 describe('EC-035: groups', () => {
   it('AC-1: come back with their names', () => {

@@ -10,6 +10,15 @@ export function numberedName(name: string, number: number): string {
   return start.trimEnd() + ending;
 }
 
+/**
+ * How many records one change saves or removes. A new group has an entry for its name, and another
+ * name also ends the old entry. Only other capitals are no other name.
+ */
+export function countGroupWrites(name: string, current: string | undefined): number {
+  if (current === undefined) return 2;
+  return nameKey(current) === nameKey(name) ? 1 : 3;
+}
+
 export interface RestoredGroups {
   /** The groups to save, with their new names, in this order. */
   changes: (Group & { isNew: boolean })[];

@@ -4,6 +4,8 @@ import type { CampaignCounts } from '../campaigns/counts.ts';
 import { customersToRestore } from '../contacts/restore-customers.ts';
 import type { SavedRecord } from './backup.ts';
 import {
+  customersAfter,
+  groupWrites,
   idOf,
   LIMIT_PATH,
   ownerOf,
@@ -49,7 +51,7 @@ export interface RestoreSummary {
   canPause: boolean;
   /** How many customers are there with their old and their new address afterwards. */
   twice: number;
-  /** They come back with another name, because a current group uses theirs. */
+  /** They come back with another name, because another group uses theirs. */
   renamedGroups: { name: string; newName: string }[];
   /** Current groups that keep their name, because another group uses the one in the backup. */
   keptGroups: string[];
@@ -83,7 +85,7 @@ export function summarize(plan: RestorePlan): RestoreSummary {
   const withStatus = (status: string) =>
     returning.filter(({ data }) => data['status'] === status).map(toName);
   const withRecipients = ownersIn(records.campaignRecipients);
-  const withPictures = ownersIn([...records.templatePictures, ...records.campaignPictures]);
+  const withPictures = ownersIn(records.templatePictures);
   return {
     madeAt: backup.createdAt,
     tallies: {
@@ -111,7 +113,7 @@ export function summarize(plan: RestorePlan): RestoreSummary {
     // Also when an earlier restore has already brought them back.
     canPause:
       current !== 'newer' && records.campaigns.some(({ data }) => data['status'] !== 'draft'),
-    twice: countTwice(records, now),
+    twice: countTwice(plan),
     renamedGroups: groups.changes
       .map(({ id, name }) => ({ name: names.get(id) as string, newName: name }))
       .filter(({ name, newName }) => name !== newName),
@@ -130,7 +132,8 @@ export function summarize(plan: RestorePlan): RestoreSummary {
       templates: templates
         .filter(({ path, isNew }) => isNew && withPictures.has(path))
         .map(({ data }) => data['name'] as string),
-      campaigns: returning.filter(({ path }) => withPictures.has(path)).map(toName),
+      // An earlier restore left the pictures out, but the campaign still says how many it had.
+      campaigns: returning.filter(({ data }) => Number(data['pictureCount']) > 0).map(toName),
     },
   };
 }
@@ -155,14 +158,12 @@ function tally(planned: Pick<PlannedRecord, 'isNew'>[], total: number): Tally {
 }
 
 function countWrites(plan: RestorePlan, knownLinks: ReadonlySet<string>): number {
-  const { links, moved, blocks, settings, groups, customers, templates, campaigns } = plan;
+  const { links, moved, blocks, settings, customers, templates, campaigns } = plan;
   // The rules allow only one more address in each change of a link.
   const perLink = [...links].map(([code, ids]) => (knownLinks.has(code) ? ids.length : 1));
-  // With the entry of its name, and for a new name also the end of the old one.
-  const perGroup = groups.changes.map(({ isNew }) => (isNew ? 2 : 3));
   const perCampaign = campaigns.map(({ recipients }) => recipients.length + 1);
   return [
-    ...[...perLink, ...perGroup, ...perCampaign],
+    ...[...perLink, ...groupWrites(plan), ...perCampaign],
     ...[moved.length, blocks.size, settings.length, customers.length, templates.length],
   ].reduce((sum, one) => sum + one, 0);
 }
@@ -184,14 +185,12 @@ function compareAge(records: RecordsByKind, now: CurrentRecords): RestoreSummary
   return here.every((one) => known.has(toId(one))) ? 'nothing-newer' : 'newer';
 }
 
-/** Customers with another address now, who are there with the one in the backup as well afterwards. */
-function countTwice(records: RecordsByKind, now: CurrentRecords): number {
-  // Whoever has an address now keeps her link code.
-  const codes = new Map(now.customers.map(({ path, data }) => [path, data['linkCode']]));
-  const pathsOf = Map.groupBy(codes.keys(), (path) => codes.get(path));
-  const twice = customersToRestore(records.customers).flatMap(({ path, data }) => {
-    const code = codes.get(path) ?? data['linkCode'];
-    return pathsOf.get(code)?.some((other) => other !== path) ? [code] : [];
-  });
-  return new Set(twice).size;
+/** Customers with one link code but several addresses afterwards, when the backup has one of them. */
+function countTwice(plan: RestorePlan): number {
+  const inBackup = customersToRestore(plan.backup.records.customers);
+  const known = new Set(inBackup.map(({ path }) => path));
+  const byCode = Map.groupBy(customersAfter(plan), ({ data }) => data['linkCode']);
+  return [...byCode.values()].filter(
+    (same) => same.length > 1 && same.some(({ path }) => known.has(path)),
+  ).length;
 }

@@ -39,21 +39,23 @@ export function ShownSummary({ summary }: { summary: RestoreSummary }) {
       {writes === 0 ? (
         <p role="status">Everything in this backup is already here. There is nothing to restore.</p>
       ) : (
-        <Notes summary={summary} madeOn={madeOn} />
+        <Introduction summary={summary} madeOn={madeOn} />
       )}
+      <Notes summary={summary} />
     </section>
   );
 }
 
-function Notes({ summary, madeOn }: { summary: RestoreSummary; madeOn: string }) {
-  const { tallies, writes, current, renamedGroups, keptGroups, keptLimit } = summary;
-  const { drafts, cancelled, withoutRecipients, withoutPictures, canPause, twice } = summary;
+/** What is true for every restore, and what can happen when data was lost. */
+function Introduction({ summary, madeOn }: { summary: RestoreSummary; madeOn: string }) {
+  const { current, canPause } = summary;
   const isPossiblyLost = current !== 'newer';
   return (
     <>
       <p>
         Names, groups, templates and business details from the backup replace the ones you have now.
-        Nothing is deleted, and what you added after the backup stays.
+        Nothing is deleted, and what you added after the backup stays. What you deleted after the
+        backup comes back.
       </p>
       <p>
         Everybody who unsubscribed or bounced, in the backup or in your data now, is blocked
@@ -71,18 +73,32 @@ function Notes({ summary, madeOn }: { summary: RestoreSummary; madeOn: string })
         </p>
       )}
       {canPause && (
-        <p>After this restore, sending can pause once for up to 24 hours. This is normal.</p>
+        <p>
+          If your data was lost, sending can pause once for up to 24 hours after this restore. This
+          is normal.
+        </p>
       )}
+    </>
+  );
+}
+
+/** Only what concerns this backup. Some of it is also true when there is nothing to restore. */
+function Notes({ summary }: { summary: RestoreSummary }) {
+  const { tallies, writes, renamedGroups, keptGroups, keptLimit, twice } = summary;
+  const { drafts, cancelled, withoutRecipients, withoutPictures } = summary;
+  return (
+    <>
       {tallies.customers.add > 0 && (
         <p className="warning">
-          Customers you deleted after the backup was made come back. Delete them again afterwards.
+          If you deleted customers after the backup was made, they come back. Delete them again
+          afterwards.
         </p>
       )}
       {twice > 0 && (
         <p className="warning">
-          Customers who will be there twice, because their address changed after the backup was
-          made: {number(twice)}. Do not delete the old address for now, because that would also
-          remove the customer from your earlier campaigns.
+          Customers who will be there twice, because their address changed at some time:{' '}
+          {number(twice)}. Do not delete the old address for now, because that would also remove the
+          customer from your earlier campaigns.
         </p>
       )}
       {writes > WRITES_PER_DAY && (
@@ -104,7 +120,7 @@ function Notes({ summary, madeOn }: { summary: RestoreSummary; madeOn: string })
           label="Groups with a new name"
           names={renamedGroups.map(({ name, newName }) => `“${name}” comes back as “${newName}”`)}
         >
-          Another group uses the name of these groups now:
+          Two groups cannot have the same name, so these groups get a new one:
         </NameList>
       )}
       {keptGroups.length > 0 && (
