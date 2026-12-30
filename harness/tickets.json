@@ -1068,7 +1068,7 @@
     ]
   },
   "EC-033": {
-    "status": "qa",
+    "status": "done",
     "failures": 0,
     "ticketHash": "1a6b3326a5de806a119ff3871daf7649189569ee5eb9e00131543c304e7557b9",
     "history": [
@@ -1086,6 +1086,11 @@
         "at": "2026-12-29T22:24:06.543Z",
         "status": "qa",
         "note": "Gates passed (quick) for code c2f7488144c4."
+      },
+      {
+        "at": "2026-12-30T01:02:40.228Z",
+        "status": "done",
+        "note": "QA passed. Gates passed (full) for code d83da8f36f41."
       }
     ]
   },
