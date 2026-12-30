@@ -49,6 +49,8 @@ it('EC-021: explains an empty list, and leads to a new campaign', async () => {
   expect(screen.queryByRole('list')).toBeNull();
   const link = screen.getByRole('link', { name: 'New campaign' });
   expect(link.getAttribute('href')).toBe('#/campaigns/new');
+  const history = screen.getByRole('link', { name: 'Campaign history' });
+  expect(history.getAttribute('href')).toBe('#/campaigns/history');
 });
 
 it('EC-021 AC-1: lists the drafts, newest first, also one without a name', async () => {

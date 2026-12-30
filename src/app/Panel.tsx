@@ -11,6 +11,7 @@ import { EditCustomerPage } from './EditCustomerPage.tsx';
 import { EXAMPLES, ExamplesPage } from './ExamplesPage.tsx';
 import { GroupPage } from './GroupPage.tsx';
 import { GroupsPage } from './GroupsPage.tsx';
+import { HistoryPage } from './HistoryPage.tsx';
 import { ImportPage } from './ImportPage.tsx';
 import { HOME, useAddress } from './leaving.ts';
 import { EmptyState, PageHeading } from './parts.tsx';
@@ -27,6 +28,7 @@ const TEMPLATES = '#/templates';
 const NEW_TEMPLATE = '#/templates/new';
 const CAMPAIGNS = '#/campaigns';
 const NEW_CAMPAIGN = '#/campaigns/new';
+const HISTORY = '#/campaigns/history';
 const SETTINGS = '#/settings';
 const ONE_CUSTOMER = /^#\/customers\/([0-9a-f]{64})(\/edit)?$/;
 const ONE_GROUP = /^#\/groups\/([0-9a-f]{32})$/;
@@ -47,7 +49,7 @@ function menuItemOf(address: string): string {
   if (ONE_GROUP.test(address)) return GROUPS;
   if (address === NEW_TEMPLATE || ONE_TEMPLATE.test(address)) return TEMPLATES;
   if (address === NEW_CAMPAIGN || ONE_CAMPAIGN.test(address)) return CAMPAIGNS;
-  if (campaignTemplateAt(address)) return CAMPAIGNS;
+  if (address === HISTORY || campaignTemplateAt(address)) return CAMPAIGNS;
   if (address === EXAMPLES || exampleAt(address)) return TEMPLATES;
   return address;
 }
@@ -178,6 +180,14 @@ function MenuScreen({ address, account, services }: MenuScreenProps) {
       <>
         <PageHeading name="New campaign" />
         <NewCampaignPage services={services} account={account} />
+      </>
+    );
+  }
+  if (address === HISTORY) {
+    return (
+      <>
+        <PageHeading name="Campaign history" />
+        <HistoryPage services={services} />
       </>
     );
   }

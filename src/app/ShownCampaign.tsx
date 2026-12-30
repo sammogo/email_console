@@ -15,10 +15,12 @@ import {
   type ProgressServices,
 } from '../modules/campaigns/progress.ts';
 import type { Watcher } from '../shared/watcher.ts';
+import { confirmedText, finishText } from './campaign-dates.ts';
 import { CampaignControls } from './CampaignControls.tsx';
 import { CampaignProgress } from './CampaignProgress.tsx';
 import { ENDINGS } from './outcome-texts.ts';
 import { SendingPause } from './SendingPause.tsx';
+import { SentEmail } from './SentEmail.tsx';
 import { useWatch } from './use-watch.ts';
 import { Waiting } from './Waiting.tsx';
 
@@ -58,10 +60,11 @@ interface Props {
   onCheck: () => void;
 }
 
-function MissingDraft() {
+/** Nobody knows whether it was a draft or a confirmed campaign. */
+function MissingCampaign() {
   return (
     <>
-      <p>This campaign draft does not exist.</p>
+      <p>This campaign does not exist.</p>
       <p>
         <a href={LIST}>Back to Campaigns</a>
       </p>
@@ -70,7 +73,7 @@ function MissingDraft() {
 }
 
 export function ShownCampaign({ services, campaign, onCheck }: Props) {
-  if (!campaign) return <MissingDraft />;
+  if (!campaign) return <MissingCampaign />;
   return (
     <>
       <h2>{campaignName(campaign)}</h2>
@@ -138,7 +141,7 @@ interface ConfirmedProps {
 }
 
 function Confirmed({ services, campaign }: ConfirmedProps) {
-  const { counts, subject, confirmedAt, confirmedBy, problem, status } = campaign;
+  const { counts, subject, problem, status } = campaign;
   const isDamaged = hasDamagedCounts(campaign);
   return (
     <>
@@ -168,13 +171,17 @@ function Confirmed({ services, campaign }: ConfirmedProps) {
         <dt>Subject</dt>
         <dd>{subject}</dd>
         <dt>Confirmed</dt>
-        <dd>
-          {confirmedAt.toLocaleString('en-US', { dateStyle: 'full', timeStyle: 'short' })} by{' '}
-          {confirmedBy}
-        </dd>
+        <dd>{confirmedText(campaign)}</dd>
+        {status === 'finished' && (
+          <>
+            <dt>Finish date</dt>
+            <dd>{finishText(campaign)}</dd>
+          </>
+        )}
       </dl>
       <CampaignProgress store={services.campaigns} campaign={campaign} />
       <p>The email and its recipients stay as you confirmed them. They cannot be changed.</p>
+      <SentEmail store={services.campaigns} campaign={campaign} />
     </>
   );
 }

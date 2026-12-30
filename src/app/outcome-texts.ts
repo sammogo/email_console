@@ -39,7 +39,7 @@ export const ENDINGS: Record<Ending, string> = {
   'all-sent': 'All emails were sent.',
   'some-skipped': 'All emails were sent, except to the customers who were skipped.',
   'with-problems':
-    'Finished, but not every email was certainly sent. Open the numbers below to see which ones and why.',
+    'Finished, but not every email was certainly sent. A failed email was not sent, and an uncertain one may have arrived. Open the numbers below to see which customers and why.',
   'none-sent': 'Finished, but no email was sent. Open the numbers below to see why.',
   'none-certain':
     'Finished, but it is not certain that any email was sent. Open the numbers below to see why.',

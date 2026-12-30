@@ -1,16 +1,20 @@
 import type { Clock } from '../../shared/clock.ts';
 import type { StopWatching, Watcher } from '../../shared/watcher.ts';
 import {
+  HISTORY_PER_READ,
+  isConfirmed,
   RESULTS_PER_READ,
   type Campaign,
   type CampaignProblem,
   type ConfirmedCampaign,
+  type HistoryPage,
   type RecipientResult,
   type ResultStatus,
 } from '../../modules/campaigns/campaigns.ts';
 import type { AttemptStore, FrozenContent, Recipient } from '../../modules/campaigns/confirm.ts';
 import type { CampaignCounts, CampaignStore } from '../../modules/campaigns/counts.ts';
 import type { Draft, DraftContent, DraftStore } from '../../modules/campaigns/drafts.ts';
+import { hasEmail } from '../../modules/sending/job-campaign.ts';
 import type { TemplatePicture } from '../../modules/templates/pictures.ts';
 import type { Template, TemplateStore } from '../../modules/templates/templates.ts';
 import { FakeClock } from './fake-clock.ts';
@@ -26,7 +30,7 @@ interface Saved {
   status: Campaign['status'];
   attemptId: string;
   progressAt: Date;
-  frozen?: FrozenContent & { confirmedAt: Date };
+  frozen?: FrozenContent & { confirmedAt: Date; finishedAt?: Date };
   recipients: Map<string, SavedRecipient>;
   pictures: TemplatePicture[];
   problem?: CampaignProblem;
@@ -47,6 +51,8 @@ export class FakeCampaigns implements CampaignStore, DraftStore, AttemptStore {
   results: Partial<Record<ResultStatus, RecipientResult[]>> = {};
   /** How many recipients each call of listResults() read. */
   readonly resultReads: number[] = [];
+  /** How many damaged entries each page of the history has. */
+  unreadable = 0;
   /** The counts of running campaigns that are not in this list otherwise. */
   running: CampaignCounts[] = [];
   /** The same for paused campaigns. */
@@ -97,7 +103,7 @@ export class FakeCampaigns implements CampaignStore, DraftStore, AttemptStore {
   endSending(id: string, counts: CampaignCounts): void {
     const saved = this.#campaigns.get(id)!;
     saved.status = 'finished';
-    saved.frozen!.counts = counts;
+    Object.assign(saved.frozen!, { counts, finishedAt: this.#clock.now() });
   }
 
   runningCounts(): Promise<CampaignCounts[]> {
@@ -226,6 +232,31 @@ export class FakeCampaigns implements CampaignStore, DraftStore, AttemptStore {
     });
   }
 
+  listHistory(): Promise<HistoryPage> {
+    return this.#historyPage(0);
+  }
+
+  #historyPage(start: number): Promise<HistoryPage> {
+    return this.#step(() => {
+      const history = [...this.#campaigns.values()]
+        .map(toCampaign)
+        .filter(isConfirmed)
+        .sort((a, b) => b.confirmedAt.getTime() - a.confirmedAt.getTime());
+      const end = start + HISTORY_PER_READ;
+      const campaigns = history.slice(start, end);
+      this.reads += campaigns.length;
+      const page = { campaigns, unreadable: this.unreadable };
+      return end < history.length ? { ...page, next: () => this.#historyPage(end) } : page;
+    });
+  }
+
+  getPictures(id: string, count: number): Promise<(TemplatePicture | undefined)[]> {
+    return this.#step(() => {
+      this.reads += count;
+      return Array.from({ length: count }, (_, index) => this.pictures(id)[index]);
+    });
+  }
+
   releaseStopped(id: string): Promise<boolean> {
     return this.#step(() => {
       const saved = this.#campaigns.get(id);
@@ -322,10 +353,13 @@ export class FakeCampaigns implements CampaignStore, DraftStore, AttemptStore {
 function toCampaign({ draft, status, attemptId, frozen, problem }: Saved): Campaign {
   const shared = { id: draft.id, name: draft.name, createdAt: draft.createdAt };
   if (frozen && status !== 'draft' && status !== 'preparing') {
-    const { counts, template, confirmedBy, confirmedAt } = frozen;
-    const { subject } = template;
-    const sent = { counts, subject, confirmedBy, confirmedAt, ...(problem && { problem }) };
-    return { ...shared, status, attemptId, ...sent };
+    const { template, details, pictureCount, finishedAt, ...others } = frozen;
+    return {
+      ...{ ...shared, status, attemptId, ...others, subject: template.subject },
+      ...(finishedAt && { finishedAt }),
+      ...(hasEmail(frozen) && { email: { template, details, pictureCount } }),
+      ...(problem && { problem }),
+    };
   }
   return status === 'preparing' ? { ...shared, status, attemptId } : { ...shared, status: 'draft' };
 }

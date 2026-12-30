@@ -1,18 +1,31 @@
 import {
+  Bytes,
+  getCountFromServer,
   getDocFromServer,
   getDocsFromServer,
   onSnapshot,
   runTransaction,
   type Firestore,
 } from 'firebase/firestore';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TemplatePicture } from '../modules/templates/pictures.ts';
 import { EMPTY_TEMPLATE } from '../modules/templates/templates.ts';
 import { FirebaseCampaigns } from './firebase-campaigns.ts';
 
 // Queries and paths become plain text here. tests/rules/campaigns.test.ts uses a real database.
 vi.mock('firebase/firestore', () => ({
-  Bytes: { fromUint8Array: (value: Uint8Array) => ({ saved: value }) },
+  Bytes: class Bytes {
+    saved: Uint8Array;
+    constructor(value: Uint8Array) {
+      this.saved = value;
+    }
+    static fromUint8Array(value: Uint8Array) {
+      return new Bytes(value);
+    }
+    toUint8Array() {
+      return this.saved;
+    }
+  },
   collection: (_database: unknown, ...path: string[]) => path.join('/'),
   // The parent is the database or a collection.
   doc: (parent: string, ...path: string[]) =>
@@ -22,10 +35,12 @@ vi.mock('firebase/firestore', () => ({
   where: (...condition: string[]) => condition.join(' '),
   query: (...parts: string[]) => parts.join(' where '),
   documentId: () => 'ID',
-  orderBy: (field: string) => `sorted by ${field}`,
-  startAfter: (id: string) => `after ${id}`,
+  orderBy: (...order: string[]) => `sorted by ${order.join(' ')}`,
+  startAfter: (last: string | { id: string }) =>
+    typeof last === 'string' ? `after ${last}` : `after the entry ${last.id}`,
   limit: (count: number) => `at most ${count}`,
   onSnapshot: vi.fn(),
+  getCountFromServer: vi.fn(),
   getDocFromServer: vi.fn(),
   getDocsFromServer: vi.fn(),
   runTransaction: vi.fn(),
@@ -433,6 +448,112 @@ it('EC-031 AC-3, AC-7: reads at most 50 recipients with one result, without an i
   expect(getDocsFromServer).toHaveBeenLastCalledWith(`${first} where at most 50`);
   await store.listResults('one', 'skipped', 'bea');
   expect(getDocsFromServer).toHaveBeenLastCalledWith(`${first} where after bea where at most 50`);
+});
+
+describe('EC-033: the history', () => {
+  const time = (value: string) => ({ toDate: () => new Date(value) });
+  /** Some confirmed campaigns, with the numbers from `first` on as their IDs. */
+  const confirmed = (first: number, count: number) =>
+    Array.from({ length: count }, (_, index) => ({
+      id: `${first + index}`,
+      data: () => ({ status: 'finished', confirmedAt: time('2026-01-05T09:00:00.000Z') }),
+    }));
+  const answer = (docs: object[], isMore: boolean) => {
+    vi.mocked(getDocsFromServer).mockResolvedValueOnce({ docs } as never);
+    const data = () => ({ count: isMore ? 1 : 0 });
+    vi.mocked(getCountFromServer).mockResolvedValueOnce({ data } as never);
+  };
+  const HISTORY = 'campaigns where sorted by confirmedAt desc where sorted by ID desc';
+
+  it('AC-5: reads 20 of 60, and each next page after the last entry of the one before', async () => {
+    answer(confirmed(1, 20), true);
+    answer(confirmed(21, 20), true);
+    answer(confirmed(41, 20), false);
+    const first = await store.listHistory();
+    expect(getDocsFromServer).toHaveBeenCalledExactlyOnceWith(`${HISTORY} where at most 20`);
+    const second = await first.next!();
+    const third = await second.next!();
+    const ids = [first, second, third].flatMap(({ campaigns }) => campaigns.map(({ id }) => id));
+    expect(ids).toEqual(Array.from({ length: 60 }, (_, index) => `${index + 1}`));
+    expect(third.next).toBeUndefined();
+    expect(vi.mocked(getDocsFromServer).mock.calls).toEqual([
+      [`${HISTORY} where at most 20`],
+      [`${HISTORY} where after the entry 20 where at most 20`],
+      [`${HISTORY} where after the entry 40 where at most 20`],
+    ]);
+    // It only asks whether there is one more.
+    expect(vi.mocked(getCountFromServer).mock.calls).toEqual([
+      [`${HISTORY} where after the entry 20 where at most 1`],
+      [`${HISTORY} where after the entry 40 where at most 1`],
+      [`${HISTORY} where after the entry 60 where at most 1`],
+    ]);
+  });
+
+  it('AC-5: has no next page, and counts nothing, when a page is not full', async () => {
+    vi.mocked(getDocsFromServer).mockResolvedValue({ docs: confirmed(1, 19) } as never);
+    const page = await store.listHistory();
+    expect([page.campaigns.length, page.unreadable, page.next]).toEqual([19, 0, undefined]);
+    expect(getCountFromServer).not.toHaveBeenCalled();
+  });
+
+  it('counts damaged entries, and still shows the others', async () => {
+    const entries = [
+      { status: 'finished', confirmedAt: 'yesterday', finishedAt: 5, counts: 7, template: null },
+      { status: 'something new' },
+      { status: 'draft' },
+      { status: 'cancelled', confirmedAt: null },
+    ].map((data, index) => ({ id: `${index}`, data: () => data }));
+    vi.mocked(getDocsFromServer).mockResolvedValue({ docs: entries } as never);
+    const { campaigns, unreadable } = await store.listHistory();
+    expect(unreadable).toBe(2);
+    expect(campaigns.map(({ id, confirmedAt }) => [id, confirmedAt])).toEqual([
+      ['0', new Date(0)],
+      ['3', new Date(0)],
+    ]);
+    expect(campaigns.map((one) => 'finishedAt' in one || 'email' in one)).toEqual([false, false]);
+  });
+
+  it('fails with the reason that counting gives, or else with its own', async () => {
+    const [lost, used] = [new Error('unavailable'), new Error('resource-exhausted')];
+    vi.mocked(getDocsFromServer).mockRejectedValue(lost);
+    vi.mocked(getCountFromServer).mockRejectedValueOnce(used);
+    await expect(store.listHistory()).rejects.toBe(used);
+    expect(getCountFromServer).toHaveBeenCalledExactlyOnceWith(`${HISTORY} where at most 1`);
+    vi.mocked(getCountFromServer).mockResolvedValueOnce({} as never);
+    await expect(store.listHistory()).rejects.toBe(lost);
+  });
+
+  it('AC-1, AC-3: gets the finish date and the email as it was confirmed', async () => {
+    const email = {
+      template: { ...EMPTY_TEMPLATE, subject: 'Hello', text: 'We have news.' },
+      details: { name: 'Example Shop', address: '1 Main Street', email: '', phone: '555-0100' },
+      pictureCount: 2,
+    };
+    const finishedAt = time('2026-01-06T10:00:00.000Z');
+    const data = () => ({ status: 'finished', finishedAt, ...email });
+    vi.mocked(getDocFromServer).mockResolvedValue({ id: 'one', data } as never);
+    const campaign = await store.getCampaign('one');
+    expect(campaign).toMatchObject({ finishedAt: new Date('2026-01-06T10:00:00.000Z') });
+    expect((campaign as { email?: object }).email).toEqual(email);
+  });
+
+  it('AC-3: reads as many pictures as were confirmed, in their order', async () => {
+    const { data, ...fields } = rose;
+    const saved: Record<string, object | undefined> = {
+      'campaigns/one/pictures/1': { ...fields, data: Bytes.fromUint8Array(data) },
+      // Damaged.
+      'campaigns/one/pictures/2': { ...fields, data: 'AAAA' },
+    };
+    vi.mocked(getDocFromServer).mockImplementation((path) =>
+      Promise.resolve({ data: () => saved[path as unknown as string] } as never),
+    );
+    expect(await store.getPictures('one', 3)).toEqual([rose, undefined, undefined]);
+    expect(vi.mocked(getDocFromServer).mock.calls).toEqual(
+      [1, 2, 3].map((number) => [`campaigns/one/pictures/${number}`]),
+    );
+    expect(await store.getPictures('one', 0)).toEqual([]);
+    expect(getDocFromServer).toHaveBeenCalledTimes(3);
+  });
 });
 
 it('EC-027: gets a finished campaign with its counts', async () => {
