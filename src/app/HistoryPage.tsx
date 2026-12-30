@@ -1,5 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
-import { flushSync } from 'react-dom';
+import { useCallback, useState } from 'react';
 import type {
   ConfirmedCampaign,
   HistoryPage as Page,
@@ -42,7 +41,6 @@ export function HistoryPage({ services: { campaigns } }: Props) {
 
 function History({ firstPage }: { firstPage: Page }) {
   const [{ campaigns, unreadable, next }, setShown] = useState(firstPage);
-  const list = useRef<HTMLUListElement>(null);
   if (campaigns.length + unreadable === 0) {
     return (
       <EmptyState>
@@ -50,24 +48,17 @@ function History({ firstPage }: { firstPage: Page }) {
       </EmptyState>
     );
   }
-  const show = (page: Page) => {
-    flushSync(() =>
-      setShown({
-        ...page,
-        campaigns: [...campaigns, ...page.campaigns],
-        unreadable: unreadable + page.unreadable,
-      }),
-    );
-    // After the last page, the pressed button is gone. So continue at the first new campaign.
-    if (document.activeElement !== document.body) return;
-    const { children } = list.current!;
-    ((children[campaigns.length] ?? list.current) as HTMLElement).focus();
-  };
+  const show = (page: Page) =>
+    setShown({
+      ...page,
+      campaigns: [...campaigns, ...page.campaigns],
+      unreadable: unreadable + page.unreadable,
+    });
   return (
     <>
-      <ul ref={list} className="list" aria-label="Campaign history" tabIndex={-1}>
+      <ul className="list" aria-label="Campaign history">
         {campaigns.map((campaign) => (
-          <li key={campaign.id} tabIndex={-1}>
+          <li key={campaign.id}>
             <a href={campaignAddress(campaign.id)}>
               <div>{campaignName(campaign)}</div>
               <div>{STATUS_NAMES[campaign.status]}</div>

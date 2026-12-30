@@ -4,6 +4,8 @@ import {
   doc,
   getDocFromServer,
   getDocsFromServer,
+  limit,
+  query,
   type DocumentSnapshot,
   type Firestore,
   type Timestamp,
@@ -61,6 +63,11 @@ export class FirebaseTemplates implements TemplateStore {
   async list(): Promise<Template[]> {
     const { docs } = await getDocsFromServer(collection(this.#database, 'templates'));
     return docs.map(toTemplate);
+  }
+
+  async hasAny(): Promise<boolean> {
+    const one = query(collection(this.#database, 'templates'), limit(1));
+    return (await getDocsFromServer(one)).docs.length > 0;
   }
 
   replace(template: Template, pictures: TemplatePicture[]): Promise<boolean> {
