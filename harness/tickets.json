@@ -1430,7 +1430,7 @@
     ]
   },
   "EC-046": {
-    "status": "qa",
+    "status": "done",
     "failures": 2,
     "ticketHash": "c3cc5983b8e56f5d6ea17b95406a853dc330d4e071e42712265337bebfa7e98f",
     "history": [
@@ -1468,6 +1468,11 @@
         "at": "2026-12-30T09:40:57.931Z",
         "status": "qa",
         "note": "Gates passed (quick) for code 313f8bbeec17."
+      },
+      {
+        "at": "2026-12-30T11:32:02.219Z",
+        "status": "done",
+        "note": "QA passed. Gates passed (full) for code 313f8bbeec17."
       }
     ]
   },
