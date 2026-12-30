@@ -146,30 +146,31 @@ test('EC-045: AC-8 a finished campaign shows "Deleted customer" and the same tot
 }) => {
   await connectAccount();
   await put('settings/sender', { senderId: idOf(SHOP) });
-  for (const name of ['Ana', 'Bea']) await putCustomer(name);
-  await putCampaign(PAST, 'May sale', 'finished', { Ana: 'failed', Bea: 'failed', Cleo: 'sent' });
-  await putCampaign(RUNNING, 'June sale', 'paused', { Ana: 'sent', Bea: 'waiting' });
+  // Not "Ana", because the page of a campaign always names the example customer Ana Example.
+  for (const name of ['Dora', 'Bea']) await putCustomer(name);
+  await putCampaign(PAST, 'May sale', 'finished', { Dora: 'failed', Bea: 'failed', Cleo: 'sent' });
+  await putCampaign(RUNNING, 'June sale', 'paused', { Dora: 'sent', Bea: 'waiting' });
   // A stopped attempt left her in this draft.
-  await putCampaign(DRAFT, 'July sale', 'draft', { Ana: 'waiting' });
+  await putCampaign(DRAFT, 'July sale', 'draft', { Dora: 'waiting' });
   await put('testEmails/one', {
-    ...{ to: OWNER, template: TEMPLATE, details: DETAILS, customerId: idOf(emailOf('Ana')) },
-    ...{ firstName: 'Ana', lastName: 'Lopez', pictureCount: 0, status: 'sent', attempts: 1 },
+    ...{ to: OWNER, template: TEMPLATE, details: DETAILS, customerId: idOf(emailOf('Dora')) },
+    ...{ firstName: 'Dora', lastName: 'Lopez', pictureCount: 0, status: 'sent', attempts: 1 },
     ...{ needsJob: false, requestedAt: new Date() },
   });
-  expect(await readEverything()).toContain('"Ana"');
+  expect(await readEverything()).toContain('"Dora"');
 
-  await askToDelete(page, 'Ana');
+  await askToDelete(page, 'Dora');
   await expect(dialog(page)).toContainText(
-    'Ana will be deleted. If she unsubscribed, her address stays blocked.',
+    'Dora will be deleted. If she unsubscribed, her address stays blocked.',
   );
   await dialog(page).getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(dialog(page)).toHaveCount(0);
   expect(await read('erasures')).not.toContain('customerId');
   await button(page, 'Delete customer').click();
   await confirmDelete(page);
-  const request = await read(`erasures/${codeOf('Ana')}`);
-  expect(request).toContain(idOf(emailOf('Ana')));
-  expect(request).not.toMatch(/"Ana"|Lopez|ana@example\.com/);
+  const request = await read(`erasures/${codeOf('Dora')}`);
+  expect(request).toContain(idOf(emailOf('Dora')));
+  expect(request).not.toMatch(/"Dora"|Lopez|dora@example\.com/);
 
   const before = ['1 sent', '2 failed', '0 uncertain', '0 skipped', '0 remaining'];
   await page.goto(`/#/campaigns/${PAST}`);
@@ -184,13 +185,15 @@ test('EC-045: AC-8 a finished campaign shows "Deleted customer" and the same tot
   await expect(people(page, 'failed')).toHaveCount(2);
   await expect(people(page, 'failed').filter({ hasText: 'Deleted customer' })).toHaveCount(1);
   await expect(people(page, 'failed').filter({ hasText: 'Bea Lopez' })).toHaveCount(1);
-  await expect(page.getByRole('main')).not.toContainText('Ana');
-  await expect(page.getByRole('main')).not.toContainText('ana@example.com');
+  // The email of the campaign is shown below the numbers, and names nobody who was deleted either.
+  await expect(page.getByRole('region', { name: 'Email of this campaign' })).toBeVisible();
+  await expect(page.getByRole('main')).not.toContainText('Dora');
+  await expect(page.getByRole('main')).not.toContainText('dora@example.com');
 
   // Whatever the screen shows, nothing in the database names her any more.
   const everything = await readEverything();
   expect(everything).toContain('"Bea"');
-  expect(everything).not.toMatch(/"Ana"|ana@example\.com/);
+  expect(everything).not.toMatch(/"Dora"|dora@example\.com/);
 });
 
 test('EC-045: AC-8 somebody who was waiting gets no email, and an old link still unsubscribes her', async ({

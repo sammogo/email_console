@@ -118,6 +118,10 @@ function play(start: number, isGentle: boolean) {
     store.remove(`customers/id-${person.address}`);
     store.put(`movedAddresses/id-${person.address}`, { linkCode: person.code });
     saveCustomer({ ...person, address });
+    // The panel takes her block along in the same step.
+    const block = store.data(`suppressions/id-${person.address}`);
+    const path = `suppressions/id-${address}`;
+    if (block) store.put(path, { ...block, ...store.data(path) });
     seen.add('moved');
   };
   const unsubscribe = () => {
@@ -125,6 +129,25 @@ function play(start: number, isGentle: boolean) {
     if (store.data(`unsubscribes/${code}`)) return;
     store.put(`unsubscribes/${code}`, { at: clock.now(), applied: false });
     seen.add(deleted.has(code) ? 'unsubscribed after deleting' : 'unsubscribed');
+  };
+  /** Every address of everybody who asked, also when somebody else has it by now. */
+  const unsubscribedIds = () => {
+    const codes = Array.from({ length: people }, (_, index) => `code${index + 1}`);
+    const asked = codes.filter((code) => store.data(`unsubscribes/${code}`));
+    return new Set(
+      asked.flatMap((code) => store.data(`unsubscribeLinks/${code}`)!['customerIds'] as string[]),
+    );
+  };
+  /** Everybody who is waiting, with the status of the campaign. */
+  const waitingNow = () => {
+    const found = new Map<string, string>();
+    for (const id of CAMPAIGNS) {
+      for (const address of ADDRESSES) {
+        const path = `campaigns/${id}/recipients/id-${address}`;
+        if (store.data(path)?.['status'] === 'waiting') found.set(path, status(id));
+      }
+    }
+    return found;
   };
   const askForTest = () => {
     // Her preview can still be open after she was deleted.
@@ -255,6 +278,10 @@ function play(start: number, isGentle: boolean) {
     /** Whether she was deleted already when the job asked whether she may get the email. */
     let isGone = false;
     let sendingTo = '';
+    /** Who had unsubscribed when the job last looked for requests. */
+    let unsubscribed = new Set<string>();
+    /** Who was waiting right before a step. */
+    let waiting = new Map<string, string>();
     const interrupt = () => {
       if (isDead || now() > until) throw DEAD;
       if (isCalm) return;
@@ -272,11 +299,27 @@ function play(start: number, isGentle: boolean) {
       if (moment === 'before' && kind === 'read' && paths[2]?.startsWith('unsubscribes/')) {
         isGone = deleted.has(paths[2].split('/')[1]!);
       }
+      if (moment === 'before' && kind === 'find' && paths[0] === 'unsubscribes') {
+        unsubscribed = unsubscribedIds();
+      }
       const [first] = changes;
+      const from = moment === 'after' && first && waiting.get(first.path);
+      if (from) {
+        const { status: result, reason } = store.data(first.path)!;
+        const isDecided = result !== 'waiting' && result !== 'sending';
+        // Only erasing also decides about somebody in a paused campaign.
+        const isRight = from === 'running' || (from === 'paused' && reason === 'customer-deleted');
+        if (isDecided && !isRight) {
+          wrong.push(`${first.path} is ${String(reason)} in a campaign that was ${from}`);
+        }
+      }
       if (moment === 'after' && first?.data['status'] === 'sending') {
         const code = store.data(first.path)!['linkCode'] as string | undefined;
         sendingTo = code ? `${first.path.split('/')[1]!} ${code}` : 'test';
         if (code && isGone) wrong.push(`${sendingTo} was started after she was deleted`);
+        if (code && unsubscribed.has(first.path.split('/').at(-1)!)) {
+          wrong.push(`${sendingTo} was started after she unsubscribed`);
+        }
       }
       if (moment === 'after' && kind === 'save') check(paths.join());
       if (moment === 'after') interrupt();
@@ -284,6 +327,7 @@ function play(start: number, isGentle: boolean) {
         seen.add(`lost ${kind}`);
         throw new JobError(kind === 'save' ? 'maybe-saved' : 'no-answer');
       }
+      if (kind === 'save') waiting = moment === 'before' ? waitingNow() : new Map<string, string>();
     };
     const send = ({ to, subject }: { to: string; subject: string }) => {
       interrupt();
