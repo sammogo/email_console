@@ -1430,7 +1430,7 @@
     ]
   },
   "EC-046": {
-    "status": "approved",
+    "status": "in_progress",
     "failures": 0,
     "ticketHash": "c3cc5983b8e56f5d6ea17b95406a853dc330d4e071e42712265337bebfa7e98f",
     "history": [
@@ -1438,6 +1438,11 @@
         "at": "2026-12-28T17:35:52.018Z",
         "status": "approved",
         "note": "Approved by the project owner."
+      },
+      {
+        "at": "2026-12-30T08:18:31.782Z",
+        "status": "in_progress",
+        "note": "Work started."
       }
     ]
   },
