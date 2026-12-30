@@ -131,27 +131,26 @@ it('EC-034: frees the memory of the file after leaving', async () => {
 
 it('EC-034 AC-5: names the campaigns whose recipients are left out', async () => {
   const { services } = open();
-  const { records } = services.backups;
+  const { backups } = services;
+  const { records } = backups;
   // At noon, so that it is the same day in most time zones.
   const confirmedAt = new Date('2026-01-02T12:00:00.000Z');
   records.set('campaigns/a', { status: 'finished', name: 'Spring sale', confirmedAt });
   records.set('campaigns/b', { status: 'finished' });
   for (const id of ['a', 'b']) records.set(`campaigns/${id}/recipients/ana`, {});
   // With the 2 settings and 4 records above, this is 2 too many.
-  for (let index = 0; index < MAX_RECORDS - 4; index++) records.set(`suppressions/${index}`, {});
+  const count = backups.count.bind(backups);
+  backups.count = (name) =>
+    name === 'suppressions' ? Promise.resolve(MAX_RECORDS - 4) : count(name);
   await press();
-  const list = await screen.findByRole(
-    'list',
-    { name: 'Campaigns without recipients' },
-    { timeout: 20_000 },
-  );
+  const list = await screen.findByRole('list', { name: 'Campaigns without recipients' });
   const names = within(list).getAllByRole('listitem');
   expect(names.map(({ textContent }) => textContent)).toEqual([
     'Campaign without a name',
     'Spring sale, confirmed on January 2, 2026',
   ]);
   expect(offerFile).toHaveBeenCalledOnce();
-}, 30_000);
+});
 
 it('EC-034 AC-5: explains when it does not fit at all, and offers no file', async () => {
   const { services } = open();

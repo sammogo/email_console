@@ -21,9 +21,14 @@
  * - When a customer in the file is blocked, deleted or gets another address before the customers are
  *   read completely, that block, erase request or old address is in the file too.
  * - A request to unsubscribe always has its link in the file.
+ * - When the file names a customer whose request to erase was saved before the requests are read, the
+ *   result says so in `hasOpenErasures`, also when the cloud job already finished that request. She is
+ *   known by her link code, so somebody who was added again, with a new code, causes no warning. An
+ *   entry without a link code cannot be erased, so its request stays open, which is a warning too.
  * - What is added or changed meanwhile can be there or not. The counts of a campaign that is being
  *   sent can be a little older than its recipients, and a template that is saved at that moment can
  *   have older text than pictures.
+ * - A customer without a link code is not in the file. The rules never let the panel save one.
  */
 import { toBase64 } from '../../shared/base64.ts';
 import type { Clock } from '../../shared/clock.ts';
@@ -119,7 +124,10 @@ export type BackupResult =
       /** The text of the file in pieces, because one text could be too long for a phone. */
       parts: string[];
       leftOut: LeftOutCampaign[];
-      /** The names of customers who were just deleted can still be in the campaigns. */
+      /**
+       * The file can name a deleted customer: a request to erase is still open, or it was finished
+       * after her name was read.
+       */
       hasOpenErasures: boolean;
     }
   /** It does not fit, even without the recipients of all finished campaigns. */
@@ -171,6 +179,8 @@ class Making {
   /** The text of each page that was read. */
   readonly #pages: Record<BackupKind, string[]> = forEachKind(() => []);
   readonly #counts: BackupCounts = forEachKind(() => 0);
+  /** The link codes of everybody whose name or address is in the file. */
+  readonly #named = new Set<unknown>();
 
   constructor({ backups, clock }: BackupServices, isWanted: () => boolean) {
     this.#store = backups;
@@ -212,9 +222,9 @@ class Making {
     await this.#each(campaignPictures, (path) => this.#readAll('campaignPictures', path));
     for (const campaign of confirmed) {
       if (leftOut.includes(campaign)) continue;
-      await this.#readAll('campaignRecipients', recipientsOf(campaign));
+      await this.#readAll('campaignRecipients', recipientsOf(campaign), this.#remember);
     }
-    await this.#readAll('customers', 'customers');
+    await this.#readAll('customers', 'customers', this.#remember);
     // After the customers, whose records name their groups.
     await this.#readAll('groups', 'groups');
     for (const path of SETTINGS) {
@@ -228,8 +238,8 @@ class Making {
     await this.#readAll('movedAddresses', 'movedAddresses');
     await this.#readAll('suppressions', 'suppressions');
     let hasOpenErasures = false;
-    await this.#readAll('erasures', 'erasures', ({ data }) => {
-      hasOpenErasures ||= data['done'] !== true;
+    await this.#readAll('erasures', 'erasures', ({ path, data }) => {
+      hasOpenErasures ||= data['done'] !== true || this.#named.has(idOf(path));
     });
     this.#checkWanted();
 
@@ -242,6 +252,11 @@ class Making {
       hasOpenErasures,
     };
   }
+
+  /** An erased entry keeps its link code, but names nobody. */
+  #remember = ({ data: { linkCode, email, firstName, lastName } }: SavedRecord): void => {
+    if (email || firstName || lastName) this.#named.add(linkCode);
+  };
 
   #countEach(collections: string[]): Promise<number[]> {
     return this.#each(collections, (path) => this.#store.count(path));
@@ -313,6 +328,8 @@ const forEachKind = <T>(make: () => T) =>
 
 const sum = (numbers: number[]): number => numbers.reduce((total, one) => total + one, 0);
 
+const idOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
+
 const recipientsOf = ({ path }: ReadCampaign): string => `${path}/recipients`;
 
 /** A campaign with a damaged date counts as the oldest. */
@@ -321,7 +338,7 @@ const timeOf = ({ shown }: ReadCampaign): number => shown.confirmedAt?.getTime()
 function toCampaign({ path, data }: SavedRecord): ReadCampaign {
   const { name, status, confirmedAt } = data;
   const shown = {
-    id: path.slice(path.lastIndexOf('/') + 1),
+    id: idOf(path),
     name: typeof name === 'string' ? name : '',
     ...(confirmedAt instanceof Date && { confirmedAt }),
   };

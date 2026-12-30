@@ -24,6 +24,8 @@ export class FakeBackups implements BackupStore {
     await this.#step(`page ${collection}`);
     const keyOf = ({ path, data }: SavedRecord) => (orderBy ? String(data[orderBy]) : path);
     const page = this.#in(collection)
+      // Firestore leaves out a record without the field that decides the order.
+      .filter(({ data }) => !orderBy || data[orderBy] !== undefined)
       .filter((record) => !after || keyOf(record) > keyOf(after))
       .sort((a, b) => (keyOf(a) < keyOf(b) ? -1 : 1))
       .slice(0, limit);

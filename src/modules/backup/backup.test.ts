@@ -97,11 +97,15 @@ describe('what is in the file', () => {
     });
   });
 
-  it('AC-3: holds the format version and the date, and no sending account', async () => {
-    put('allowedUsers/owner@example.com');
+  it('AC-3: holds the version and the date, but no list of approved or sending accounts', async () => {
+    const [owner, helper] = ['owner@example.com', 'helper@example.com'];
+    put(`allowedUsers/${owner}`);
+    put(`allowedUsers/${helper}`);
     put('senders/account-1', { email: 'shop@example.com' });
     put('settings/sender', { senderId: 'account-1' });
-    put('campaigns/a', { status: 'finished' });
+    // The one exception: a campaign keeps who made and confirmed it, because the history shows it.
+    const campaign = { status: 'finished', createdBy: owner, confirmedBy: owner };
+    put('campaigns/a', campaign);
     put('campaigns/a/recipients/ana', { status: 'sent', senderId: 'account-1' });
     const result = ready(await make());
     const { app, formatVersion, createdAt, records } = read(result);
@@ -113,7 +117,11 @@ describe('what is in the file', () => {
     expect(records.campaignRecipients).toEqual([
       { path: 'campaigns/a/recipients/ana', data: { status: 'sent' } },
     ]);
-    expect(result.parts.join('')).not.toMatch(/account-1|owner@example\.com|shop@example\.com/);
+    expect(records.campaigns).toEqual([{ path: 'campaigns/a', data: campaign }]);
+    const text = result.parts.join('');
+    // Only in the two fields above.
+    expect(text.split(owner)).toHaveLength(3);
+    expect(text).not.toMatch(/account-1|helper@example\.com|shop@example\.com|allowedUsers/);
   });
 
   it('AC-2: keeps dates to the millisecond and pictures to the byte, at any depth', async () => {
@@ -289,6 +297,46 @@ describe('data that changes meanwhile', () => {
       expect(result.hasOpenErasures).toBe(true);
     },
   );
+
+  it.each(['email', 'firstName', 'lastName'])(
+    'warns about a finished request when only her %s is in the file',
+    async (field) => {
+      put('campaigns/a', { status: 'cancelled' });
+      put('campaigns/a/recipients/ana', { linkCode: 'ab', [field]: 'Ana' });
+      put('erasures/ab', { customerId: 'ana', done: true });
+      expect(ready(await make()).hasOpenErasures).toBe(true);
+    },
+  );
+
+  it('does not warn about a finished request when the file does not name her', async () => {
+    const nobody = { email: '', firstName: '', lastName: '', isErased: true };
+    put('erasures/ab', { customerId: 'ana', done: true });
+    put('campaigns/a', { status: 'finished' });
+    put('campaigns/a/recipients/ana', { linkCode: 'ab', ...nobody });
+    // A damaged entry without a link code.
+    put('campaigns/a/recipients/bea', { firstName: 'Bea' });
+    // A draft holds only her ID and code. The rest is of an attempt that stopped.
+    const audience = { customerIds: ['ana'], linkCodes: ['ab'] };
+    put('campaigns/draft', { status: 'draft', audience });
+    put('campaigns/draft/recipients/ana', { linkCode: 'ab', firstName: 'Ana' });
+    // She was added again, with the same address and a new link code.
+    put('customers/ana', { linkCode: 'cd', firstName: 'Ana' });
+    put('campaigns/b', { status: 'finished' });
+    put('campaigns/b/recipients/ana', { linkCode: 'cd', firstName: 'Ana' });
+    expect(ready(await make()).hasOpenErasures).toBe(false);
+  });
+
+  it('does not warn about somebody whose campaign entry was left out', async () => {
+    put('erasures/ab', { customerId: 'ana', done: true });
+    put('campaigns/a', { status: 'finished' });
+    put('campaigns/a/recipients/ana', { linkCode: 'ab', firstName: 'Ana' });
+    const count = backups.count.bind(backups);
+    backups.count = (name) =>
+      name === 'customers' ? Promise.resolve(MAX_RECORDS - 4) : count(name);
+    const result = ready(await make());
+    expect(result.leftOut).toHaveLength(1);
+    expect(result.hasOpenErasures).toBe(false);
+  });
 
   it('a customer who unsubscribes while the customers are read is blocked in the file', async () => {
     putMany('customers', 900);
