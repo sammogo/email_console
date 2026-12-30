@@ -18,6 +18,21 @@ const saved = async (name: string): Promise<Saved[]> => {
   expect(response.status).toBe(200);
   return ((await response.json()) as { documents?: Saved[] }).documents ?? [];
 };
+/** One customer, and one link entry that has her link code and leads only to her. */
+const expectOnlyAna = async () => {
+  const customers = await saved('customers');
+  expect(customers).toHaveLength(1);
+  expect(customers[0]!.fields).toMatchObject({
+    email: { stringValue: 'ana@example.com' },
+    firstName: { stringValue: 'Ana' },
+  });
+  const links = await saved('unsubscribeLinks');
+  expect(links).toHaveLength(1);
+  expect(links[0]!.name.split('/').at(-1)).toBe(customers[0]!.fields['linkCode']!.stringValue);
+  expect(links[0]!.fields['customerIds']!.arrayValue!.values).toEqual([
+    { stringValue: customers[0]!.name.split('/').at(-1) },
+  ]);
+};
 
 const signIn = async (page: Page) => {
   await page.goto('/#/customers');
@@ -167,12 +182,48 @@ test('EC-004: when the reply to a save is lost, she is still saved only once', a
     await route.abort('connectionreset');
   });
   await add(page, 'ana@example.com', 'Ana');
-  // The library tries again and finds her, so the owner gets a link to her instead of a second one.
-  await page.getByRole('alert').getByRole('link').click({ timeout: 20_000 });
-  await expect(page.getByRole('definition')).toHaveText(['Ana', 'ana@example.com']);
+  // The library tries again and finds her with the same link code, so she was saved (EC-010).
+  await expect(page.getByRole('status')).toHaveText('Ana was added.', { timeout: 20_000 });
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(page.getByText('1 customer', { exact: true })).toBeVisible();
+  await expect(rows(page)).toHaveText(['Anaana@example.com']);
   expect(lost).toBe(1);
-  expect(await saved('customers')).toHaveLength(1);
-  expect(await saved('unsubscribeLinks')).toHaveLength(1);
+  await expectOnlyAna();
+
+  await page.reload();
+  await expect(rows(page)).toHaveText(['Anaana@example.com']);
+  // Adding her once more is a real duplicate.
+  await add(page, 'ANA@example.com', 'Other');
+  await page.getByRole('alert').getByRole('link').click();
+  await expect(page.getByRole('definition')).toHaveText(['Ana', 'ana@example.com']);
+  await expectOnlyAna();
+});
+
+test('EC-004 AC-6: when a reply is lost and another device was first, nobody is called added', async ({
+  page,
+  context,
+}) => {
+  await signIn(page);
+  const other = await context.newPage();
+  await other.goto('/#/customers');
+  await expect(addButton(other)).toBeVisible();
+  const statuses: number[] = [];
+  await page.route(/documents:commit/, async (route) => {
+    if (route.request().method() !== 'POST' || statuses.length > 0) return route.continue();
+    // This device has already seen that nobody has the address.
+    await add(other, 'ana@example.com', 'Ana');
+    await expect(other.getByRole('status')).toHaveText('Ana was added.');
+    statuses.push((await route.fetch()).status());
+    await route.abort('connectionreset');
+  });
+  await add(page, 'ANA@example.com', 'Other');
+  const alert = page.getByRole('alert');
+  await expect(alert).toContainText('already exists', { timeout: 20_000 });
+  await expect(page.getByRole('status')).toHaveCount(0);
+  expect(statuses).toEqual([409]);
+  await expectOnlyAna();
+  await alert.getByRole('link').click();
+  await expect(page.getByRole('definition')).toHaveText(['Ana', 'ana@example.com']);
 });
 
 test('EC-004 AC-7: 120 saved customers open in pages of 50', async ({ page }) => {
