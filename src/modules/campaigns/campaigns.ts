@@ -60,10 +60,12 @@ export type ResultStatus = keyof OutcomeReasons;
 export interface RecipientResult {
   /** The ID of the customer. */
   id: string;
-  /** Empty when the entry is damaged, as the names. */
+  /** Empty when the entry is damaged or erased, as the names. */
   email: string;
   firstName: string;
   lastName: string;
+  /** She was deleted, so the cloud job erased her name and address. */
+  isErased?: true;
   /** The saved code, which can be unknown. */
   reason: string | undefined;
 }

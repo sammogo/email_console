@@ -16,6 +16,11 @@ const DAY = 24 * 60;
 const LIMIT = 4;
 const ACCOUNTS = ['one', 'two'].map((id) => ({ id: `${id}-id`, email: `${id}@example.com` }));
 const NAMES = ['ana', 'bea', 'cleo', 'dora', 'emma'];
+/** EC-045: these are decided without an email. The last one unsubscribes at any moment, or never. */
+const UNBUILDABLE = 'abby';
+const BOUNCED = 'cara';
+const LEAVING = 'dina';
+const EVERYBODY = [...NAMES, UNBUILDABLE, BOUNCED, LEAVING];
 const CAMPAIGNS = ['aster', 'zinnia'];
 const DEAD = new Error('The program is gone.');
 
@@ -55,7 +60,8 @@ function play(start: number) {
       counts: newCounts(names.length),
     });
     for (const name of names) {
-      const person = { email: `${name}@example.com`, linkCode: name };
+      const email = name === UNBUILDABLE ? name : `${name}@example.com`;
+      const person = { email, linkCode: name };
       const names = { firstName: name, lastName: '' };
       const waiting = { status: 'waiting', attempts: 0 };
       store.put(`campaigns/${id}/recipients/${name}`, { ...person, ...names, ...waiting });
@@ -106,6 +112,8 @@ function play(start: number) {
     let isDead = false;
     /** Whether the last step found this campaign running, right before Gmail gets the email. */
     let mayLeave: string | undefined;
+    /** EC-045: who was waiting in a campaign that was not running, right before a step. */
+    let resting = new Set<string>();
     /** Anything can happen between two steps, also another run. */
     const interrupt = () => {
       if (isDead || now() > until) throw DEAD;
@@ -120,10 +128,20 @@ function play(start: number) {
       else if (chance < 0.06) choose();
       else if (chance < 0.09 && depth < 3) run();
       else if (chance < 0.12) clock.advanceMinutes(random() * 2);
+      else if (chance > 0.998 && !store.data(`unsubscribes/${LEAVING}`)) {
+        store.put(`unsubscribes/${LEAVING}`, { at: clock.now(), applied: false });
+      }
     };
     const watch: WatchSteps = ({ kind, paths, changes }, moment) => {
       const [first] = changes;
       mayLeave = undefined;
+      if (moment === 'after' && first && resting.has(first.path)) {
+        const { status: result, reason } = store.data(first.path)!;
+        // A stop right before "sending" is saved is found by the last question before the email.
+        if (result !== 'waiting' && result !== 'sending') {
+          wrong.push(`${first.path} is ${String(result)} (${String(reason)}) after a stop`);
+        }
+      }
       if (moment === 'after' && kind === 'read' && paths.length === 1) {
         const id = CAMPAIGNS.find((one) => paths[0] === `campaigns/${one}`);
         if (id && status(id) === 'running') mayLeave = id;
@@ -152,6 +170,13 @@ function play(start: number) {
         seen.add(`lost ${kind}`);
         throw new JobError(kind === 'save' ? 'maybe-saved' : 'no-answer');
       }
+      resting = new Set();
+      if (kind !== 'save' || moment === 'after') return;
+      const stopped = CAMPAIGNS.filter((id) => status(id) !== 'running');
+      const entries = stopped.flatMap((id) =>
+        EVERYBODY.map((name) => `campaigns/${id}/recipients/${name}`),
+      );
+      resting = new Set(entries.filter((path) => store.data(path)?.['status'] === 'waiting'));
     };
     const send = ({ to, subject }: { to: string; subject: string }) => {
       if (!isCalm && mayLeave !== subject) wrong.push(`${subject} was not running for ${to}`);
@@ -183,8 +208,10 @@ function play(start: number) {
   store.put('settings/sender', { senderId: ACCOUNTS[0]!.id });
   // As it was saved before EC-032, without the list of those who were started.
   store.put('worker/state', { sentAt: [] });
+  store.put(`suppressions/${BOUNCED}`, { bouncedAt: clock.now() });
+  store.put(`unsubscribeLinks/${LEAVING}`, { customerIds: [LEAVING] });
   for (const id of CAMPAIGNS) {
-    add(id, NAMES);
+    add(id, EVERYBODY);
     clock.advanceMinutes(1);
   }
   let mostStarted = 0;
@@ -244,12 +271,22 @@ it('EC-032: any mix of stops, runs, crashes and lost answers sends nobody a seco
     for (const id of CAMPAIGNS) {
       expect(story.isConsistent(id), when).toBe(true);
       expect(['finished', 'cancelled'], when).toContain(story.status(id));
-      for (const { firstName, status } of story.people(id)) {
+      for (const { firstName, status, reason } of story.people(id)) {
         const isAccepted = story.accepted.includes(`${id} ${firstName as string}`);
         // Only a cancelled campaign may leave somebody without any result.
-        const ends = ['sent', 'failed', 'uncertain'];
+        let ends = ['sent', 'failed', 'uncertain'];
+        if (firstName === UNBUILDABLE) ends = ['failed'];
+        if (firstName === BOUNCED) ends = ['skipped'];
+        if (firstName === LEAVING) ends.push('skipped');
         if (story.status(id) === 'cancelled') ends.push('waiting');
         expect(ends, when).toContain(status);
+        if (status === 'failed') {
+          expect(reason === 'cannot-be-built', when).toBe(firstName === UNBUILDABLE);
+        }
+        if (status === 'skipped') {
+          expect(reason, when).toBe(firstName === BOUNCED ? 'bounced' : 'unsubscribed');
+          seen.add(reason as string);
+        }
         if (status !== 'uncertain') expect(isAccepted, when).toBe(status === 'sent');
         seen.add(`${story.status(id)}: ${status as string}`);
       }
@@ -262,14 +299,17 @@ it('EC-032: any mix of stops, runs, crashes and lost answers sends nobody a seco
     for (const one of story.seen) seen.add(one);
   }
   expect([...seen].sort()).toEqual([
-    ...['cancelled: failed', 'cancelled: sent', 'cancelled: uncertain', 'cancelled: waiting'],
+    'bounced',
+    ...['cancelled: failed', 'cancelled: sent', 'cancelled: skipped'],
+    ...['cancelled: uncertain', 'cancelled: waiting'],
     'crash',
-    ...['finished: failed', 'finished: sent', 'finished: uncertain'],
+    ...['finished: failed', 'finished: sent', 'finished: skipped', 'finished: uncertain'],
     ...['lost find', 'lost read', 'lost save'],
     'paused at the end',
     ...['paused to cancelled', 'paused to cancelled during a run'],
     ...['paused to running', 'paused to running during a run'],
     ...['running to cancelled', 'running to cancelled during a run'],
     ...['running to paused', 'running to paused during a run'],
+    'unsubscribed',
   ]);
 }, 60_000);

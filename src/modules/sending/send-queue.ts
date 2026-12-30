@@ -11,8 +11,9 @@
  * before it gets nothing, whichever of her links she used. If she does so between this moment and
  * the handing over, which is always less than a minute, she can still get this one email.
  *
- * The same check reads which account the owner chose. Every copy of the job applies requests, ends
- * old "sending" entries and reports itself, but only the copy of the chosen account sends.
+ * The same check reads which account the owner chose. Every copy of the job applies requests, erases
+ * deleted customers, ends old "sending" entries and reports itself, but only the copy of the chosen
+ * account sends.
  *
  * The owner can pause or cancel a campaign at any moment. The check reads that too, and the job reads
  * it once more right before Gmail gets the email. When the campaign stopped before that, the
@@ -27,8 +28,10 @@ import type { TemplatePicture } from '../templates/pictures.ts';
 import { applyRequests } from './apply-requests.ts';
 import { buildEmail } from './build-email.ts';
 import { picturesOf, readPictures } from './campaign-pictures.ts';
-import { checkBeforeEmail, isRunning } from './check-before-email.ts';
+import { checkBeforeEmail, isDeleted, isRunning } from './check-before-email.ts';
 import type { EmailMessage, EmailSender } from './email-sender.ts';
+import { eraseCustomers } from './erase-customers.ts';
+import { DELETED } from './erased.ts';
 import { handOver, type SendResult } from './hand-over.ts';
 import { readCampaign, readCounted, readRecipient, type JobCampaign } from './job-campaign.ts';
 import type { JobDatabase, StoredRecord } from './job-database.ts';
@@ -157,6 +160,8 @@ class QueueRun {
     for (const started of this.#attempt(() => this.#limit.listStarted()) ?? []) {
       this.#attempt(() => this.#closeStarted(started));
     }
+    // This can change them too. It comes after closing, because it leaves everybody who is "sending".
+    this.#attempt(() => eraseCustomers(this.#services.database, this.#services.clock));
     const campaigns = this.#find('campaigns', 'running', MAX_CAMPAIGNS)
       .flatMap((record) => this.#attempt(() => readCampaign(record)) ?? [])
       .sort((a, b) => a.confirmedAt.getTime() - b.confirmedAt.getTime());
@@ -336,11 +341,16 @@ class QueueRun {
     const person = readRecipient(recipient);
     const built =
       person && buildEmail({ template, details, siteAddress, customer: person.customer, pictures });
-    if (built?.status !== 'built') {
-      const outcome: Outcome = { status: 'failed', reason: 'cannot-be-built' };
-      saveOutcome(this.#services, campaign, recipient, outcome);
+    /**
+     * She gets no email. This run may have read the campaign long ago, so it only counts while the
+     * campaign is really running. Otherwise she stays as she is, and sendWaiting() ends here.
+     */
+    const decide = (outcome: Outcome): true => {
+      saveOutcome(this.#services, campaign, recipient, outcome, ['running']);
       return true;
-    }
+    };
+    // An erased address cannot be built either, but only a campaign that is not running has one.
+    if (built?.status !== 'built') return decide({ status: 'failed', reason: 'cannot-be-built' });
     const { attempts, customer } = person!;
     // Read before checking and saving, so that nobody can take this email for younger than it is.
     // LATEST_HAND_OVER then also limits how old the check can be when Gmail gets the email, even
@@ -353,9 +363,11 @@ class QueueRun {
     // It is unclear whether she may get it, so she keeps waiting.
     if (!isLooked) return false;
     if (this.#requests.concerns(recipient.path.split('/').at(-1)!)) {
-      const outcome: Outcome = { status: 'skipped', reason: 'unsubscribed' };
-      saveOutcome(this.#services, campaign, recipient, outcome);
-      return true;
+      // Only for the few who are concerned, so that her name does not stay when she was deleted too.
+      const { path } = recipient;
+      const isErased = this.#attempt(() => isDeleted(database, path, customer.linkCode));
+      if (isErased === undefined) return false;
+      return decide(isErased ? DELETED : { status: 'skipped', reason: 'unsubscribed' });
     }
     const check = this.#attempt(() => checkBeforeEmail(this.#services, recipient, customer));
     if (check?.status === 'not-chosen') this.#isReplaced = true;
@@ -363,9 +375,8 @@ class QueueRun {
     // She keeps waiting.
     if (!check || check.status === 'not-chosen' || check.status === 'not-running') return false;
     if (check.status === 'blocked') {
-      const outcome: Outcome = { status: 'skipped', reason: check.reason };
-      saveOutcome(this.#services, campaign, recipient, outcome);
-      return true;
+      const { reason } = check;
+      return decide(reason === 'customer-deleted' ? DELETED : { status: 'skipped', reason });
     }
     // The check allows nobody without an own account.
     const senderId = account!.id;

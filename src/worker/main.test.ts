@@ -16,9 +16,9 @@ describe('runQueue', () => {
   it('EC-026, AC-1: looks for running campaigns in the project, and sends nothing without one', () => {
     const apps = new FakeAppsScript();
     expect(runQueue(apps)).toEqual({ sent: 0 });
-    // The second reads whom an earlier run left behind (EC-032), the fourth looks for test emails
-    // (EC-030), and the last two report the account (EC-043).
-    expect(apps.requests).toHaveLength(6);
+    // The second reads whom an earlier run left behind (EC-032), the third looks for deleted customers
+    // (EC-045), the fifth for test emails (EC-030), and the last two report the account (EC-043).
+    expect(apps.requests).toHaveLength(7);
     // EC-028: first the open requests to unsubscribe.
     expect(JSON.parse(apps.requests[0]!.options.payload)).toEqual({
       structuredQuery: {
@@ -33,7 +33,7 @@ describe('runQueue', () => {
         limit: 50,
       },
     });
-    const { url, options } = apps.requests[2]!;
+    const { url, options } = apps.requests[3]!;
     expect(url).toBe(
       'https://firestore.googleapis.com/v1/projects/demo-example-shop/databases/(default)/documents:runQuery',
     );
@@ -75,6 +75,8 @@ describe('runQueue', () => {
     apps.answer([]);
     // EC-032: no earlier run left anybody behind.
     apps.answer([{ found: { name: state, updateTime, fields: toRestFields({ sentAt: [] }) } }]);
+    // EC-045: no customer was deleted.
+    apps.answer([]);
     apps.answer([{ document: { name: root, updateTime, fields: campaign } }]);
     apps.answer([]);
     // EC-030: no test email.
@@ -109,10 +111,10 @@ describe('runQueue', () => {
     expect(runQueue(apps, clock)).toEqual({ sent: 1 });
     expect(apps.emails).toMatchObject([{ to: 'ana@example.com', name: 'Shop', subject: 'Hello' }]);
     expect(apps.emails[0]!.body).toContain('https://shop.example.com/unsubscribe#code1');
-    // 4 searches for work, who was left behind, the limit, the own report, who waits, new requests, the
+    // 5 searches for work, who was left behind, the limit, the own report, who waits, new requests, the
     // check, "sending", the campaign again, the result, and the report.
-    expect(apps.requests).toHaveLength(14);
-    const saved = JSON.parse(apps.requests[10]!.options.payload) as { writes: unknown[] };
+    expect(apps.requests).toHaveLength(15);
+    const saved = JSON.parse(apps.requests[11]!.options.payload) as { writes: unknown[] };
     expect(saved.writes).toMatchObject([
       {
         update: {
@@ -166,7 +168,8 @@ describe('runQueue', () => {
       'This copy of the job could not read the address of its Gmail account, so it sends nothing.',
     );
     expect(apps.requests[0]!.options.payload).toContain('"unsubscribes"');
-    expect(apps.requests).toHaveLength(4);
+    expect(apps.requests[2]!.options.payload).toContain('"erasures"');
+    expect(apps.requests).toHaveLength(5);
     expect(apps.isLocked).toBe(false);
   });
 
@@ -196,7 +199,7 @@ describe('runQueue', () => {
       });
       expect(runQueue(apps)).toEqual({ sent: 0 });
       expect(calls).toEqual(busy ? ['try for 0 ms'] : ['try for 0 ms', 'release']);
-      expect(apps.requests).toHaveLength(busy ? 0 : 6);
+      expect(apps.requests).toHaveLength(busy ? 0 : 7);
     },
   );
 

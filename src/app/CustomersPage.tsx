@@ -1,10 +1,12 @@
 import { useCallback, useState } from 'react';
 import type { AddServices } from '../modules/contacts/customers.ts';
 import { sortByName, type Group, type GroupServices } from '../modules/groups/groups.ts';
+import type { SenderServices } from '../modules/sending/sending-account.ts';
 import { AddCustomer } from './AddCustomer.tsx';
 import { AddToGroup } from './AddToGroup.tsx';
 import { customerCount, PAGE_SIZE, readAll, withNextPage, type Loaded } from './customer-pages.ts';
 import { CustomerList } from './CustomerList.tsx';
+import { ErasureNotice } from './ErasureNotice.tsx';
 import { EmptyState } from './parts.tsx';
 import { SearchCustomers } from './SearchCustomers.tsx';
 import { SelectCustomers } from './SelectCustomers.tsx';
@@ -15,7 +17,7 @@ import { Waiting } from './Waiting.tsx';
 
 const IMPORT = '#/customers/import';
 
-type PageServices = AddServices & Pick<GroupServices, 'groups'>;
+type PageServices = AddServices & Pick<GroupServices, 'groups'> & SenderServices;
 
 export function CustomersPage({ services }: { services: PageServices }) {
   const { customers: store, groups } = services;
@@ -27,7 +29,12 @@ export function CustomersPage({ services }: { services: PageServices }) {
   }, [store, groups]);
   const { outcome, retry } = useTask(load);
   if (outcome.status !== 'done') return <Waiting outcome={outcome} retry={retry} />;
-  return <AddAndList services={services} {...outcome.value} />;
+  return (
+    <>
+      <ErasureNotice services={services} />
+      <AddAndList services={services} {...outcome.value} />
+    </>
+  );
 }
 
 interface AddAndListProps {

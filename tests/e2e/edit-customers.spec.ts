@@ -43,7 +43,8 @@ const add = async (page: Page, email: string, firstName: string, lastName = '') 
   await page.getByLabel('Last name (optional)').fill(lastName);
   await page.getByLabel('Email address').fill(email);
   await button(page, 'Add customer').click();
-  await expect(page.getByRole('status')).toHaveText(
+  // EC-045: after a deletion, the page can also say that no account can erase her yet.
+  await expect(page.getByRole('status').filter({ hasNotText: 'you deleted' })).toHaveText(
     `${`${firstName} ${lastName}`.trim()} was added.`,
   );
 };
@@ -163,7 +164,8 @@ test('EC-007 AC-6, AC-7: a taken address is refused, and an unsubscribe survives
   await openEdit(page);
   await button(page, 'Delete customer').click();
   await expect(page.getByRole('dialog')).toContainText(
-    'Ana will be deleted. This cannot be undone. If she unsubscribed, her address stays blocked.',
+    // EC-045 adds what happens to her in past campaigns.
+    'Ana will be deleted. If she unsubscribed, her address stays blocked.',
   );
   await confirm(page, 'Cancel');
   expect(await saved('customers')).toHaveLength(2);

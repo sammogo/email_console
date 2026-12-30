@@ -405,6 +405,23 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/unsubscribeLinks/$(code));
     }
 
+    // Requests to erase a deleted customer from the campaigns. Each is saved in the same step in which
+    // she is deleted, and only the cloud job changes it after that. It holds no name or address.
+    match /erasures/{code} {
+      allow read: if isApproved();
+      allow create: if isApproved()
+        && isLinkCode(code)
+        && request.resource.data.keys().hasOnly(['customerId', 'requestedAt', 'done'])
+        && request.resource.data.customerId is string
+        && request.resource.data.customerId.matches('[0-9a-f]{64}')
+        && request.resource.data.requestedAt == request.time
+        && request.resource.data.done == false
+        && get(/databases/$(database)/documents/customers/$(request.resource.data.customerId))
+          .data.linkCode == code
+        && !existsAfter(
+          /databases/$(database)/documents/customers/$(request.resource.data.customerId));
+    }
+
     // Which customer moved away from an address, so that an import does not add her again. The ID is
     // that of the old address, and no name or address is saved. Nobody can delete or list these.
     match /movedAddresses/{customerId} {

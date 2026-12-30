@@ -91,6 +91,11 @@ function ResultList(props: ResultProps) {
   return <Recipients {...props} firstPage={outcome.value} />;
 }
 
+function shownName(recipient: RecipientResult): string {
+  if (recipient.isErased) return 'Deleted customer';
+  return recipient.email ? nameAndAddress(recipient) : 'Unknown address';
+}
+
 function Recipients({
   store,
   id,
@@ -106,7 +111,7 @@ function Recipients({
       <ul className="list" aria-label={`Customers: ${status}`}>
         {recipients.map((recipient) => (
           <li key={recipient.id}>
-            <div>{recipient.email ? nameAndAddress(recipient) : 'Unknown address'}</div>
+            <div>{shownName(recipient)}</div>
             <div>{reasonText(status, recipient.reason)}</div>
           </li>
         ))}

@@ -1,6 +1,7 @@
 /** Saves what became of a recipient, exactly once and always together with the campaign's counts. */
 import type { Clock } from '../../shared/clock.ts';
 import { remaining, type CampaignCounts } from '../campaigns/counts.ts';
+import type { DELETED } from './erased.ts';
 import { readCounted, type CountedCampaign, type HeldRecord } from './job-campaign.ts';
 import type { JobDatabase, RecordChange } from './job-database.ts';
 import { JobError } from './job-problem.ts';
@@ -10,7 +11,9 @@ export type Outcome =
   /** She gets another turn. `attempts` is only there when it must change. */
   | { status: 'waiting'; attempts?: number }
   | { status: 'sent' }
-  | { status: 'skipped'; reason: OutcomeReasons['skipped'] }
+  | { status: 'skipped'; reason: Exclude<OutcomeReasons['skipped'], 'customer-deleted'> }
+  /** Always together with erasing her name and address. */
+  | typeof DELETED
   | { status: 'failed'; reason: OutcomeReasons['failed'] }
   | { status: 'uncertain'; reason: OutcomeReasons['uncertain'] };
 
@@ -26,17 +29,26 @@ export const SAVE_TRIES = 10;
  * campaign is finished exactly when nobody is "waiting" or "sending", also when two runs end at the
  * same moment. The one exception is a cancelled campaign, which stays cancelled. `finishedAt` is saved
  * only in that same step, so a campaign has it exactly once.
+ *
+ * What Gmail did with an email is saved whatever the owner does with the campaign. But an outcome for
+ * somebody who is still waiting is only right while the campaign has one of the statuses in `onlyIn`.
+ * In any other, nothing is saved. The campaign is saved in the same step and only when it is as it
+ * was read, so a status that is out of date never counts.
+ *
+ * Returns true when this call certainly saved it. After false, only the record itself can tell.
  */
 export function saveOutcome(
   { database, clock }: { database: JobDatabase; clock: Clock },
   campaign: CountedCampaign,
   recipient: HeldRecord,
   outcome: Outcome,
-): void {
+  onlyIn?: readonly unknown[],
+): boolean {
   let problem: unknown;
   for (let tries = 0; tries < SAVE_TRIES; tries++) {
     try {
-      if (tries > 0 && !isUnchanged(database, campaign, recipient)) return;
+      if (tries > 0 && !isUnchanged(database, campaign, recipient)) return false;
+      if (onlyIn && !onlyIn.includes(campaign.status)) return false;
       const counts = countWith(campaign.counts, outcome);
       const changes = changesFor(campaign, recipient, outcome, counts, clock.now());
       const result = database.save(changes);
@@ -44,7 +56,7 @@ export function saveOutcome(
         campaign.counts = counts;
         // There is no second time when only the recipient was saved.
         campaign.updateTime = result.updateTimes[1] ?? campaign.updateTime;
-        return;
+        return true;
       }
       problem = new JobError('result-not-saved');
     } catch (error) {

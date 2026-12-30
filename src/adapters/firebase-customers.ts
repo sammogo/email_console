@@ -12,6 +12,7 @@ import {
   orderBy,
   query,
   runTransaction,
+  serverTimestamp,
   startAfter,
   startAt,
   where,
@@ -54,7 +55,8 @@ const IDS_PER_QUERY = 30;
 /**
  * `customers/{id}` holds a customer, and `unsubscribeLinks/{code}` the IDs of all addresses she has
  * had. `movedAddresses/{id}` holds the link code of the customer who moved away from an address. It
- * is never deleted, and counts only while no customer has the address.
+ * is never deleted, and counts only while no customer has the address. `erasures/{code}` asks the
+ * cloud job to erase a deleted customer from the campaigns.
  */
 export class FirebaseCustomers implements CustomerStore, ImportStore {
   readonly #database: Firestore;
@@ -230,9 +232,29 @@ export class FirebaseCustomers implements CustomerStore, ImportStore {
     return saveTogether(this.#database, async (transaction) => {
       const entry = doc(this.#database, 'customers', customer.id);
       if (!isCurrent(await transaction.get(entry), customer)) return false;
+      const request = doc(this.#database, 'erasures', customer.linkCode);
+      // It can only exist when she was deleted before and came back with the same code. The rules
+      // never let the panel change it.
+      const isKnown = (await transaction.get(request)).exists();
       transaction.delete(entry);
+      if (!isKnown) {
+        transaction.set(request, {
+          customerId: customer.id,
+          requestedAt: serverTimestamp(),
+          done: false,
+        });
+      }
       return true;
     });
+  }
+
+  async hasOpenErasures(): Promise<boolean> {
+    const open = query(
+      collection(this.#database, 'erasures'),
+      where('done', '==', false),
+      atMost(1),
+    );
+    return !(await getDocsFromServer(open)).empty;
   }
 
   async withLinkCode(linkCode: string): Promise<Customer | undefined> {

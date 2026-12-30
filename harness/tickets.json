@@ -1303,14 +1303,34 @@
     ]
   },
   "EC-045": {
-    "status": "approved",
-    "failures": 0,
+    "status": "qa",
+    "failures": 1,
     "ticketHash": "7a3a5db0600f1bd479539884b5954d097e170df6363913ddc05cb70859ef085e",
     "history": [
       {
         "at": "2026-12-28T17:35:52.018Z",
         "status": "approved",
         "note": "Approved by the project owner."
+      },
+      {
+        "at": "2026-12-29T21:56:02.765Z",
+        "status": "in_progress",
+        "note": "Work started."
+      },
+      {
+        "at": "2026-12-29T22:34:45.880Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code eb49054f1eb2."
+      },
+      {
+        "at": "2026-12-29T23:14:57.458Z",
+        "status": "in_progress",
+        "note": "AC-5: with two copies of the job, a deleted customer who is waiting in a campaign that was just cancelled is saved as failed (cannot-be-built), and counts.failed goes up. In send-queue.ts the email is built before the campaign status is read"
+      },
+      {
+        "at": "2026-12-30T00:07:06.226Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code 066aad601a2c."
       }
     ]
   },
