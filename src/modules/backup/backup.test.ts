@@ -263,6 +263,62 @@ describe('data that changes meanwhile', () => {
     expect(ready(result).hasOpenErasures).toBe(true);
   });
 
+  it.each([
+    ['campaign', 'campaignRecipients', 'page templates'],
+    ['customer', 'customers', 'page groups'],
+  ] as const)(
+    'warns when the job erases her while the file is made, after her %s entry was read',
+    async (_name, kind, deletedBefore) => {
+      put('customers/ana', { linkCode: 'ab', firstName: 'Ana' });
+      put('campaigns/a', { status: 'finished' });
+      put('campaigns/a/recipients/ana', { linkCode: 'ab', firstName: 'Ana', status: 'sent' });
+      backups.before = (step) => {
+        if (step === deletedBefore) {
+          backups.records.delete('customers/ana');
+          put('erasures/ab', { customerId: 'ana', done: false });
+        }
+        // The cloud job finishes just before the requests are read.
+        if (step === 'page erasures') {
+          put('campaigns/a/recipients/ana', { isErased: true, status: 'sent' });
+          put('erasures/ab', { customerId: 'ana', done: true });
+        }
+      };
+      const result = ready(await make());
+      // The file names her, although she is erased everywhere else.
+      expect(read(result).records[kind][0]!.data['firstName']).toBe('Ana');
+      expect(result.hasOpenErasures).toBe(true);
+    },
+  );
+
+  it('a customer who unsubscribes while the customers are read is blocked in the file', async () => {
+    putMany('customers', 900);
+    once('page customers', 2, () => {
+      put('unsubscribes/00001', { applied: true });
+      put('suppressions/00001', { unsubscribedVia: 'link' });
+    });
+    const file = read(await make());
+    expect(pathsOf(file, 'unsubscribes')).toEqual(['unsubscribes/00001']);
+    expect(pathsOf(file, 'suppressions')).toEqual(['suppressions/00001']);
+  });
+
+  it.each([
+    ['confirmed', 'draft', 'running', []],
+    ['cancelled', 'running', 'cancelled', ['campaigns/a/recipients/ana']],
+    ['deleted', 'draft', undefined, []],
+  ])('a campaign that is %s meanwhile stays as it was read', async (_name, from, to, expected) => {
+    put('campaigns/a', { status: from });
+    if (from === 'running') put('campaigns/a/recipients/ana', { status: 'waiting' });
+    once('page templates', 1, () => {
+      if (!to) backups.records.delete('campaigns/a');
+      else put('campaigns/a', { status: to });
+      if (to === 'running') put('campaigns/a/recipients/ana', { status: 'waiting' });
+    });
+    const file = read(await make());
+    expect(file.records.campaigns).toEqual([{ path: 'campaigns/a', data: { status: from } }]);
+    expect(pathsOf(file, 'campaignRecipients')).toEqual(expected);
+    expect(file.counts.campaignRecipients).toBe(expected.length);
+  });
+
   it('reads what protects customers after them, and links after requests', async () => {
     await make();
     const pages = backups.steps.filter((step) => !step.startsWith('count '));
