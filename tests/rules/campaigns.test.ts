@@ -297,10 +297,16 @@ describe('EC-021: the saved fields', () => {
     ['another status', { status: 'running' }],
     ['a name that is too long', { name: 'a'.repeat(101) }],
     ['recipients that are text', { audience: 'everyone' }],
-    ['another creator', { createdBy: HELPER }],
+    ['a creator that is no text', { createdBy: 5 }],
     ['a creation time that is text', { createdAt: '2026-01-05' }],
   ])('cannot start with %s', async (_name, change) => {
     await assertFails(setDoc(campaign(), { ...stored, ...change }));
     await assertSucceeds(setDoc(campaign(), stored));
+  });
+
+  it('EC-035: can start with another creator, because a restore brings back all drafts', async () => {
+    await assertSucceeds(setDoc(campaign(), { ...stored, createdBy: HELPER }));
+    // Nobody can change it afterwards.
+    await assertFails(updateDoc(campaign(), { createdBy: OWNER }));
   });
 });

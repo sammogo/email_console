@@ -7,11 +7,13 @@ import {
   type BusinessServices,
   type SaveDetailsResult,
 } from '../modules/campaigns/business-details.ts';
+import type { RestoreServices } from '../modules/backup/plan-restore.ts';
 import type { DailyLimitServices } from '../modules/sending/daily-limit.ts';
 import { Backup, type BackupPartServices } from './Backup.tsx';
 import { DailyLimit } from './DailyLimit.tsx';
 import { MissingParts } from './MissingParts.tsx';
 import { EmptyState, ErrorMessage } from './parts.tsx';
+import { Restore } from './Restore.tsx';
 import { SendingAccount, type SendingAccountServices } from './SendingAccount.tsx';
 import { useAction } from './use-action.ts';
 import { useTask } from './use-task.ts';
@@ -27,17 +29,38 @@ const REASONS = {
 export function SettingsPage({
   services,
 }: {
-  services: BusinessServices & SendingAccountServices & DailyLimitServices & BackupPartServices;
+  services: BusinessServices &
+    SendingAccountServices &
+    DailyLimitServices &
+    BackupPartServices &
+    RestoreServices;
 }) {
   const { business } = services;
   const { outcome, retry } = useTask(useCallback(() => business.get(), [business]));
+  /** How many restores ended, and how many of them replaced the details with `details`. */
+  const [restores, setRestores] = useState(0);
+  const [replaced, setReplaced] = useState<{ details?: BusinessDetails; times: number }>({
+    times: 0,
+  });
   if (outcome.status !== 'done') return <Waiting outcome={outcome} retry={retry} />;
   return (
     <>
-      <EditDetails services={services} loaded={outcome.value} />
+      {/* A new key shows the restored settings. What she typed stays when nothing was replaced. */}
+      <EditDetails
+        key={`details ${replaced.times}`}
+        services={services}
+        loaded={replaced.details ?? outcome.value}
+      />
       <SendingAccount services={services} />
-      <DailyLimit services={services} />
+      <DailyLimit key={`limit ${restores}`} services={services} />
       <Backup services={services} />
+      <Restore
+        services={services}
+        onRestored={(details) => {
+          setRestores((before) => before + 1);
+          if (details) setReplaced(({ times }) => ({ details, times: times + 1 }));
+        }}
+      />
     </>
   );
 }

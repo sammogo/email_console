@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fakeError } from '../adapters/fakes/fake-error.ts';
 import { fakeServices } from '../adapters/fakes/fake-services.ts';
 import type { RecipientResult, ResultStatus } from '../modules/campaigns/campaigns.ts';
+import { controlCampaign } from '../modules/campaigns/control.ts';
 import { newCounts, type CampaignCounts } from '../modules/campaigns/counts.ts';
 import { createDraft, EMPTY_DRAFT } from '../modules/campaigns/drafts.ts';
 import { EMPTY_TEMPLATE } from '../modules/templates/templates.ts';
@@ -96,6 +97,20 @@ const people = (count: number) =>
 const LOST = /^The Email Console cannot be reached right now, so this page may be out of date/;
 const LIMIT = /^The daily limit is reached, so no emails are being sent right now\./;
 const SILENT = /^Sending has stopped\. The chosen sending account is not responding/;
+
+it.each([
+  ['', true],
+  ['owner@example.com', false],
+])('EC-035: a cancelled campaign that was confirmed by "%s"', async (confirmedBy, isUnknown) => {
+  const services = await setUp(newCounts(isUnknown ? 0 : 1));
+  services.campaigns.frozen(ID)!.confirmedBy = confirmedBy;
+  await controlCampaign(services.campaigns, ID, 'cancel');
+  await open(services);
+  const count = (text: RegExp) => screen.queryAllByText(text).length;
+  expect(count(/^This campaign comes from a backup .+ still being prepared\./)).toBe(+isUnknown);
+  expect(count(/^The email and its recipients stay as you confirmed them\./)).toBe(+!isUnknown);
+  expect(alerts()).toEqual([]);
+});
 
 describe('EC-031 AC-1, AC-2: the numbers', () => {
   it('AC-1: shows each number and what remains', async () => {

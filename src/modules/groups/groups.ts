@@ -37,7 +37,7 @@ export interface SizedGroup extends Group {
   size: number;
 }
 
-const MAX_NAME_LENGTH = 60;
+export const MAX_NAME_LENGTH = 60;
 /** Firestore can count each change of a list as two writes, and one step allows 500. */
 const CUSTOMERS_PER_STEP = 250;
 /** One less, because this step also checks the group itself. */

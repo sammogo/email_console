@@ -3,6 +3,7 @@ import {
   getCountFromServer,
   getDocFromServer,
   getDocsFromServer,
+  runTransaction,
   Timestamp,
   type Firestore,
 } from 'firebase/firestore';
@@ -18,11 +19,12 @@ vi.mock('firebase/firestore', async (original) => ({
   documentId: () => 'the ID',
   query: (...parts: unknown[]) => parts,
   orderBy: (field: string) => `by ${field}`,
-  startAfter: (value: unknown) => `after ${String(value)}`,
+  startAfter: (...values: unknown[]) => `after ${values.join(', ')}`,
   limit: (count: number) => `limit ${count}`,
   getCountFromServer: vi.fn(),
   getDocFromServer: vi.fn(),
   getDocsFromServer: vi.fn(),
+  runTransaction: vi.fn(),
 }));
 
 const backups = new FirebaseBackups('database' as unknown as Firestore);
@@ -63,7 +65,7 @@ it('EC-034 AC-2: reads a page, with dates and bytes at any depth', async () => {
 
 it.each([
   ['the ID', {}, ['by the ID', 'after ana']],
-  ['a field', { orderBy: 'linkCode' }, ['by linkCode', 'after ab']],
+  ['a field', { orderBy: 'linkCode' }, ['by linkCode', 'by the ID', 'after ab, ana']],
 ])('EC-034: continues after the last record in the order of %s', async (_name, order, parts) => {
   vi.mocked(getDocsFromServer).mockResolvedValue({ docs: [] } as never);
   const after = { path: 'customers/ana', data: { linkCode: 'ab' } };
@@ -82,6 +84,29 @@ it('EC-034 AC-4: a failed page names the free limit when that is the cause', asy
 
   vi.mocked(getCountFromServer).mockResolvedValue({ data: () => ({ count: 1 }) } as never);
   await expect(backups.readPage(page)).rejects.toMatchObject({ code: 'unavailable' });
+});
+
+it('EC-035: reads and saves in one step, with dates as Date', async () => {
+  const saved = new Map<string, unknown>([
+    ['customers/ana', { createdAt: Timestamp.fromMillis(5), groupIds: ['a'] }],
+  ]);
+  const transaction = {
+    get: vi.fn((path: string) => Promise.resolve({ data: () => saved.get(path) })),
+    set: vi.fn(),
+    delete: vi.fn(),
+  };
+  vi.mocked(runTransaction).mockImplementation((_database, work) => work(transaction as never));
+  const result = await backups.change(async (step) => {
+    const found = [await step.read('customers/ana'), await step.read('customers/bea')];
+    step.save('customers/bea', { createdAt: new Date(7) });
+    step.remove('groupNames/old');
+    return found;
+  });
+  expect(result).toEqual([{ createdAt: new Date(5), groupIds: ['a'] }, undefined]);
+  expect(transaction.set).toHaveBeenCalledExactlyOnceWith('customers/bea', {
+    createdAt: new Date(7),
+  });
+  expect(transaction.delete).toHaveBeenCalledExactlyOnceWith('groupNames/old');
 });
 
 it('EC-034: reads one record, which can be missing', async () => {

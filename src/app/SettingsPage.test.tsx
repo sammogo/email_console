@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { FakeBackups } from '../adapters/fakes/fake-backups.ts';
+import { fakeBackupFile } from '../adapters/fakes/fake-records.ts';
 import { fakeServices } from '../adapters/fakes/fake-services.ts';
 import { SettingsPage } from './SettingsPage.tsx';
 
@@ -150,6 +152,45 @@ it('EC-034: also offers a backup', async () => {
   await open();
   const section = screen.getByRole('region', { name: 'Backup' });
   expect(within(section).getByRole('button', { name: 'Download backup' })).toBeTruthy();
+});
+
+describe('EC-035: after a restore', () => {
+  const restoreFile = async (backup: FakeBackups) => {
+    const file = new File([await fakeBackupFile(backup)], 'backup.json');
+    const section = within(screen.getByRole('region', { name: 'Restore from backup' }));
+    await userEvent.upload(section.getByLabelText('Backup file'), file);
+    await userEvent.click(await section.findByRole('button', { name: 'Restore this backup' }));
+    await section.findByText('The backup was restored.');
+  };
+  const limit = async () =>
+    (await screen.findByLabelText<HTMLInputElement>('Emails per day')).value;
+
+  it('AC-1: shows the restored details and daily limit', async () => {
+    const services = await open();
+    await limit();
+    const backup = new FakeBackups();
+    backup.records.set('settings/business', complete);
+    backup.records.set('settings/sending', { dailyLimit: 70 });
+    // The store of the limit reads the same record in the real database.
+    services.dailyLimit.saved = 70;
+    await restoreFile(backup);
+    expect(values()).toEqual(Object.values(complete));
+    expect(missing()).toBeNull();
+    expect(await limit()).toBe('70');
+    // A second one with other details.
+    backup.records.set('settings/business', { ...complete, name: 'Rainy Shop' });
+    await restoreFile(backup);
+    expect(field(NAME).value).toBe('Rainy Shop');
+  });
+
+  it('keeps what she is typing when the details did not change', async () => {
+    await open(complete);
+    await type(NAME, '!');
+    const backup = new FakeBackups();
+    backup.records.set('groups/loyal', { name: 'Loyal' });
+    await restoreFile(backup);
+    expect(field(NAME).value).toBe('Sunny Shop!');
+  });
 });
 
 it('can try again when the details could not be read', async () => {

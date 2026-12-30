@@ -93,9 +93,22 @@ export function endingOf({ total, sent, failed, uncertain }: CampaignCounts): En
   return sent === total ? 'all-sent' : 'some-skipped';
 }
 
+/**
+ * It was still "preparing" when a backup was made, and a restore brought it back. Nobody confirmed it
+ * before the backup, and nobody knows what happened to it afterwards.
+ */
+export const wasNeverConfirmed = ({
+  status,
+  confirmedBy,
+}: Pick<ConfirmedCampaign, 'status' | 'confirmedBy'>): boolean =>
+  status === 'cancelled' && confirmedBy === '';
+
 /** A missing number is read as 0, and must not look like "nothing was sent". */
-export function hasDamagedCounts({ status, counts }: ConfirmedCampaign): boolean {
+export function hasDamagedCounts(campaign: ConfirmedCampaign): boolean {
+  const { status, counts } = campaign;
   const left = remaining(counts);
+  // Perhaps none of its recipients were saved before the backup.
+  if (wasNeverConfirmed(campaign) && counts.total === 0) return false;
   if (counts.total <= 0 || left < 0) return true;
   // The last email can leave while she cancels, so then both are possible.
   if (status === 'cancelled') return false;

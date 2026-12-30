@@ -1132,14 +1132,49 @@
     ]
   },
   "EC-035": {
-    "status": "approved",
-    "failures": 0,
+    "status": "done",
+    "failures": 2,
     "ticketHash": "1381edd97e157b6382c9844b742d033060a1815a8aa0e33c025e79c00a0a76d8",
     "history": [
       {
         "at": "2026-12-28T17:35:52.018Z",
         "status": "approved",
         "note": "Approved by the project owner."
+      },
+      {
+        "at": "2026-12-30T05:05:40.039Z",
+        "status": "in_progress",
+        "note": "Work started."
+      },
+      {
+        "at": "2026-12-30T05:51:25.858Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code a41a5987c0ea."
+      },
+      {
+        "at": "2026-12-30T06:24:20.885Z",
+        "status": "in_progress",
+        "note": "AC-6: a file with a list instead of a text as path is accepted (record-checks.ts). Lost database: the warning disappears after a restore that stopped (restore-summary.ts, compareAge)"
+      },
+      {
+        "at": "2026-12-30T06:29:38.236Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code 38deb1694444."
+      },
+      {
+        "at": "2026-12-30T06:35:19.106Z",
+        "status": "in_progress",
+        "note": "The number of customers who are there twice is 0 after a complete loss, when the backup holds both addresses (restore-summary.ts, countTwice)"
+      },
+      {
+        "at": "2026-12-30T06:41:15.561Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code 823987be4f84."
+      },
+      {
+        "at": "2026-12-30T08:18:00.169Z",
+        "status": "done",
+        "note": "QA passed. Gates passed (full) for code 8f0d95307cbb."
       }
     ]
   },

@@ -89,6 +89,48 @@ service cloud.firestore {
         && data.sent == 0 && data.failed == 0 && data.uncertain == 0 && data.skipped == 0;
     }
 
+    // The results of a campaign from a backup. In a finished one, everybody has a result.
+    function isRestoredCounts(data, isFinished) {
+      return data.keys().hasOnly(['total', 'sent', 'failed', 'uncertain', 'skipped'])
+        && data.total is int
+        && data.sent is int && data.sent >= 0
+        && data.failed is int && data.failed >= 0
+        && data.uncertain is int && data.uncertain >= 0
+        && data.skipped is int && data.skipped >= 0
+        && data.sent + data.failed + data.uncertain + data.skipped <= data.total
+        && (!isFinished || (data.total > 0
+          && data.sent + data.failed + data.uncertain + data.skipped == data.total));
+    }
+
+    // What the owner confirmed. A campaign that was "preparing" in the backup has none of it.
+    function hasConfirmation(data) {
+      return isTemplate(data.template)
+        && isBusiness(data.details)
+        && data.pictureCount is int && data.pictureCount >= 0 && data.pictureCount <= 3
+        && data.confirmedBy is string
+        && data.confirmedAt is timestamp;
+    }
+
+    // A campaign from a backup that nobody can send any more.
+    function isRestored(data) {
+      return data.keys().hasOnly(['name', 'status', 'templateId', 'audience', 'createdBy',
+          'createdAt', 'attemptId', 'counts', 'template', 'details', 'pictureCount', 'confirmedBy',
+          'confirmedAt', 'finishedAt'])
+        && data.status in ['cancelled', 'finished']
+        && data.name is string && data.name.size() <= 100
+        && data.templateId is string && data.templateId.size() <= 100
+        && isAudience(data.audience)
+        && data.createdBy is string
+        && data.createdAt is timestamp
+        && data.attemptId is string && data.attemptId.matches('[0-9a-f]{32}')
+        && isRestoredCounts(data.counts, data.status == 'finished')
+        && (!('finishedAt' in data)
+          || (data.status == 'finished' && data.finishedAt is timestamp))
+        && (hasConfirmation(data)
+          || (data.status == 'cancelled' && !data.keys().hasAny(['template', 'details',
+            'pictureCount', 'confirmedBy', 'confirmedAt'])));
+    }
+
     // The panel changes only drafts, and confirms them: draft -> preparing -> running. The cloud
     // job looks only at running campaigns, and from then on the panel can only stop or continue them.
     match /campaigns/{id} {
@@ -154,9 +196,11 @@ service cloud.firestore {
       }
 
       allow read: if isApproved();
+      // Restoring a backup brings back campaigns that no longer exist, also those that somebody else
+      // made. Nothing is ever sent from these three statuses, and no change leads back from
+      // "cancelled" or "finished". A draft must be reviewed and confirmed like any other.
       allow create: if isApproved()
-        && isDraft(request.resource.data)
-        && request.resource.data.createdBy == ownAddress();
+        && (isDraft(request.resource.data) || isRestored(request.resource.data));
       allow update: if isApproved()
         && (changesDraft() || startsAttempt() || continuesAttempt() || releasesAttempt()
           || finishesAttempt() || controlsSending());
@@ -178,6 +222,27 @@ service cloud.firestore {
         && data.attempts == 0;
     }
 
+    // A recipient of a campaign from a backup. She is never "waiting" or "sending", which are the only
+    // ones that the cloud job sends to. Her name and address are empty when she was erased.
+    function isRestoredRecipient(id, data) {
+      return data.keys().hasOnly(['email', 'firstName', 'lastName', 'linkCode', 'neutralGreeting',
+          'status', 'attempts', 'attemptId', 'reason', 'sendingAt', 'isErased'])
+        && data.status in ['sent', 'failed', 'uncertain', 'skipped', 'cancelled']
+        && data.email is string && data.email.size() <= 254
+        && data.firstName is string && data.firstName.size() <= 100
+        && data.lastName is string && data.lastName.size() <= 100
+        && (('isErased' in data)
+          ? (data.isErased == true && id.matches('[0-9a-f]{64}')
+            && data.email == '' && data.firstName == '' && data.lastName == '')
+          : id == hashing.sha256(data.email).toHexString().lower())
+        && isLinkCode(data.linkCode)
+        && (!('neutralGreeting' in data) || data.neutralGreeting == true)
+        && data.attempts is int && data.attempts >= 0
+        && data.attemptId is string && data.attemptId.matches('[0-9a-f]{32}')
+        && (!('reason' in data) || (data.reason is string && data.reason.size() <= 100))
+        && (!('sendingAt' in data) || data.sendingAt is timestamp);
+    }
+
     // The frozen list of a campaign. Every change must also change `progressAt` of the campaign in
     // the same step. The rules above allow that only to the current attempt, so an old one can
     // neither add nor delete anything here. After confirming, only the cloud job changes the list.
@@ -195,6 +260,13 @@ service cloud.firestore {
         && campaign().status == 'preparing'
         && campaign().progressAt == request.time
         && campaign().attemptId == request.resource.data.attemptId;
+      // Restoring a backup saves the recipients before their campaign. So nobody can change the list
+      // of a campaign that exists, and one that exists is complete. This looks up one document more,
+      // the campaign before the step.
+      allow create, update: if isApproved()
+        && isRestoredRecipient(customerId, request.resource.data)
+        && !exists(/databases/$(database)/documents/campaigns/$(id))
+        && !existsAfter(/databases/$(database)/documents/campaigns/$(id));
       // A draft can still have entries of an attempt that stopped.
       allow delete: if isApproved()
         && (campaign().status == 'draft'

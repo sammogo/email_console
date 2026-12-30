@@ -7,6 +7,7 @@ import {
   daysToSend,
   estimateFinish,
   isDailyLimit,
+  limitAfterRestore,
   readDailyLimit,
   readTyped,
   saveDailyLimit,
@@ -87,6 +88,16 @@ describe('EC-022 AC-2: saving the limit', () => {
     expect(await saveDailyLimit({ dailyLimit }, typed)).toEqual({ status: 'invalid' });
     expect(dailyLimit.saved).toBe(70);
   });
+});
+
+it.each([
+  [300, 50, 50],
+  [50, 300, 50],
+  [300, undefined, 100],
+  [70, undefined, 70],
+  [300, 'damaged', 100],
+])('EC-035: with %d in the backup and %s now, a restore makes it %d', (saved, now, expected) => {
+  expect(limitAfterRestore(saved, now)).toBe(expected);
 });
 
 it.each([
