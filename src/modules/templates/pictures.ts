@@ -53,8 +53,8 @@ export type PreparedPicture =
 export const MAX_PICTURES = 3;
 export const MAX_DESCRIPTION = 200;
 export const MAX_FILE_MEGABYTES = 15;
-const MAX_WIDTH = 1000;
-const MAX_BYTES = 100 * 1024;
+export const MAX_WIDTH = 1000;
+export const MAX_BYTES = 100 * 1024;
 
 /** Below this quality, a smaller picture looks better than a worse one. */
 const QUALITIES = [0.85, 0.75, 0.65, 0.55];
@@ -107,6 +107,10 @@ function kindOf(bytes: Uint8Array): PictureType | 'wrong-kind' | 'animated' | 'c
   if (/^[^]{4}ftyp(hei|hev|mif1|avif)/.test(start)) return 'cannot-open';
   return 'wrong-kind';
 }
+
+/** Whether the app could have saved these bytes, which are always a small JPEG. */
+export const isSmallJpeg = (bytes: Uint8Array): boolean =>
+  bytes.length <= MAX_BYTES && kindOf(bytes) === 'image/jpeg';
 
 /** A PNG is a row of blocks: length, name, content and checksum. "acTL" announces an animation. */
 function isAnimatedPng(bytes: Uint8Array): boolean {

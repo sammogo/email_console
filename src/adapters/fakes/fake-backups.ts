@@ -20,6 +20,8 @@ export class FakeBackups implements RestoreStore {
   before: (step: string) => void | Promise<void> = () => {};
   /** Called after a change was saved. An error here means that only the answer was lost. */
   after: (paths: string[]) => void = () => {};
+  /** The time of the database. */
+  time = new Date('2026-01-06T09:00:00.000Z');
   /** The connection is lost after this many more steps. */
   stepsLeft = Infinity;
   problem = fakeError('unavailable', 'No connection.');
@@ -63,6 +65,7 @@ export class FakeBackups implements RestoreStore {
         return Promise.resolve(structuredClone(this.records.get(path)));
       },
       save: (path, data) => void changes.set(path, structuredClone(data)),
+      saveWithTime: (path, data, field) => void changes.set(path, { ...data, [field]: this.time }),
       remove: (path) => void changes.set(path, undefined),
     });
     if (changes.size > 500) throw new Error('Firestore saves at most 500 records in one step.');

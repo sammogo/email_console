@@ -62,6 +62,13 @@ export const fakeRecipient = (name: string, status: string, change: Fields = {})
   ...change,
 });
 
+/** A very small JPEG. Tests tell two of them apart by their last byte. */
+export const fakePicture = (content = 1, change: Fields = {}): Fields => ({
+  ...{ data: new Uint8Array([0xff, 0xd8, 0xff, content]), type: 'image/jpeg' },
+  ...{ width: 1000, height: 750, alt: `Picture ${content}`, position: 'above' },
+  ...change,
+});
+
 /** Saves a customer together with her link, as the app does. */
 export function putCustomer(records: FakeBackups['records'], name: string, change: Fields = {}) {
   const customer = fakeCustomer(name, change);

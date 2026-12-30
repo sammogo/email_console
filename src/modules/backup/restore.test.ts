@@ -10,6 +10,7 @@ import {
   fakeCustomer,
   fakeDraft,
   fakeId,
+  fakePicture,
   fakeRecipient,
   fakeTemplate,
   hashOf,
@@ -90,7 +91,23 @@ const fill = ({ records }: FakeBackups) => {
   records.set('campaigns/going', fakeCampaign('Going', 'running'));
   records.set(`campaigns/going/recipients/${fakeId('ana')}`, fakeRecipient('ana', 'waiting'));
   records.set(`campaigns/going/recipients/${fakeId('bea')}`, fakeRecipient('bea', 'sending'));
+  // EC-046: pictures, and somebody who was deleted while the backup was made.
+  records.set('templates/spring/pictures/1', fakePicture(1));
+  records.set('templates/spring/pictures/2', fakePicture(2, { position: 'below' }));
+  records.set('campaigns/done/pictures/1', fakePicture(3));
+  putCustomer(records, 'dora');
+  records.set(`campaigns/going/recipients/${fakeId('dora')}`, fakeRecipient('dora', 'waiting'));
+  records.set(`erasures/${fakeCode('dora')}`, {
+    ...{ customerId: fakeId('dora'), requestedAt: FAKE_DATE, done: true },
+    ...{ after: 'campaigns/going', isListed: true, left: [] },
+  });
 };
+const NOBODY = { email: '', firstName: '', lastName: '', isErased: true };
+/** A request to erase her, as a restore saves it. */
+const erasure = (name: string) => ({
+  ...{ customerId: fakeId(name), done: false },
+  requestedAt: now.time,
+});
 /** What fill() becomes after a restore into an empty database. */
 const restored = (): Map<string, Fields> => {
   const source = new FakeBackups();
@@ -100,7 +117,13 @@ const restored = (): Map<string, Fields> => {
   records.set(`suppressions/${fakeId('cleo')}`, byLink());
   records.set(
     'campaigns/going',
-    fakeCampaign('Going', 'cancelled', { counts: fakeCounts(2, { uncertain: 1 }) }),
+    fakeCampaign('Going', 'cancelled', { counts: fakeCounts(3, { uncertain: 1 }) }),
+  );
+  records.delete(`customers/${fakeId('dora')}`);
+  records.set(`erasures/${fakeCode('dora')}`, erasure('dora'));
+  records.set(
+    `campaigns/going/recipients/${fakeId('dora')}`,
+    fakeRecipient('dora', 'cancelled', NOBODY),
   );
   records.set(`campaigns/going/recipients/${fakeId('ana')}`, fakeRecipient('ana', 'cancelled'));
   records.set(
@@ -118,9 +141,9 @@ describe('EC-035 AC-1: into an empty database', () => {
     const { result, progress } = await run();
     expect(result).toEqual({ status: 'done', business: at('settings/business') });
     expect(sorted(now.records)).toEqual(sorted(restored()));
-    // 3 links, 1 move, 2 blocks, 2 settings, 1 group with its name, 3 customers, 1 template, and
-    // 3 campaigns with 4 recipients.
-    expect(progress.at(-1)).toBe(3 + 1 + 2 + 2 + 2 + 3 + 1 + 7);
+    // 4 links, 1 move, 2 blocks, 1 request to erase, 2 settings, 1 group with its name, 3 customers,
+    // 1 template with 2 pictures, and 3 campaigns with 5 recipients and 1 picture.
+    expect(progress.at(-1)).toBe(4 + 1 + 2 + 1 + 2 + 2 + 3 + 3 + 9);
     expect(summarize(await plan()).writes).toBe(0);
   });
 
@@ -129,11 +152,11 @@ describe('EC-035 AC-1: into an empty database', () => {
     await run();
     const kinds = now.saved.map((paths) => paths.at(-1)!.split('/')[0]);
     expect(kinds).toEqual([
-      ...['unsubscribeLinks', 'movedAddresses', 'suppressions', 'settings', 'groups'],
+      ...['unsubscribeLinks', 'movedAddresses', 'suppressions', 'erasures', 'settings', 'groups'],
       ...['customers', 'templates', 'campaigns', 'campaigns', 'campaigns', 'campaigns'],
-      'campaigns',
+      ...['campaigns', 'campaigns'],
     ]);
-    const campaigns = now.saved.slice(-5).map((paths) => paths.at(-1));
+    const campaigns = now.saved.slice(-6).map((paths) => paths.at(-1));
     expect(campaigns.filter((path) => path?.split('/').length === 2)).toHaveLength(3);
     for (const id of ['done', 'going']) {
       const own = now.saved.flat().filter((path) => path.startsWith(`campaigns/${id}`));
@@ -141,15 +164,22 @@ describe('EC-035 AC-1: into an empty database', () => {
     }
   });
 
-  it('never touches the accounts, the approved people and the state of the cloud job', async () => {
+  it('EC-046 AC-6: never touches the accounts, the approved people and the state of the job', async () => {
     fill(before);
-    now.records.set('worker/state', { sentAt: [] });
-    now.records.set('settings/sender', { senderId: 'one' });
-    now.records.set('senders/one', { email: 'shop@example.com' });
-    now.records.set('allowedUsers/owner@example.com', {});
+    before.records.set('settings/sender', { senderId: 'old' });
+    before.records.set('senders/old', { email: 'old@example.com' });
+    const kept: Record<string, Fields> = {
+      'worker/state': { sentAt: [] },
+      'settings/sender': { senderId: 'one' },
+      'senders/one': { email: 'shop@example.com' },
+      'allowedUsers/owner@example.com': {},
+    };
+    for (const [path, data] of Object.entries(kept)) now.records.set(path, structuredClone(data));
     await run();
-    const others = /^(worker|senders|allowedUsers|testEmails|erasures|unsubscribes)\/|sender$/;
+    const others = /^(worker|senders|allowedUsers|testEmails|unsubscribes)\/|sender$/;
     expect(now.saved.flat().filter((path) => others.test(path))).toEqual([]);
+    const found = [...now.records].filter(([path]) => others.test(path));
+    expect(Object.fromEntries(found)).toEqual(kept);
   });
 });
 
@@ -563,7 +593,11 @@ describe('EC-035 AC-7: a restore that stops', () => {
         expect(['running', 'paused', 'waiting', 'sending']).not.toContain(data['status']);
       }
     }
-    if (at('campaigns/going')) expect(inside('campaigns/going/recipients')).toHaveLength(2);
+    if (at('campaigns/going')) expect(inside('campaigns/going/recipients')).toHaveLength(3);
+    // EC-046: a template never has a part of its pictures, and nobody who was deleted is named.
+    if (at('templates/spring')) expect(inside('templates/spring/pictures')).toHaveLength(2);
+    if (at('campaigns/done')) expect(at('campaigns/done/pictures/1')).toEqual(fakePicture(3));
+    expect(JSON.stringify([...now.records])).not.toContain('dora');
   };
 
   it.each([
@@ -575,7 +609,7 @@ describe('EC-035 AC-7: a restore that stops', () => {
     const again = () => plan(Promise.resolve(backup));
     await run(again());
     const steps = now.saved.length;
-    expect(steps).toBe(12);
+    expect(steps).toBe(14);
     const whole = sorted(restored());
     for (let stop = 1; stop <= steps; stop++) {
       now = new FakeBackups();

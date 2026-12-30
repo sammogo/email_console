@@ -1,12 +1,12 @@
 /** What the owner sees before she confirms a restore. */
 import { campaignName } from '../campaigns/drafts.ts';
 import type { CampaignCounts } from '../campaigns/counts.ts';
-import { customersToRestore } from '../contacts/restore-customers.ts';
-import type { SavedRecord } from './backup.ts';
+import { countLeftOut, customersToRestore } from '../contacts/restore-customers.ts';
+import { idOf, type SavedRecord } from './backup.ts';
 import {
+  countTemplateWrites,
   customersAfter,
   groupWrites,
-  idOf,
   LIMIT_PATH,
   ownerOf,
   type CurrentRecords,
@@ -28,13 +28,17 @@ export interface Tally {
 export type SummaryKind =
   | 'customers'
   | 'groups'
+  /** Also changes when only its pictures do. */
   | 'templates'
+  /** Those of templates and campaigns. */
+  | 'pictures'
   | 'settings'
   | 'blocks'
   | 'campaigns'
   | 'recipients'
   | 'links'
-  | 'moved';
+  | 'moved'
+  | 'erasures';
 
 export interface RestoreSummary {
   madeAt: Date;
@@ -49,6 +53,8 @@ export interface RestoreSummary {
   current: 'empty' | 'nothing-newer' | 'newer';
   /** Data was perhaps lost, and the cloud job waits when it finds campaigns that it does not know. */
   canPause: boolean;
+  /** How many customers of the backup do not come back, because they were deleted on purpose. */
+  leftOut: number;
   /** How many customers are there with their old and their new address afterwards. */
   twice: number;
   /** They come back with another name, because another group uses theirs. */
@@ -63,15 +69,19 @@ export interface RestoreSummary {
   finished: string[];
   /** Those of them whose recipients are not in the backup. */
   withoutRecipients: string[];
-  /** What comes back without its pictures. */
-  withoutPictures: { templates: string[]; campaigns: string[] };
+  /** Those of them that had more pictures than the backup has. */
+  withoutPictures: string[];
 }
 
 export function summarize(plan: RestorePlan): RestoreSummary {
   const { backup, now, links, moved, blocks, settings, groups } = plan;
-  const { customers, templates, campaigns } = plan;
+  const { customers, templates, campaigns, deleted, erasures } = plan;
   const { records } = backup;
   const recipients = campaigns.flatMap((one) => one.recipients);
+  const pictures = [
+    ...templates.flatMap((one) => one.pictures.changes),
+    ...campaigns.flatMap((one) => one.pictures),
+  ];
   const known = new Set(now.unsubscribeLinks.map(({ path }) => idOf(path)));
   const blocked = new Set(now.suppressions.map(({ path }) => idOf(path)));
 
@@ -84,14 +94,16 @@ export function summarize(plan: RestorePlan): RestoreSummary {
   const returning = campaigns.map(({ campaign }) => campaign);
   const withStatus = (status: string) =>
     returning.filter(({ data }) => data['status'] === status).map(toName);
-  const withRecipients = ownersIn(records.campaignRecipients);
-  const withPictures = ownersIn(records.templatePictures);
+  const withRecipients = new Set(records.campaignRecipients.map(({ path }) => ownerOf(path)));
+  const pictureOwners = records.campaignPictures.map(({ path }) => ownerOf(path));
+  const countPictures = (path: string) => pictureOwners.filter((one) => one === path).length;
   return {
     madeAt: backup.createdAt,
     tallies: {
-      customers: tally(customers, customersToRestore(records.customers).length),
+      customers: tally(customers, customersToRestore(records.customers, deleted).length),
       groups: tally(groups.changes, records.groups.length),
       templates: tally(templates, records.templates.length),
+      pictures: tally(pictures, records.templatePictures.length + pictureOwners.length),
       settings: tally(settings, records.settings.length),
       blocks: {
         ...tally(markNew(blocks.keys(), blocked), 0),
@@ -107,12 +119,17 @@ export function summarize(plan: RestorePlan): RestoreSummary {
         same: records.unsubscribeLinks.filter(({ path }) => !links.has(idOf(path))).length,
       },
       moved: tally(moved, records.movedAddresses.length),
+      erasures: tally(
+        erasures.map(() => ({ isNew: true })),
+        records.erasures.length,
+      ),
     },
     writes: countWrites(plan, known),
     current,
     // Also when an earlier restore has already brought them back.
     canPause:
       current !== 'newer' && records.campaigns.some(({ data }) => data['status'] !== 'draft'),
+    leftOut: countLeftOut(records.customers, deleted, customersAfter(plan)),
     twice: countTwice(plan),
     renamedGroups: groups.changes
       .map(({ id, name }) => ({ name: names.get(id) as string, newName: name }))
@@ -128,13 +145,10 @@ export function summarize(plan: RestorePlan): RestoreSummary {
         return counts && counts.total > 0 && !withRecipients.has(path);
       })
       .map(toName),
-    withoutPictures: {
-      templates: templates
-        .filter(({ path, isNew }) => isNew && withPictures.has(path))
-        .map(({ data }) => data['name'] as string),
-      // An earlier restore left the pictures out, but the campaign still says how many it had.
-      campaigns: returning.filter(({ data }) => Number(data['pictureCount']) > 0).map(toName),
-    },
+    // A campaign says how many it had, and a template does not.
+    withoutPictures: returning
+      .filter(({ path, data }) => Number(data['pictureCount']) > countPictures(path))
+      .map(toName),
   };
 }
 
@@ -144,9 +158,6 @@ const toName = ({ data }: SavedRecord): string => campaignName({ name: data['nam
 
 const toRecords = ({ others }: CurrentRecords): SavedRecord[] =>
   [...others].map(([path, data]) => ({ path, data }));
-
-/** The campaigns and templates that these recipients or pictures belong to. */
-const ownersIn = (records: SavedRecord[]) => new Set(records.map(({ path }) => ownerOf(path)));
 
 const markNew = <T>(ids: Iterable<T>, known: ReadonlySet<T>): { isNew: boolean }[] =>
   [...ids].map((id) => ({ isNew: !known.has(id) }));
@@ -158,13 +169,15 @@ function tally(planned: Pick<PlannedRecord, 'isNew'>[], total: number): Tally {
 }
 
 function countWrites(plan: RestorePlan, knownLinks: ReadonlySet<string>): number {
-  const { links, moved, blocks, settings, customers, templates, campaigns } = plan;
+  const { links, moved, blocks, erasures, settings, customers, templates, campaigns } = plan;
   // The rules allow only one more address in each change of a link.
   const perLink = [...links].map(([code, ids]) => (knownLinks.has(code) ? ids.length : 1));
-  const perCampaign = campaigns.map(({ recipients }) => recipients.length + 1);
+  const perCampaign = campaigns.map(
+    ({ recipients, pictures }) => recipients.length + pictures.length + 1,
+  );
   return [
-    ...[...perLink, ...groupWrites(plan), ...perCampaign],
-    ...[moved.length, blocks.size, settings.length, customers.length, templates.length],
+    ...[...perLink, ...groupWrites(plan), ...templates.map(countTemplateWrites), ...perCampaign],
+    ...[moved.length, blocks.size, erasures.length, settings.length, customers.length],
   ].reduce((sum, one) => sum + one, 0);
 }
 
@@ -187,8 +200,7 @@ function compareAge(records: RecordsByKind, now: CurrentRecords): RestoreSummary
 
 /** Customers with one link code but several addresses afterwards, when the backup has one of them. */
 function countTwice(plan: RestorePlan): number {
-  const inBackup = customersToRestore(plan.backup.records.customers);
-  const known = new Set(inBackup.map(({ path }) => path));
+  const known = new Set(plan.backup.records.customers.map(({ path }) => path));
   const byCode = Map.groupBy(customersAfter(plan), ({ data }) => data['linkCode']);
   return [...byCode.values()].filter(
     (same) => same.length > 1 && same.some(({ path }) => known.has(path)),

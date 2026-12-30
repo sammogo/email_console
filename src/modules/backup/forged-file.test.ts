@@ -10,6 +10,7 @@ import {
   fakeCounts,
   fakeDraft,
   fakeId,
+  fakePicture,
   fakeRecipient,
   fakeTemplate,
   hashOf,
@@ -31,11 +32,11 @@ beforeEach(async () => {
   putCustomer(records, 'ana');
   records.set('groups/loyal', { name: 'Loyal' });
   records.set('templates/spring', fakeTemplate('Spring'));
-  records.set('templates/spring/pictures/1', {});
+  records.set('templates/spring/pictures/1', fakePicture());
   const counts = fakeCounts(1, { sent: 1 });
   records.set('campaigns/may', fakeCampaign('May', 'finished', { counts }));
   records.set(`campaigns/may/recipients/${ANA}`, fakeRecipient('ana', 'sent'));
-  records.set('campaigns/may/pictures/1', {});
+  records.set('campaigns/may/pictures/1', fakePicture());
   records.set('settings/sending', { dailyLimit: 70 });
   records.set(`suppressions/${ANA}`, { unsubscribedAt: FAKE_DATE, unsubscribedVia: 'owner' });
   records.set(`unsubscribes/${CODE}`, { at: FAKE_DATE, applied: true });
@@ -85,18 +86,40 @@ describe('EC-035 AC-6: nothing is saved of a file', () => {
     },
   );
 
-  it.each(KINDS.filter((kind) => !kind.endsWith('Pictures')))(
-    'with "__proto__" or "constructor" in one of the %s',
-    async (kind) => {
-      for (const name of ['__proto__', 'constructor']) {
-        const outcome = await restoreAfter((file) => {
-          Object.assign(file.records[kind][0]!.data, { mark: 1 });
-          return JSON.stringify(file).replace('"mark":1', `"${name}":{"status":"running"}`);
-        });
-        expect(outcome, name).toEqual(REFUSED);
-      }
+  it.each([
+    ['over 100 KB', '/9j/'.padEnd(136_536, 'A')],
+    ['a PNG', 'iVBORw0KGgo='],
+  ])('EC-046 AC-5: with a picture that is %s', async (_name, $bytes) => {
+    for (const kind of ['templatePictures', 'campaignPictures'] as const) {
+      const outcome = await restoreAfter(({ records }) => {
+        Object.assign(records[kind][0]!.data, { data: { $bytes } });
+      });
+      expect(outcome, kind).toEqual(REFUSED);
+    }
+  });
+
+  it.each([
+    ['template', 'templatePictures', 'templates/other/pictures/1'],
+    ['campaign', 'campaignPictures', 'campaigns/spring/pictures/1'],
+  ] as const)(
+    'EC-046 AC-5: with a picture of a %s that it does not have',
+    async (_name, kind, path) => {
+      const outcome = await restoreAfter(({ records }) => {
+        Object.assign(records[kind][0]!, { path });
+      });
+      expect(outcome).toEqual(REFUSED);
     },
   );
+
+  it.each(KINDS)('with "__proto__" or "constructor" in one of the %s', async (kind) => {
+    for (const name of ['__proto__', 'constructor']) {
+      const outcome = await restoreAfter((file) => {
+        Object.assign(file.records[kind][0]!.data, { mark: 1 });
+        return JSON.stringify(file).replace('"mark":1', `"${name}":{"status":"running"}`);
+      });
+      expect(outcome, name).toEqual(REFUSED);
+    }
+  });
 
   it('with an address in capitals, because a block would not be found', async () => {
     const outcome = await restoreAfter(({ records }) => {

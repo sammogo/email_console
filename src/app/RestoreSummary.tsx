@@ -10,12 +10,14 @@ const KINDS: Record<SummaryKind, string> = {
   customers: 'Customers',
   groups: 'Groups',
   templates: 'Templates',
+  pictures: 'Pictures',
   settings: 'Settings',
   blocks: 'Do-not-send list',
   campaigns: 'Campaigns',
   recipients: 'Recipients of campaigns',
   links: 'Unsubscribe links',
   moved: 'Earlier addresses of customers',
+  erasures: 'Notes about deleted customers',
 };
 
 const number = (value: number) => value.toLocaleString('en-US');
@@ -23,7 +25,7 @@ const tallyText = ({ add, change, same }: Tally) =>
   `${number(add)} to add, ${number(change)} to change, ${number(same)} stay as they are`;
 
 export function ShownSummary({ summary }: { summary: RestoreSummary }) {
-  const { madeAt, tallies, writes } = summary;
+  const { madeAt, tallies, writes, leftOut } = summary;
   const madeOn = madeAt.toLocaleString('en-US', { dateStyle: 'long', timeStyle: 'short' });
   return (
     <section aria-label="What will change">
@@ -37,7 +39,10 @@ export function ShownSummary({ summary }: { summary: RestoreSummary }) {
         ))}
       </ul>
       {writes === 0 ? (
-        <p role="status">Everything in this backup is already here. There is nothing to restore.</p>
+        <p role="status">
+          Everything {leftOut > 0 && 'else '}in this backup is already here. There is nothing to
+          restore.
+        </p>
       ) : (
         <Introduction summary={summary} madeOn={madeOn} />
       )}
@@ -53,9 +58,10 @@ function Introduction({ summary, madeOn }: { summary: RestoreSummary; madeOn: st
   return (
     <>
       <p>
-        Names, groups, templates and business details from the backup replace the ones you have now.
-        Nothing is deleted, and what you added after the backup stays. What you deleted after the
-        backup comes back.
+        Names, groups, business details, and templates with their pictures from the backup replace
+        the ones you have now. Nothing else is deleted, and what you added after the backup stays.
+        Groups, templates and drafts that you deleted after the backup come back. A deleted customer
+        does not come back when the Email Console knows that you deleted her.
       </p>
       <p>
         Everybody who unsubscribed or bounced, in the backup or in your data now, is blocked
@@ -69,7 +75,8 @@ function Introduction({ summary, madeOn }: { summary: RestoreSummary; madeOn: st
             : 'There is nobody here now whom this backup does not know.'}{' '}
           If your data was lost, the Email Console cannot know who unsubscribed after {madeOn}. They
           could get emails again. If you remember somebody, mark her as unsubscribed before you send
-          anything.
+          anything. It also cannot know which customers you deleted after that. Look for them in
+          your customers after the restore, and delete them again.
         </p>
       )}
       {canPause && (
@@ -84,14 +91,16 @@ function Introduction({ summary, madeOn }: { summary: RestoreSummary; madeOn: st
 
 /** Only what concerns this backup. Some of it is also true when there is nothing to restore. */
 function Notes({ summary }: { summary: RestoreSummary }) {
-  const { tallies, writes, renamedGroups, keptGroups, keptLimit, twice } = summary;
+  const { leftOut, writes, renamedGroups, keptGroups, keptLimit, twice } = summary;
   const { drafts, cancelled, withoutRecipients, withoutPictures } = summary;
   return (
     <>
-      {tallies.customers.add > 0 && (
-        <p className="warning">
-          If you deleted customers after the backup was made, they come back. Delete them again
-          afterwards.
+      {leftOut > 0 && (
+        <p>
+          {leftOut === 1
+            ? '1 deleted customer is left out'
+            : `${number(leftOut)} deleted customers are left out`}
+          . If you deleted somebody by mistake, add her again by hand.
         </p>
       )}
       {twice > 0 && (
@@ -146,16 +155,10 @@ function Notes({ summary }: { summary: RestoreSummary }) {
           The backup does not say who received these campaigns, so only their numbers come back:
         </NameList>
       )}
-      {withoutPictures.templates.length > 0 && (
-        <NameList label="Templates without pictures" names={withoutPictures.templates} isWarning>
-          Pictures cannot be restored yet. These templates come back without them, so add the
-          pictures again before you use one:
-        </NameList>
-      )}
-      {withoutPictures.campaigns.length > 0 && (
-        <NameList label="Campaigns without pictures" names={withoutPictures.campaigns}>
-          These campaigns come back without their pictures. Their pages will say that a part of the
-          email is missing:
+      {withoutPictures.length > 0 && (
+        <NameList label="Campaigns without pictures" names={withoutPictures}>
+          The backup does not have all pictures of these campaigns. Their pages will say that a part
+          of the email is missing:
         </NameList>
       )}
     </>

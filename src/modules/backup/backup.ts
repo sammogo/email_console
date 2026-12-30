@@ -73,6 +73,8 @@ export interface RestoreStep {
   read(path: string): Promise<SavedRecord['data'] | undefined>;
   /** Replaces the whole record. */
   save(path: string, data: SavedRecord['data']): void;
+  /** The same, and this field gets the time of the database. */
+  saveWithTime(path: string, data: SavedRecord['data'], field: string): void;
   remove(path: string): void;
 }
 
@@ -113,6 +115,10 @@ export type BackupCounts = Record<BackupKind, number>;
 
 export interface FileDate {
   $date: number;
+}
+
+export interface FileBytes {
+  $bytes: string;
 }
 
 /** The content of the file. */
@@ -346,7 +352,7 @@ const forEachKind = <T>(make: () => T) =>
 
 const sum = (numbers: number[]): number => numbers.reduce((total, one) => total + one, 0);
 
-const idOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
+export const idOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
 
 const recipientsOf = ({ path }: ReadCampaign): string => `${path}/recipients`;
 

@@ -1430,14 +1430,49 @@
     ]
   },
   "EC-046": {
-    "status": "approved",
-    "failures": 0,
+    "status": "done",
+    "failures": 2,
     "ticketHash": "c3cc5983b8e56f5d6ea17b95406a853dc330d4e071e42712265337bebfa7e98f",
     "history": [
       {
         "at": "2026-12-28T17:35:52.018Z",
         "status": "approved",
         "note": "Approved by the project owner."
+      },
+      {
+        "at": "2026-12-30T08:18:31.782Z",
+        "status": "in_progress",
+        "note": "Work started."
+      },
+      {
+        "at": "2026-12-30T08:42:15.655Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code b82e36d8c7ed."
+      },
+      {
+        "at": "2026-12-30T09:07:51.595Z",
+        "status": "in_progress",
+        "note": "A deleted customer comes back, also by name in a campaign, when the link code at the deletion was not the one in the backup (lost data, added again, deleted, restored)"
+      },
+      {
+        "at": "2026-12-30T09:20:46.051Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code 1865d7e8825c."
+      },
+      {
+        "at": "2026-12-30T09:34:14.860Z",
+        "status": "in_progress",
+        "note": "A deleted customer still comes back when they were added again after a loss with an address they had left before the backup"
+      },
+      {
+        "at": "2026-12-30T09:40:57.931Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code 313f8bbeec17."
+      },
+      {
+        "at": "2026-12-30T11:32:02.219Z",
+        "status": "done",
+        "note": "QA passed. Gates passed (full) for code 313f8bbeec17."
       }
     ]
   },

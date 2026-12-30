@@ -10,6 +10,7 @@ import {
   fakeCounts,
   fakeDraft,
   fakeId,
+  fakePicture,
   fakeTemplate,
   putCustomer,
 } from '../adapters/fakes/fake-records.ts';
@@ -28,6 +29,9 @@ const details = { name: 'Sunny Shop', address: '1 Main Street', email: '', phone
 let before: FakeBackups;
 beforeEach(() => {
   before = new FakeBackups();
+  // jsdom has bytes of its own, but structuredClone() in the fake gives those of Node. A browser
+  // has only one kind.
+  vi.stubGlobal('Uint8Array', structuredClone(new Uint8Array()).constructor);
   // jsdom does not have these two functions of the browser.
   HTMLDialogElement.prototype.showModal = function () {
     this.open = true;
@@ -37,7 +41,10 @@ beforeEach(() => {
     this.dispatchEvent(new Event('close'));
   };
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 /** The panel asks before a link is followed, because it watches the address. */
 const WatchAddress = () => <p>{useAddress()}</p>;
@@ -81,12 +88,14 @@ describe('EC-035: restoring', () => {
       'Customers: 1 to add, 0 to change, 0 stay as they are',
       'Groups: 0 to add, 0 to change, 0 stay as they are',
       'Templates: 0 to add, 0 to change, 0 stay as they are',
+      'Pictures: 0 to add, 0 to change, 0 stay as they are',
       'Settings: 1 to add, 0 to change, 0 stay as they are',
       'Do-not-send list: 0 to add, 0 to change, 0 stay as they are',
       'Campaigns: 0 to add, 0 to change, 0 stay as they are',
       'Recipients of campaigns: 0 to add, 0 to change, 0 stay as they are',
       'Unsubscribe links: 1 to add, 0 to change, 0 stay as they are',
       'Earlier addresses of customers: 0 to add, 0 to change, 0 stay as they are',
+      'Notes about deleted customers: 0 to add, 0 to change, 0 stay as they are',
     ]);
     expect(now.saved).toEqual([]);
 
@@ -255,10 +264,11 @@ describe('EC-035: what she must know before', () => {
     tallies: {
       ...{ customers: none, groups: none, templates: none, settings: none, blocks: none },
       ...{ campaigns: none, recipients: none, links: none, moved: none },
+      ...{ pictures: none, erasures: none },
     },
     ...{ writes: 1, current: 'newer', renamedGroups: [], keptGroups: [], drafts: [] },
     ...{ cancelled: [], finished: [], withoutRecipients: [], canPause: false, twice: 0 },
-    withoutPictures: { templates: [], campaigns: [] },
+    ...{ leftOut: 0, withoutPictures: [] },
   };
   const show = (change: Partial<RestoreSummary> = {}) =>
     render(<ShownSummary summary={{ ...some, ...change }} />).container;
@@ -280,6 +290,10 @@ describe('EC-035: what she must know before', () => {
     const [warning] = warnings(show({ current }));
     expect(warning).toContain(`${start} If your data was lost,`);
     expect(warning).toContain('cannot know who unsubscribed after January 5, 2026');
+    // EC-046: the app knows nothing about deletions after the backup either.
+    expect(warning).toMatch(
+      /It also cannot know which customers you deleted after that\. .+ delete them again\.$/,
+    );
     expect(screen.queryByText(/24 hours/)).toBeNull();
     cleanup();
     show({ current, canPause: true });
@@ -292,11 +306,26 @@ describe('EC-035: what she must know before', () => {
     ]);
   });
 
-  it('warns that deleted customers come back', () => {
-    const tallies = { ...some.tallies, customers: { ...none, add: 1 } };
-    expect(warnings(show({ tallies }))).toEqual([
-      'If you deleted customers after the backup was made, they come back. Delete them again afterwards.',
-    ]);
+  it.each([
+    [1, '1 deleted customer is left out.'],
+    [2, '2 deleted customers are left out.'],
+    [1200, '1,200 deleted customers are left out.'],
+  ])('EC-046: says how many deleted customers are left out (%i)', (leftOut, start) => {
+    const end = ' If you deleted somebody by mistake, add her again by hand.';
+    const container = show({ leftOut });
+    expect(screen.getByText(/left out/).textContent).toBe(start + end);
+    expect(warnings(container)).toEqual([]);
+    cleanup();
+    // It is also true when nothing is left to restore.
+    show({ leftOut, writes: 0 });
+    expect(screen.getByText(/left out/).textContent).toBe(start + end);
+    expect(screen.getByRole('status').textContent).toBe(
+      'Everything else in this backup is already here. There is nothing to restore.',
+    );
+  });
+
+  it('EC-046: says nothing about deleted customers when none is left out', () => {
+    expect(show().textContent).not.toContain('left out');
   });
 
   it('says what stays different also when there is nothing to restore', () => {
@@ -329,10 +358,10 @@ describe('EC-035: what she must know before', () => {
     records.set('groups/a', { name: 'Loyal' });
     records.set('groups/b', { name: 'Summer' });
     records.set('templates/a', fakeTemplate('Spring'));
-    records.set('templates/a/pictures/1', {});
+    records.set('templates/a/pictures/1', fakePicture());
     records.set('campaigns/a', fakeDraft('Draft'));
-    records.set('campaigns/b', fakeCampaign('Going', 'running', { pictureCount: 1 }));
-    records.set('campaigns/b/pictures/1', {});
+    records.set('campaigns/b', fakeCampaign('Going', 'running', { pictureCount: 2 }));
+    records.set('campaigns/b/pictures/1', fakePicture());
     const counts = fakeCounts(1, { sent: 1 });
     records.set('campaigns/c', fakeCampaign('Old', 'finished', { counts }));
     const { now } = open();
@@ -354,13 +383,9 @@ describe('EC-035: what she must know before', () => {
       ['Drafts', 'Draft'],
       ['Cancelled campaigns', 'Going'],
       ['Campaigns without recipients', 'Going', 'Old'],
-      ['Templates without pictures', 'Spring'],
       ['Campaigns without pictures', 'Going'],
     ]);
     const texts = [...document.querySelectorAll('.warning')].map(({ textContent }) => textContent);
-    expect(texts).toEqual([
-      expect.stringContaining('delete that draft'),
-      expect.stringContaining('Pictures cannot be restored yet.'),
-    ]);
+    expect(texts).toEqual([expect.stringContaining('delete that draft')]);
   });
 });

@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { fakeCampaign, fakeCounts, fakeDraft } from '../../adapters/fakes/fake-records.ts';
-import { restoreCampaign, restoredStatus, restoreRecipient } from './restore-campaign.ts';
+import {
+  fakeCampaign,
+  fakeCode,
+  fakeCounts,
+  fakeDraft,
+  fakeRecipient,
+} from '../../adapters/fakes/fake-records.ts';
+import {
+  eraseIfDeleted,
+  restoreCampaign,
+  restoredStatus,
+  restoreRecipient,
+} from './restore-campaign.ts';
 
 it.each([
   ['draft', 'draft'],
@@ -42,6 +53,14 @@ describe('EC-035: a recipient', () => {
       expect(result(status, campaign, 'x')).toEqual({ email: 'a', status, reason: 'x' });
     }
   });
+});
+
+it('EC-046 AC-2: only the name and address of a deleted customer go, known by her link code', () => {
+  const change = { neutralGreeting: true, reason: 'refused-by-gmail' };
+  const ana = fakeRecipient('ana', 'failed', change);
+  const nobody = { email: '', firstName: '', lastName: '', isErased: true };
+  expect(eraseIfDeleted(ana, new Set([fakeCode('ana')]))).toStrictEqual({ ...ana, ...nobody });
+  expect(eraseIfDeleted(ana, new Set([fakeCode('bea')]))).toBe(ana);
 });
 
 describe('EC-035: a campaign', () => {

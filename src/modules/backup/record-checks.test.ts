@@ -7,9 +7,11 @@ import {
   fakeCustomer,
   fakeDraft,
   fakeId,
+  fakePicture,
   fakeRecipient,
   fakeTemplate,
 } from '../../adapters/fakes/fake-records.ts';
+import { toBase64 } from '../../shared/base64.ts';
 import type { BackupKind } from './backup.ts';
 import { isRecordOf } from './record-checks.ts';
 
@@ -32,14 +34,24 @@ const audience = (change: Fields) => ({
 const erased = { email: '', firstName: '', lastName: '', isErased: true };
 const details = { name: 'Sunny Shop', address: '1 Main Street', email: '', phone: '' };
 
+/** A picture as it is in the file. */
+const picture = (change: Fields = {}, bytes = [0xff, 0xd8, 0xff, 1]) =>
+  fakePicture(1, { data: { $bytes: toBase64(new Uint8Array(bytes)) }, ...change });
+/** A JPEG of this size. */
+const jpeg = (size: number) => {
+  const bytes = new Uint8Array(size);
+  bytes.set([0xff, 0xd8, 0xff]);
+  return { data: { $bytes: toBase64(bytes) } };
+};
+
 const VALID: [BackupKind, string, Fields][] = [
   ['customers', `customers/${ID}`, fakeCustomer('ana')],
   ['groups', 'groups/loyal', { name: 'Loyal' }],
   ['templates', 'templates/spring', fakeTemplate('Spring')],
-  ['templatePictures', 'templates/spring/pictures/1', {}],
+  ['templatePictures', 'templates/spring/pictures/1', picture()],
   ['campaigns', 'campaigns/may', fakeCampaign('May', 'running')],
   ['campaignRecipients', `campaigns/may/recipients/${ID}`, fakeRecipient('ana', 'sent')],
-  ['campaignPictures', 'campaigns/may/pictures/3', {}],
+  ['campaignPictures', 'campaigns/may/pictures/3', picture()],
   ['settings', 'settings/business', details],
   ['suppressions', `suppressions/${ID}`, { bouncedAt: FAKE_DATE }],
   ['unsubscribeLinks', `unsubscribeLinks/${CODE}`, { customerIds: [ID] }],
@@ -77,17 +89,14 @@ describe('EC-035 AC-6: paths', () => {
 });
 
 describe('EC-035 AC-6: fields', () => {
-  it.each(VALID.filter(([kind]) => !kind.endsWith('Pictures')))(
-    'refuses one of the %s with one field more or less',
-    (kind, path, data) => {
-      expect(isRecordOf(kind, { path, data: { ...data, note: 'x' } })).toBe(false);
-      for (const name of Object.keys(data)) {
-        // The only field of this entry. Without any reason, it is damaged.
-        const { [name]: _missing, ...others } = data;
-        expect(isRecordOf(kind, { path, data: others }), name).toBe(false);
-      }
-    },
-  );
+  it.each(VALID)('refuses one of the %s with one field more or less', (kind, path, data) => {
+    expect(isRecordOf(kind, { path, data: { ...data, note: 'x' } })).toBe(false);
+    for (const name of Object.keys(data)) {
+      // The only field of this entry. Without any reason, it is damaged.
+      const { [name]: _missing, ...others } = data;
+      expect(isRecordOf(kind, { path, data: others }), name).toBe(false);
+    }
+  });
 
   it.each<[BackupKind, Fields]>([
     ['customers', fakeCustomer('ana', { groupIds: ['loyal'], neutralGreeting: true })],
@@ -216,8 +225,48 @@ describe('EC-035 AC-6: fields', () => {
     expect(accepts('settings', { dailyLimit }, 'settings/business')).toBe(false);
   });
 
+  describe('EC-046 AC-5: pictures', () => {
+    const kinds = ['templatePictures', 'campaignPictures'] as const;
+
+    it.each<[string, Fields]>([
+      ['of exactly 100 KB', jpeg(100 * 1024)],
+      ['of the largest width', { width: 1000, height: 4000 }],
+      ['below the text, with a long description', { position: 'below', alt: long(200) }],
+    ])('accepts one %s', (_name, change) => {
+      for (const kind of kinds) expect(accepts(kind, picture(change)), kind).toBe(true);
+    });
+
+    it.each<[string, Fields]>([
+      ['over 100 KB', jpeg(100 * 1024 + 1)],
+      ['far over 100 KB', jpeg(100 * 1024 + 3)],
+      ['that is a PNG', picture({}, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])],
+      ['that is a GIF', { data: { $bytes: 'R0lGODlhAQABAAAAACw=' } }],
+      ['without content', { data: { $bytes: '' } }],
+      ['with a damaged text', { data: { $bytes: '/9j/AQ=' } }],
+      ['with a space in the text', { data: { $bytes: '/9j/ AQ==' } }],
+      ['with a list of bytes', { data: { $bytes: [255, 216, 255] } }],
+      ['with more next to the bytes', { data: { $bytes: '/9j/AQ==', note: 'x' } }],
+      ['with a text instead of bytes', { data: '/9j/AQ==' }],
+      ['without bytes', { data: null }],
+      ['that says it is a PNG', { type: 'image/png' }],
+      ['without a width', { width: 0 }],
+      ['that is too wide', { width: 1001 }],
+      ['with a part of a pixel', { width: 10.5 }],
+      ['without a height', { height: 0 }],
+      ['with a height that is a text', { height: '750' }],
+      ['without a description', { alt: '' }],
+      ['with a long description', { alt: long(201) }],
+      ['with a description of two lines', { alt: 'A\nrose' }],
+      ['with a field in the description', { alt: 'For {{firstName}}' }],
+      ['with a description that is a number', { alt: 5 }],
+      ['at another position', { position: 'left' }],
+    ])('refuses one %s', (_name, change) => {
+      for (const kind of kinds) expect(accepts(kind, picture(change)), kind).toBe(false);
+    });
+  });
+
   it.each([undefined, null, 'text', [], FAKE_DATE])('refuses %j instead of fields', (data) => {
-    for (const [kind, path] of VALID.filter(([one]) => !one.endsWith('Pictures'))) {
+    for (const [kind, path] of VALID) {
       expect(isRecordOf(kind, { path, data: data as unknown as Fields }), kind).toBe(false);
     }
   });

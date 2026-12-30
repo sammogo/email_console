@@ -33,6 +33,7 @@ import {
   fakeCustomer,
   fakeDraft,
   fakeId,
+  fakePicture,
   fakeRecipient,
   fakeTemplate,
   hashOf,
@@ -220,6 +221,113 @@ describe('EC-035: full steps', () => {
     LONG,
   );
 });
+
+it(
+  'EC-046 AC-4: the largest pictures and many requests, in full steps',
+  async () => {
+    const source = new FakeBackups();
+    const { records } = source;
+    const largest = (content: number) => {
+      const data = new Uint8Array(100 * 1024).fill(content);
+      data.set([0xff, 0xd8, 0xff]);
+      return fakePicture(content, { data });
+    };
+    const text = '✿'.repeat(10_000);
+    // One full step of templates and one more.
+    for (let index = 0; index < 6; index++) {
+      records.set(`templates/t${index}`, fakeTemplate(`T ${index}`, { text }));
+      for (const number of [1, 2, 3]) {
+        records.set(`templates/t${index}/pictures/${number}`, largest(index * 3 + number));
+      }
+    }
+    records.set('campaigns/may', fakeCampaign('May', 'running', { pictureCount: 3 }));
+    for (const number of [1, 2, 3]) {
+      records.set(`campaigns/may/pictures/${number}`, largest(100 + number));
+    }
+    const gone = Array.from({ length: 11 }, (_, index) => `gone${index}`);
+    for (const name of gone) {
+      records.set(`unsubscribeLinks/${fakeCode(name)}`, { customerIds: [fakeId(name)] });
+      records.set(`erasures/${fakeCode(name)}`, {
+        ...{ customerId: fakeId(name), requestedAt: FAKE_DATE, done: true },
+      });
+    }
+    // The rules look at the customer too, so these addresses belong to somebody else by now.
+    await put(
+      Object.fromEntries(
+        gone.map((name) => [
+          `customers/${fakeId(name)}`,
+          fakeCustomer(name, { linkCode: fakeCode(`${name} again`) }),
+        ]),
+      ),
+    );
+    expect(await run(source)).toEqual({ status: 'done' });
+    const { backups } = services();
+    const pictures = [...records].filter(([path]) => path.includes('/pictures/'));
+    expect(pictures).toHaveLength(21);
+    for (const [path, data] of pictures) {
+      const found = await backups.read(path);
+      // Comparing 100 KB with toEqual() is slow.
+      const isEqual = Buffer.from(found!.data['data'] as Uint8Array).equals(
+        Buffer.from(data['data'] as Uint8Array),
+      );
+      expect(isEqual, path).toBe(true);
+      expect({ ...found!.data, data: 0 }).toEqual({ ...data, data: 0 });
+    }
+    expect((await stored('erasures')).size).toBe(11);
+    expect(summarize(await planOf(source)).writes).toBe(0);
+  },
+  LONG,
+);
+
+it(
+  'EC-046 AC-1, AC-2: a full step of deleted customers and recipients, also at the last moment',
+  async () => {
+    const source = new FakeBackups();
+    const { records } = source;
+    const names = Array.from({ length: 401 }, (_, index) => `c${index}`);
+    for (const name of names) {
+      putCustomer(records, name);
+      records.set(`campaigns/may/recipients/${fakeId(name)}`, fakeRecipient(name, 'sent'));
+    }
+    const counts = fakeCounts(401, { sent: 401 });
+    records.set('campaigns/may', fakeCampaign('May', 'finished', { counts, pictureCount: 3 }));
+    for (const number of [1, 2, 3]) {
+      records.set(`campaigns/may/pictures/${number}`, fakePicture(number));
+    }
+    const request = (name: string) => ({
+      [`erasures/${fakeCode(name)}`]: {
+        ...{ customerId: fakeId(name), requestedAt: FAKE_DATE, done: true },
+      },
+    });
+    const requestsOf = (some: string[]) =>
+      Object.assign({}, ...some.map(request)) as Record<string, Fields>;
+    // 200 of them were deleted before the plan, and all others while the campaign is saved.
+    await put(requestsOf(names.slice(0, 200)));
+    const planned = await planOf(source);
+    expect(summarize(planned).leftOut).toBe(200);
+    const all = services();
+    const { backups } = all;
+    let steps = 0;
+    const change = backups.change.bind(backups);
+    backups.change = async (work) => {
+      const before = await backups.read('campaigns/may/pictures/1');
+      if (before && steps++ === 0) await put(requestsOf(names.slice(200)));
+      return change(work);
+    };
+    expect(await restore(all, planned, always, () => {})).toEqual({ status: 'done' });
+    // The step that erases the other 201, and the step with the campaign.
+    expect(steps).toBe(2);
+    expect((await stored('customers')).size).toBe(201);
+    const list = [...(await stored('campaigns/may/recipients')).values()];
+    expect(list).toHaveLength(401);
+    const nobody = { email: '', firstName: '', lastName: '', isErased: true, status: 'sent' };
+    for (const one of list) expect(one).toMatchObject(nobody);
+    expect((await stored('campaigns')).get('campaigns/may')).toMatchObject({
+      ...{ status: 'finished', counts },
+    });
+  },
+  LONG,
+);
 
 describe('EC-035: the new rights together', () => {
   const LIST = 'campaigns/may/recipients';

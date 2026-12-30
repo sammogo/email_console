@@ -7,6 +7,7 @@ import {
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
 import {
+  Bytes,
   collectionGroup,
   collection,
   deleteDoc,
@@ -31,16 +32,19 @@ import {
   fakeCounts,
   fakeDraft,
   fakeId,
+  fakePicture,
   fakeRecipient,
   fakeTemplate,
   hashOf,
   putCustomer,
 } from '../../src/adapters/fakes/fake-records.ts';
 import { FirebaseBackups } from '../../src/adapters/firebase-backups.ts';
+import { FirebaseCustomers } from '../../src/adapters/firebase-customers.ts';
 import { planRestore } from '../../src/modules/backup/plan-restore.ts';
 import { openBackup } from '../../src/modules/backup/read-backup.ts';
 import { summarize } from '../../src/modules/backup/restore-summary.ts';
 import { restore } from '../../src/modules/backup/restore.ts';
+import type { Customer } from '../../src/modules/contacts/customers.ts';
 import { FIRESTORE, PROJECT_ID } from '../support/emulators.ts';
 
 type Fields = Record<string, unknown>;
@@ -138,6 +142,14 @@ describe('a restore with the real rules', () => {
       ...fakeDraft('Half', { status: 'preparing', attemptId: 'a'.repeat(32) }),
       progressAt: FAKE_DATE,
     });
+    // EC-046: pictures, and somebody who was deleted before the backup.
+    records.set('templates/spring/pictures/1', fakePicture(1));
+    records.set('templates/spring/pictures/2', fakePicture(2, { position: 'below' }));
+    records.set('campaigns/done/pictures/1', fakePicture(3));
+    records.set(`unsubscribeLinks/${fakeCode('dora')}`, { customerIds: [fakeId('dora')] });
+    records.set(`erasures/${fakeCode('dora')}`, {
+      ...{ customerId: fakeId('dora'), requestedAt: FAKE_DATE, done: true },
+    });
   };
 
   it('AC-1: brings back everything into an empty database, and then there is nothing to do', async () => {
@@ -154,7 +166,10 @@ describe('a restore with the real rules', () => {
       () => {},
     );
     const real = new FirebaseBackups(signedIn());
+    const request = `erasures/${fakeCode('dora')}`;
     for (const [path, data] of fake.backups.records) {
+      // Each database has a time of its own.
+      if (path === request) data['requestedAt'] = expect.any(Date);
       expect(await real.read(path).catch(() => 'hidden'), path).toEqual(
         // The panel can only save these entries, and not list them.
         path.startsWith('groupNames/') ? expect.anything() : { path, data },
@@ -163,6 +178,67 @@ describe('a restore with the real rules', () => {
     expect(fake.backups.records.get(`suppressions/${ANA}`)).toEqual({
       ...{ unsubscribedAt: FAKE_DATE, unsubscribedVia: 'link' },
     });
+    expect(fake.backups.records.get(request)).toMatchObject({ done: false });
+    expect(summarize(await planOf(source)).writes).toBe(0);
+  });
+
+  it('EC-046 AC-4: replaces the pictures of a template, also when the backup has fewer', async () => {
+    const source = new FakeBackups();
+    source.records.set('templates/a', fakeTemplate('A'));
+    source.records.set('templates/a/pictures/1', fakePicture(1));
+    source.records.set('templates/b', fakeTemplate('B'));
+    await put({ 'templates/a': fakeTemplate('A'), 'templates/b': fakeTemplate('B') });
+    const [old, second] = [7, 8].map((content) => {
+      const { data, ...fields } = fakePicture(content);
+      return { ...fields, data: Bytes.fromUint8Array(data as Uint8Array) };
+    });
+    await put({
+      ...{ 'templates/a/pictures/1': old!, 'templates/a/pictures/2': second! },
+      'templates/b/pictures/1': old!,
+    });
+    expect(await run(source)).toEqual({ status: 'done' });
+    const read = async (path: string) => (await services().backups.read(path))?.data;
+    expect(await read('templates/a/pictures/1')).toEqual(fakePicture(1));
+    expect(await read('templates/a/pictures/2')).toBeUndefined();
+    expect(await read('templates/b/pictures/1')).toBeUndefined();
+    expect(summarize(await planOf(source)).writes).toBe(0);
+  });
+
+  it('EC-046 AC-1, AC-2, AC-3: leaves deleted customers out, and keeps who was added again', async () => {
+    const source = new FakeBackups();
+    const { records } = source;
+    for (const name of ['ana', 'bea', 'cleo']) {
+      putCustomer(records, name);
+      records.set(`campaigns/a/recipients/${fakeId(name)}`, fakeRecipient(name, 'sent'));
+    }
+    const counts = fakeCounts(3, { sent: 3 });
+    records.set('campaigns/a', fakeCampaign('A', 'finished', { counts }));
+    // The panel deletes two of them, and one is added again.
+    const store = new FirebaseCustomers(signedIn());
+    const person = (name: string, linkCode = fakeCode(name)): Customer => ({
+      ...{ id: fakeId(name), email: `${name}@example.com`, firstName: name, lastName: '' },
+      ...{ linkCode, createdAt: FAKE_DATE },
+    });
+    for (const name of ['ana', 'bea']) {
+      expect(await store.add(person(name))).toBe(true);
+      expect(await store.remove(person(name))).toBe(true);
+    }
+    expect(await store.add(person('bea', fakeCode('new')))).toBe(true);
+    const read = async (path: string) => (await services().backups.read(path))?.data;
+    const bea = await read(`customers/${fakeId('bea')}`);
+
+    expect(summarize(await planOf(source)).leftOut).toBe(1);
+    expect(await run(source)).toEqual({ status: 'done' });
+    expect(await read(`customers/${ANA}`)).toBeUndefined();
+    expect(await read(`customers/${fakeId('bea')}`)).toEqual(bea);
+    expect(await read(`customers/${fakeId('cleo')}`)).toMatchObject({ firstName: 'CLEO' });
+    for (const name of ['ana', 'bea']) {
+      expect(await read(`campaigns/a/recipients/${fakeId(name)}`)).toEqual({
+        ...fakeRecipient(name, 'sent'),
+        ...{ email: '', firstName: '', lastName: '', isErased: true },
+      });
+    }
+    expect(await read('campaigns/a')).toMatchObject({ status: 'finished', counts });
     expect(summarize(await planOf(source)).writes).toBe(0);
   });
 
