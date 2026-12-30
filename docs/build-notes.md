@@ -21,7 +21,6 @@ Points that agents noticed while building, to check before the first real use (E
 | EC-021 | A customer can keep the ID of a deleted group. Ignore unknown IDs when reading `groupIds`. |
 | EC-014 | `neutralGreeting` stays when the owner types a name later, and no customer screen shows or removes it. |
 | EC-025 | Block all IDs in `unsubscribeLinks/{code}` together, as `changeEntries()` does for the button of the owner. |
-| EC-046 | A restore must include `movedAddresses`, `unsubscribeLinks` and `suppressions`. Otherwise an old file can add people again who unsubscribed. |
 | After the build | The import page is still called "Check a customer file", although it also saves. Older browser tests use this name. |
 | EC-021 | Reuse `useSelection`, `SelectCustomers`, `CustomerList` and `SearchCustomers`. "Clear selection" still works while a save is running, so the message afterwards can name customers who are no longer selected. |
 | EC-026 | `fillIn()` uses a regular expression with a lookbehind. Check that Apps Script accepts it when the worker first uses it. |
@@ -71,35 +70,26 @@ Points that agents noticed while building, to check before the first real use (E
 | EC-038 | Only a real account can prove the exact error messages of Gmail, `tryLock(0)`, and names with accents or emoji in a subject. |
 | EC-028 | Apply waiting requests at the start of `run()` in `src/modules/sending/send-queue.ts`, and check each recipient in `#sendTo()` before "sending" is saved. `saveOutcome()` already accepts `skipped`. `read()` fails for a damaged record on purpose, because it must never mean "not blocked". |
 | EC-029 | `#isOver()` in `send-queue.ts` ends a run. Give back the place in the daily limit after "limit-reached" and "too-late". Two copies of the job share that counter. |
-| EC-046 | A backup without `worker/state` makes sending pause for 24 hours once after restoring finished campaigns. That is safe. Tell the owner. |
 | EC-038 | If `worker/state` holds a kind of value the job does not know, every run fails until that record is deleted by hand in the Firebase console. The job itself never writes such a value. |
-| EC-046 | The reason for "skipped", "failed" and "uncertain" is a short code in the field `reason`. All codes are in `src/modules/sending/outcome-reason.ts`. Recipients saved before EC-028 have none. |
 | EC-032, EC-043 | Read the campaign's status and `settings/sender` in the same call as the last check, in `src/modules/sending/check-before-email.ts`. |
-| EC-046 | The job compares when `unsubscribeLinks` and `movedAddresses` were saved, to know whom an old link concerns. A restore gives all records new times, so save `unsubscribeLinks` before `movedAddresses`. |
 | EC-038 | `unsubscribes` is searched by `at`. Firestore indexes single fields by itself, but the emulator cannot prove it. Check one run on the real database. |
 | Owner | An unsubscribe blocks every address the link ever had. If a customer was saved with somebody else's address by mistake, and she unsubscribes later, that address is blocked too, because its owner may have received her emails. It cannot be undone. |
-| EC-046 | Pictures of a campaign are in `campaigns/{id}/pictures/{1..3}`, with the same fields as those of a template. |
 | EC-038 | Only a real account can prove that `Session.getEffectiveUser().getEmail()` returns the address in a timer run, that it is the address `MailApp` sends from, that `Utilities` gives and accepts bytes from -128 to 127, and that two accounts can write to one project. |
 | EC-038 | "Could not read the address" also appears when the address has characters we refuse. If Gmail does not tell how many emails are left, the account does not appear in Settings. |
 | After the build | A comment in `src/app/ShownCampaign.tsx` lost a space: `"3 waiting",or`. |
 | After the build | A template that repeats a name hundreds of times can pass the limit of 200 KB per email, when the name or its replacement is very long. Such emails end as "failed" for everybody, and are not sent twice. Suggested ticket: refuse them in `buildEmail()` with "This email is too long", so that the preview and the review warn before sending. |
-| EC-046 | A backup does not hold `testEmails`. If `worker/state` is missing, earlier tests also make sending pause for 24 hours. |
 | EC-038 | Send one test with pictures and check it in a real inbox. This also proves that the real Firestore deletes the pictures of the test afterwards. |
 | After the build | Two small tests are missing for the limit report in `src/modules/sending/own-account.ts`: exactly two failed reads, and a failed read that takes more than a minute near the end of a run. They were checked only by reading. |
 | After the build | `src/modules/sending/qa-probe.test.ts` is a real test with 300 random runs. A fitting name is `random-reports.test.ts`. |
-| EC-046 | `senders/{id}` can hold `limitReached` with `until`, `queue` and `dailyLimit`. The job writes it again by itself, so a backup does not need it. |
 | EC-038 | The page can only say that an account reached its limit when that account runs the newest version of the job. Update the job in every account. |
 | EC-038 | The list of recipients asks for one status, ordered by document ID, 50 at a time. This should need no extra index, but the emulator cannot prove it. Open each list once on the real database. |
 | Owner | The finish date does not count waiting test emails, and is too early when Gmail allows fewer emails than the daily limit in Settings. |
-| EC-046 | `worker/state` also holds `started`, the recipients whose email was started. If it is lost after a crash, a recipient of a cancelled campaign can stay "sending". |
 | EC-038 | Update the job in every connected account at the same time. An old version does not look at the status right before Gmail, and does not know `started`, `finishedAt` or `erasures`. |
 | After the build | After a report about the daily limit, the page of another campaign can still count a campaign that was paused since then as "sent first". The next run corrects it. Found only by reading. |
-| After the build | The mutation tests of a ticket reuse earlier results of unchanged code. A change in a shared or helper file is not noticed there, so the complete `npm run verify:full` without a ticket must pass before the first real use. |
 | After the build | In the main folder, Lint also reads the copies in `.claude/worktrees/` and can run out of memory. Remove the copies before the complete run, or let the owner approve `.claude` in the ignore list of `eslint.config.js`. |
 | After the build | GitHub stops a check after 45 minutes, but the complete mutation tests take longer on this computer. The limit in `.github/workflows/ci.yml` may need to be higher. |
 | EC-038 | Open the history with more than 20 campaigns once on the real database, because the emulator does not check indexes. |
 | After the build | A campaign opened from the history has only the button "Back to Campaigns". |
-| EC-046 | `erasures/{linkCode}` holds the requests to erase a deleted customer. If a customer is restored with her old link code and her request was already done, deleting her a second time does not erase her again. |
 | EC-038 | After an update of the panel, reload every tab that is still open. An old tab deletes a customer without a request to erase her. |
 | EC-038 | Erasing searches the campaigns page by page. Delete one made-up customer on the real database, because the emulator does not check indexes. |
 | Owner | Customers who were deleted before EC-045 have no request to erase them, so their names stay in old campaigns. |
@@ -110,8 +100,6 @@ Points that agents noticed while building, to check before the first real use (E
 | After the build | A daily limit or a business name of the wrong type in the database makes Home fail. Only a change by hand in the Firebase console can cause it. |
 | After the build | With 7 or more running campaigns, an old report about the daily limit can make a finish date on Home too late until the next run. A campaign that is resumed exactly between the two searches of Home is missing until Home is opened again. |
 | After the build | When the first row of a long list is deleted, the page can jump because the focus moves. |
-| EC-046 | When a customer is deleted and added again during a backup, the file can hold two records with the same path and different link codes. |
-| EC-046 | When somebody is restored with her old link code while her finished request in `erasures` stays, every later backup shows the warning about a deleted customer. |
 | EC-038 | Make and restore one backup on the real database, and try the download in Safari, in Firefox and on a phone. |
 | Owner | A backup of nearly 40,000 records uses most of the 50,000 free reads of a day. The screen advises one backup a day, but does not enforce it. |
 | After the build | A customer record without a link code is missing in a backup without a message. Only a change by hand in the Firebase console can cause such a record. |
@@ -119,11 +107,21 @@ Points that agents noticed while building, to check before the first real use (E
 | After the build | `ARCHITECTURE.md` does not name the folder `src/modules/backup/` yet. |
 | Owner | For 1,413 customers at 100 emails a day, the job needs at most 4,684 reads and 644 writes a day. A second connected account can add about 1,600 reads, which is only calculated. Firebase allows 50,000 reads and 20,000 writes a day for free, for the job and the panel together. |
 | After the build | The rehearsal in `tests/e2e/rehearsal.spec.ts` runs the job twice a day instead of every 10 minutes, because each database call starts a program there. The unit test `whole-campaign.test.ts` plays all 144 runs of a day. |
-| EC-046 | `customersToRestore()` in `src/modules/contacts/restore-customers.ts` is the one place that decides which customers come back. The numbers of the summary follow it. |
-| EC-046 | The screen says that customers she deleted come back, and that pictures are missing. Both sentences must change with this ticket, also when nothing is left to restore. |
 | After the build | A customer whose address changed after the backup is there twice after a restore, with the same link code. When the owner then deletes the old address, the customer is also erased from all campaigns, and an email that waits for her is skipped. The screen warns about it. Suggested ticket: merge or safely remove the old address. |
 | After the build | When a customer was deleted and added again by hand, nothing connects her old and her new record. |
 | After the build | One damaged record makes a whole backup refused when it is restored, and the download does not warn about it. Suggested ticket: check the file right after making it. |
 | After the build | When a restore stops and is never continued, saved recipients stay without a campaign, and a deleted customer is not erased there. |
 | After the build | After a complete loss, sending does not pause for 24 hours when all restored campaigns have counts of 0. The daily limit could then be passed once. Found only by reading. |
 | After the build | When Firestore refuses the whole connection because the free limit is used up, the start page, Groups, Templates, Campaigns and Settings say "Check your internet connection". Home and Customers name the limit, because they also count. It is not known which way the real service answers. |
+| Next ticket | Unsubscribing can miss a second address. Steps: a customer changes her address, a backup is made, everything is lost, she is added again under the older address, and the backup is restored. She is then there twice with two link codes. When she unsubscribes with one, the other address still gets emails. Confirmed with a test. When it happened before the restore, both are blocked. |
+| Next ticket | A deleted customer can keep her name in an old campaign. Steps: everything is lost, she is added by hand with a new link code, the backup is restored, and then she is deleted. The cloud job erases only entries with the link code of the request. Later backups do not warn about it. Confirmed with a test. |
+| Next ticket | The random stories in `src/modules/backup/restore-and-send.test.ts` do not contain the unsubscribe problem above. With more stories or other seeds, "the cloud job emails nobody who unsubscribed" fails until it is fixed. |
+| Owner | After a complete loss, only the address says who was deleted. When two people used the same address, a restore can leave out the wrong one, and the deleted customer can come back. The summary counts who is left out. |
+| Owner | Restore a backup before adding customers again by hand. Customers who were added first and deleted before the restore are left out. |
+| Owner | A backup holds neither the test emails nor always the state of the cloud job, so sending can pause for 24 hours once after a restore. That is safe. |
+| EC-038 | The free limit of 20 looked-up documents in one step was counted in the emulator. Restore one backup with pictures and deleted customers on the real database. |
+| After the build | Two backups with different histories: when an older one with a request to erase a customer is restored first, and then a newer one in which she was added again, she is left out. |
+| After the build | A customer who is there twice shares one link code. When her old address is deleted, a restore after a complete loss leaves out both. |
+| After the build | A deletion that is saved between the last look of a restore and the saving itself is not noticed. It needs a second device in that moment. Found only by reading. |
+| After the build | Suggest to the project owner that `src/modules/backup/` and `src/modules/contacts/restore-customers.ts` join `criticalCode` in `harness/gates.json`. |
+| After the build | The complete `npm run verify:full` passed on 2026-12-30 with the code of EC-046. Repeat it before every new version, because the mutation tests of a single ticket reuse earlier results. |
