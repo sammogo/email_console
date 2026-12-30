@@ -23,10 +23,11 @@ export type WatchSteps = (step: DatabaseStep, moment: 'before' | 'after') => voi
 
 /** Keeps records in memory, with the same checks on the update time as Firestore. */
 export class FakeJobDatabase implements JobDatabase {
-  /** As Firestore counts them: a search that finds nothing is one read. */
+  /** As Firestore counts them: a search that finds nothing is one read, and deleting is a write. */
   reads = 0;
   writes = 0;
-  readonly #records = new Map<string, StoredRecord>();
+  /** The records of each collection by path. So a search does not go through all other records. */
+  readonly #collections = new Map<string, Map<string, StoredRecord>>();
   readonly #clock: Clock;
   #changes = 0;
 
@@ -42,22 +43,25 @@ export class FakeJobDatabase implements JobDatabase {
       .now()
       .toISOString()
       .replace('Z', `${`${this.#changes}`.padStart(6, '0')}Z`);
-    this.#records.set(path, { path, updateTime, data: structuredClone(data) });
+    const collection = collectionOf(path);
+    const records = this.#collections.get(collection) ?? new Map<string, StoredRecord>();
+    records.set(path, { path, updateTime, data: copy(data) });
+    this.#collections.set(collection, records);
   }
 
   /** Deletes a record without any checks, as the panel does. */
   remove(path: string): void {
-    this.#records.delete(path);
+    this.#collections.get(collectionOf(path))?.delete(path);
   }
 
   /** What is saved now, or undefined. */
   data(path: string): Record<string, unknown> | undefined {
-    return structuredClone(this.#records.get(path)?.data);
+    return copy(this.#get(path)?.data);
   }
 
   /** The data of all records in a collection, sorted by path. */
   list(collection: string): Record<string, unknown>[] {
-    return this.#in(collection).map(({ data }) => structuredClone(data));
+    return this.#in(collection, () => true).map(({ data }) => copy(data));
   }
 
   /** The same database for one run, whose steps can be watched and stopped. */
@@ -89,30 +93,56 @@ export class FakeJobDatabase implements JobDatabase {
         path > (query.after ?? '') && (query.field === undefined || data[query.field] === query.is)
       );
     };
-    const found = this.#in(query.collection).filter(fits).slice(0, query.limit);
+    const found = this.#in(query.collection, fits).slice(0, query.limit);
     this.reads += Math.max(1, found.length);
-    return structuredClone(found);
+    return copy(found);
   }
 
   read(paths: string[]): (StoredRecord | undefined)[] {
     this.reads += paths.length;
-    return paths.map((path) => structuredClone(this.#records.get(path)));
+    return paths.map((path) => copy(this.#get(path)));
   }
 
   save(changes: RecordChange[], removed: string[] = []): SaveResult {
     const isAsRead = ({ path, updateTime }: RecordChange) =>
-      this.#records.get(path)?.updateTime === updateTime;
+      this.#get(path)?.updateTime === updateTime;
     if (!changes.every(isAsRead)) return { status: 'changed' };
-    for (const { path, data } of changes) this.put(path, { ...this.data(path), ...data });
-    for (const path of removed) this.#records.delete(path);
-    this.writes += changes.length;
-    const updateTimes = changes.map(({ path }) => this.#records.get(path)!.updateTime);
+    // put() makes the only copy that is needed.
+    for (const { path, data } of changes) this.put(path, { ...this.#get(path)?.data, ...data });
+    for (const path of removed) this.remove(path);
+    this.writes += changes.length + removed.length;
+    const updateTimes = changes.map(({ path }) => this.#get(path)!.updateTime);
     return { status: 'saved', updateTimes };
   }
 
-  #in(collection: string): StoredRecord[] {
-    return [...this.#records.values()]
-      .filter(({ path }) => path.slice(0, path.lastIndexOf('/')) === collection)
-      .sort((a, b) => (a.path < b.path ? -1 : 1));
+  #get(path: string): StoredRecord | undefined {
+    return this.#collections.get(collectionOf(path))?.get(path);
+  }
+
+  /** The records of a collection that fit, sorted by path. */
+  #in(collection: string, fits: (record: StoredRecord) => boolean): StoredRecord[] {
+    const found: StoredRecord[] = [];
+    // Without a list of all records, because a test can search thousands of times.
+    for (const record of this.#collections.get(collection)?.values() ?? []) {
+      if (fits(record)) found.push(record);
+    }
+    return found.sort((a, b) => (a.path < b.path ? -1 : 1));
   }
 }
+
+/**
+ * The same as structuredClone(), which takes most of the time of a long test when it copies lists of
+ * dates. It still copies everything that is not a simple value, a date, a list or a plain object.
+ */
+function copy<T>(value: T): T {
+  if (value === null || (typeof value !== 'object' && typeof value !== 'function')) return value;
+  if (Array.isArray(value)) return value.map(copy) as T;
+  const kind: unknown = Object.getPrototypeOf(value);
+  if (kind === Date.prototype) return new Date((value as unknown as Date).getTime()) as T;
+  if (kind !== Object.prototype) return structuredClone(value);
+  const result: Record<string, unknown> = {};
+  for (const [name, one] of Object.entries(value)) result[name] = copy(one);
+  return result as T;
+}
+
+const collectionOf = (path: string): string => path.slice(0, path.lastIndexOf('/'));

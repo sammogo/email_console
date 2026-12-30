@@ -1144,14 +1144,34 @@
     ]
   },
   "EC-036": {
-    "status": "approved",
-    "failures": 0,
+    "status": "done",
+    "failures": 1,
     "ticketHash": "2dae503c63711b434dd65d7cc3e715fb9c18be3b35c2661f0eac531019522ab5",
     "history": [
       {
         "at": "2026-12-28T17:35:52.018Z",
         "status": "approved",
         "note": "Approved by the project owner."
+      },
+      {
+        "at": "2026-12-30T02:50:02.979Z",
+        "status": "in_progress",
+        "note": "Work started."
+      },
+      {
+        "at": "2026-12-30T03:00:07.245Z",
+        "status": "in_progress",
+        "note": "whole-campaign.test.ts: the test 'also when the places become free one by one' took more than 5 seconds in 3 of 3 runs of npm run verify"
+      },
+      {
+        "at": "2026-12-30T03:12:44.892Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code 78255a1608af."
+      },
+      {
+        "at": "2026-12-30T06:35:02.773Z",
+        "status": "done",
+        "note": "QA passed. Gates passed (full) for code a45b17f1bff6."
       }
     ]
   },
