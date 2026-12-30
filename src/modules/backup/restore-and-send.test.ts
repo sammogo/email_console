@@ -437,3 +437,104 @@ it('EC-035 AC-2, AC-3, AC-7: the cloud job emails nobody who unsubscribed, and n
   // The stories are worth something.
   for (const [name, times] of Object.entries(seen)) expect(times, name).toBeGreaterThan(20);
 });
+
+/** What a shop has besides customers, also what comes back in another form. */
+const addOthers = (world: World) => {
+  world.job.put('settings/sending', { dailyLimit: 300 });
+  for (const [id, name] of Object.entries({ a: 'Loyal', b: 'LOYAL', c: 'loyal' })) {
+    world.job.put(`groups/${id}`, { name });
+  }
+  world.job.put('campaigns/draft', fakeDraft('Draft'));
+  world.job.put('campaigns/second', fakeCampaign('Second', 'paused'));
+  world.confirm('third');
+};
+const planNow = async (now: World, backup: OpenedBackup, clock: FakeClock) =>
+  (await planRestore({ backups: now, clock }, backup, always))!;
+/** The link codes that two customers have, when the backup knows one of them. */
+const countTwiceIn = (now: World, backup: OpenedBackup): number => {
+  const known = new Set(backup.records.customers.map(({ path }) => path));
+  const byCode = Map.groupBy(now.records('customers'), ({ data }) => data['linkCode']);
+  return [...byCode.values()].filter(
+    (some) => some.length > 1 && some.some(({ path }) => known.has(path)),
+  ).length;
+};
+const restoreAll = async (now: World, backup: OpenedBackup, clock: FakeClock) => {
+  const plan = await planNow(now, backup, clock);
+  const result = await restore({ backups: now, clock, sha256 }, plan, always, () => {});
+  expect(result).toEqual({ status: 'done' });
+  return summarize(plan);
+};
+const makeStory = (story: number, turns: number) => {
+  const random = randomOf(story * 104_729);
+  let codes = 0;
+  const codeOf = () => fakeCode(`other ${story} ${(codes += 1)}`);
+  const clock = new FakeClock();
+  const world = new World(clock);
+  world.start(codeOf);
+  const go = (more: number) => {
+    for (let turn = more; turn > 0; turn--) world.step(random, codeOf);
+  };
+  go(turns);
+  return { random, clock, world, go };
+};
+
+it('EC-035 AC-7: warns about lost data after each step, also while the cloud job works', async () => {
+  let steps = 0;
+  for (let story = 1; story <= 20; story++) {
+    const { random, clock, world } = makeStory(story, 10);
+    addOthers(world);
+    const backup = await open(world, clock);
+    const now = new World(clock);
+    now.job.put('settings/sender', { senderId: ACCOUNT.id });
+    let plan = await planNow(now, backup, clock);
+    expect(summarize(plan)).toMatchObject({ current: 'empty', canPause: true });
+    for (let turn = 0; summarize(plan).writes > 0; turn++) {
+      expect(turn, `story ${story}`).toBeLessThan(60);
+      let left = 1;
+      now.before = () => {
+        if (--left < 0) throw new Error('The connection is lost.');
+      };
+      await restore({ backups: now, clock, sha256 }, plan, always, () => {});
+      // Somebody from the backup presses "Unsubscribe" in an old email.
+      const links = now.records('unsubscribeLinks');
+      const code = links[random(links.length)]!.path.split('/')[1]!;
+      if (random(4) === 0 && !now.job.data(`unsubscribes/${code}`)) {
+        now.job.put(`unsubscribes/${code}`, { at: clock.now(), applied: false });
+      }
+      if (random(2) === 0) now.run();
+      clock.advanceMinutes(10);
+      plan = await planNow(now, backup, clock);
+      const { current, canPause, keptLimit } = summarize(plan);
+      expect(current, `story ${story}, turn ${turn}`).not.toBe('newer');
+      expect([canPause, keptLimit]).toEqual([true, undefined]);
+      steps += 1;
+    }
+    expect(now.job.data('settings/sending')).toEqual({ dailyLimit: 300 });
+    expect(now.emails).toEqual([]);
+  }
+  expect(steps).toBeGreaterThan(150);
+});
+
+it('EC-035: the number of customers who are there twice is the real one', async () => {
+  const wrong: string[] = [];
+  const seen = { changed: 0, lost: 0 };
+  for (let story = 1; story <= 50; story++) {
+    const { clock, world, go } = makeStory(story, 3);
+    const backup = await open(world, clock);
+    go(6);
+    const check = async (name: 'changed' | 'lost', now: World, from: OpenedBackup) => {
+      const { twice } = await restoreAll(now, from, clock);
+      const again = summarize(await planNow(now, from, clock)).twice;
+      const real = countTwiceIn(now, from);
+      if (twice !== real || again !== real) {
+        wrong.push(`${name} ${story}: first ${twice}, again ${again}, really ${real}`);
+      }
+      seen[name] += real;
+    };
+    await check('changed', world, backup);
+    // A later backup has both addresses, and then everything is lost.
+    await check('lost', new World(clock), await open(world, clock));
+  }
+  expect(Math.min(seen.changed, seen.lost)).toBeGreaterThan(10);
+  expect(wrong).toEqual([]);
+});

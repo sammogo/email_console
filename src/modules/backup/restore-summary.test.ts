@@ -236,6 +236,32 @@ it('EC-035: counts whoever is there twice because her address changed', async ()
   expect((await summary()).twice).toBe(0);
 });
 
+it('EC-035: counts whoever is there twice also when all data was lost', async () => {
+  // An earlier restore brought her old address back, and then the owner made this backup.
+  putCustomer(before.records, 'ana');
+  putCustomer(before.records, 'ann', { linkCode: fakeCode('ana') });
+  putCustomer(before.records, 'bea');
+  const sha256 = (text: string) => Promise.resolve(hashOf(text));
+  const opened = await openBackup(new Blob([await fakeBackupFile(before)]), sha256);
+  if (opened.status !== 'opened') throw new Error(opened.status);
+  const services = { backups: now, clock, sha256 };
+  const plan = await planRestore(services, opened.backup, () => true);
+  const result = await restore(
+    services,
+    plan!,
+    () => true,
+    () => {},
+  );
+  expect(result).toEqual({ status: 'done' });
+  const codes = [...now.records]
+    .filter(([path]) => path.startsWith('customers/'))
+    .map(([, data]) => data['linkCode']);
+  expect(codes.toSorted()).toEqual([fakeCode('ana'), fakeCode('ana'), fakeCode('bea')].toSorted());
+  expect(summarize(plan!).twice).toBe(1);
+  // The same file again says the same.
+  expect((await summary()).twice).toBe(1);
+});
+
 it('EC-035: a daily limit that does not come back as it was', async () => {
   before.records.set('settings/sending', { dailyLimit: 300 });
   expect(await summary()).not.toHaveProperty('keptLimit');

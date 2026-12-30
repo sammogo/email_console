@@ -1132,8 +1132,8 @@
     ]
   },
   "EC-035": {
-    "status": "qa",
-    "failures": 1,
+    "status": "in_progress",
+    "failures": 2,
     "ticketHash": "1381edd97e157b6382c9844b742d033060a1815a8aa0e33c025e79c00a0a76d8",
     "history": [
       {
@@ -1160,6 +1160,11 @@
         "at": "2026-12-30T06:29:38.236Z",
         "status": "qa",
         "note": "Gates passed (quick) for code 38deb1694444."
+      },
+      {
+        "at": "2026-12-30T06:35:19.106Z",
+        "status": "in_progress",
+        "note": "The number of customers who are there twice is 0 after a complete loss, when the backup holds both addresses (restore-summary.ts, countTwice)"
       }
     ]
   },

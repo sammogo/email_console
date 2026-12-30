@@ -8,6 +8,7 @@ import {
   fakeCampaign,
   fakeCode,
   fakeCounts,
+  fakeDraft,
   fakeId,
   fakeRecipient,
   fakeTemplate,
@@ -113,6 +114,64 @@ describe('EC-035 AC-6: nothing is saved of a file', () => {
       expect(outcome, path).toEqual(REFUSED);
     }
   });
+});
+
+describe('EC-035 AC-6: refuses without an error', () => {
+  const deep = '{"a":'.repeat(50_000) + '1' + '}'.repeat(50_000);
+  it.each([
+    ['a path with a new line', `"customers/${ANA}"`, `"customers/${ANA}\\n"`],
+    ['a path that imitates a text', `"customers/${ANA}"`, '{"length":3,"toString":1}'],
+    ['a record that is a date', '{"path":"groups/loyal"', '{"$date":1},{"path":"groups/loyal"'],
+    ['half a letter in an address', '"ana@example.com"', '"ana\\ud800@example.com"'],
+    ['fields that are very deep', '{"dailyLimit":70}', deep],
+    ['a list of counts', '"counts":{', '"counts":[],"other":{'],
+    ['a list of lists', '"records":{', '"records":[[]],"other":{'],
+    ['a list that is an object', '"groups":[', '"groups":{"length":1},"other":['],
+    ['a version that is a text', '"formatVersion":1', '"formatVersion":"2"'],
+    ['a version that is a fraction', '"formatVersion":1', '"formatVersion":1.5'],
+    ['a date after the last one', `{"$date":${FAKE_DATE.getTime()}}`, '{"$date":1e300}'],
+    ['a date before the first one', `{"$date":${FAKE_DATE.getTime()}}`, '{"$date":-1}'],
+  ])('%s', async (_name, from, to) => {
+    expect(text).toContain(from);
+    expect(await restoreAfter(() => text.replace(from, () => to))).toEqual(REFUSED);
+  });
+});
+
+it('EC-035: accepts everything unusual that the app can save', async () => {
+  const backups = new FakeBackups();
+  const { records } = backups;
+  const long = '🌷'.repeat(50);
+  // This capital letter becomes two characters.
+  const names = { firstName: 'İ'.repeat(100), firstNameLower: 'i̇'.repeat(100) };
+  putCustomer(records, 'ana', { ...names, lastName: '', lastNameLower: '', groupIds: [] });
+  putCustomer(records, 'bea', { neutralGreeting: true, groupIds: ['deleted-group'] });
+  records.set('groups/g', { name: '"<b>' });
+  records.set('templates/t', fakeTemplate(long, { text: '\u0000\n"\\__proto__' }));
+  records.set('campaigns/draft', fakeDraft('', { templateId: '' }));
+  const { template, details, counts, pictureCount, confirmedBy, confirmedAt, ...preparing } =
+    fakeCampaign('Preparing', 'preparing', { progressAt: FAKE_DATE });
+  expect([template, details, counts, pictureCount, confirmedBy, confirmedAt]).toHaveLength(6);
+  records.set('campaigns/preparing', preparing);
+  records.set('campaigns/paused', fakeCampaign('Paused', 'paused', { problem: null }));
+  const problem = 'damaged-pictures';
+  records.set('campaigns/running', fakeCampaign('Running', 'running', { problem }));
+  const change = { sendingAt: FAKE_DATE, senderId: 'shop', neutralGreeting: true };
+  const erased = { email: '', firstName: '', lastName: '', isErased: true };
+  const entries = [
+    fakeRecipient('ana', 'sending', change),
+    fakeRecipient('bea', 'skipped', { ...change, ...erased, reason: 'customer-deleted' }),
+  ];
+  for (const [index, name] of ['ana', 'bea'].entries()) {
+    records.set(`campaigns/running/recipients/${fakeId(name)}`, entries[index]!);
+  }
+  records.set(`erasures/${CODE}`, {
+    ...{ customerId: ANA, requestedAt: FAKE_DATE, done: false },
+    ...{ after: `campaigns/running/recipients/${ANA}`, isListed: false },
+    left: ['testEmails', 'campaigns/running'],
+  });
+  records.set(`suppressions/${ANA}`, { bouncedAt: FAKE_DATE });
+  text = await fakeBackupFile(backups);
+  expect(await restoreAfter(() => {})).toMatchObject({ status: 'done' });
 });
 
 it('EC-035 AC-6: other lists in the file are never saved', async () => {

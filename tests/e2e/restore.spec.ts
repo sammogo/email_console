@@ -256,6 +256,8 @@ test('EC-035: AC-7 leaving asks first, stops the restore, and the same file adds
   await question.getByRole('button', { name: 'Keep restoring' }).click();
   await expect(question).toHaveCount(0);
   await expect(section(page)).toBeVisible();
+  // The dialog closes a moment before the address is back. Until then, the next line goes nowhere.
+  await expect(page).toHaveURL(/#\/settings$/);
   await page.goto('/#/groups');
   await question.getByRole('button', { name: 'Stop and leave' }).click();
   await expect(section(page)).toHaveCount(0);
@@ -270,6 +272,83 @@ test('EC-035: AC-7 leaving asks first, stops the restore, and the same file adds
   await restoreButton(page).click();
   await expect(section(page).getByText(RESTORED)).toBeVisible();
   expect(await everything()).toEqual(before);
+});
+
+test('EC-035: AC-7 after a complete loss, a stopped restore still warns when it is opened again', async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  await fill();
+  await putCampaign();
+  // Her request is still open, so the restore saves a block that the backup does not have.
+  await put(`unsubscribes/${codeOf('ana')}`, { at: DATE, applied: false });
+  await signIn(page);
+  const text = await download(page);
+  await loseEverything(page);
+  const lost = changes(page).getByText('the Email Console cannot know who unsubscribed after');
+  const pause = changes(page).getByText('sending can pause once for up to 24 hours');
+  await choose(page, text);
+  await expect(lost).toContainText('There are no customers here now.');
+  await expect(pause).toBeVisible();
+
+  // The connection is lost as soon as the do-not-send list is saved.
+  let isLost = false;
+  await page.route(SAVING, async (route) => {
+    if (isLost) return route.abort('internetdisconnected');
+    const isBlock =
+      route.request().url().includes(':commit') &&
+      (route.request().postData() ?? '').includes('/suppressions/');
+    const response = await route.fetch();
+    isLost ||= isBlock;
+    return route.fulfill({ response });
+  });
+  await restoreButton(page).click();
+  const stopped = section(page).getByText('The restore stopped before the end.');
+  await expect(stopped).toBeVisible({ timeout: 60_000 });
+  const saved = await everything();
+  expect(Object.keys(saved['suppressions']!).sort()).toEqual([idOf('ana'), idOf('zoe')].sort());
+  expect(saved['customers']).toEqual({});
+
+  await page.unroute(SAVING);
+  await choose(page, text);
+  await expect(lost).toContainText('There is nobody here now whom this backup does not know.');
+  await expect(lost).toHaveClass('warning');
+  await expect(pause).toBeVisible();
+  await restoreButton(page).click();
+  await expect(section(page).getByText(RESTORED)).toBeVisible();
+  expect(Object.keys(await stored('customers'))).toHaveLength(2);
+});
+
+test('EC-035: a customer whose address changed is there twice, and the summary says so', async ({
+  page,
+}) => {
+  await fill();
+  await signIn(page);
+  const text = await download(page);
+  // Ana gets another address, as the panel saves it.
+  await remove(`customers/${idOf('ana')}`);
+  await putCustomer('ann', { linkCode: codeOf('ana') });
+  await put(`unsubscribeLinks/${codeOf('ana')}`, { customerIds: [idOf('ana'), idOf('ann')] });
+  await put(`movedAddresses/${idOf('ana')}`, { linkCode: codeOf('ana') });
+  await page.reload();
+  const twice = changes(page).getByText('Customers who will be there twice');
+  await choose(page, text);
+  await expect(twice).toHaveText(
+    'Customers who will be there twice, because their address changed after the backup was made: 1. Do not delete the old address for now, because that would also remove the customer from your earlier campaigns.',
+  );
+  await expect(twice).toHaveClass('warning');
+  await page.setViewportSize({ width: 320, height: 640 });
+  await expectNoSidewaysScroll(page);
+  await restoreButton(page).click();
+  await expect(section(page).getByText(RESTORED)).toBeVisible();
+  const customers = Object.keys(await stored('customers'));
+  expect(customers.sort()).toEqual([idOf('ana'), idOf('ann'), idOf('zoe')].sort());
+
+  // The same file again, when one name changed since.
+  await put('groups/loyal', { name: 'Other' });
+  await choose(page, text);
+  await expect(row(page, 'Customers')).toContainText('0 to add, 0 to change, 2 stay');
+  await expect(twice).toContainText('was made: 1.');
 });
 
 test('EC-035: works with the keyboard, on a narrow phone with large text', async ({ page }) => {
