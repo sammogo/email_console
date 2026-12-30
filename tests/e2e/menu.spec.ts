@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { FIRESTORE } from '../support/emulators.ts';
+import { FIRESTORE, PROJECT_ID } from '../support/emulators.ts';
 import { expect, test } from './support/test.ts';
 
 const OWNER = 'owner@example.com';
@@ -83,7 +83,17 @@ test('EC-003: an unknown address leads back to Home', async ({ page }) => {
 });
 
 test.describe('EC-003: Firestore reports that the free limit is used up', () => {
+  const DATABASE = `http://${FIRESTORE.host}:${FIRESTORE.port}`;
+  const DOCUMENTS = `${DATABASE}/v1/projects/${PROJECT_ID}/databases/(default)/documents`;
+  const ADMIN = { Authorization: 'Bearer owner' };
+  const APPROVAL = `allowedUsers/${OWNER}`;
+  const CAMPAIGN = `campaigns/${'a'.repeat(32)}`;
   const message = 'Quota exceeded for ana@example.com';
+  const USED_UP = "Today's free limit is used up. Please try again tomorrow. Nothing was charged.";
+  const NOT_REACHED =
+    'The Email Console could not be reached. Check your internet connection and try again.';
+  const LONG = { timeout: 30_000 };
+
   /** Collects what the browser console shows from now on. */
   const watchConsole = (page: Page) => {
     const lines: string[] = [];
@@ -91,21 +101,84 @@ test.describe('EC-003: Firestore reports that the free limit is used up', () => 
     page.on('pageerror', (error) => lines.push(String(error)));
     return lines;
   };
-  /** Replaces Firestore's answers, in its own format, so that the library really reads them. */
-  const answerWith = (page: Page, answer: (targetId: number) => object) => {
-    let targetId = 0;
-    return page.route(`http://${FIRESTORE.host}:${FIRESTORE.port}/**`, async (route) => {
+  const expectNoAddress = async (page: Page, lines: string[]) => {
+    await expect(page.locator('body')).not.toContainText('ana@example.com');
+    expect(lines.join('\n')).not.toMatch(/(ana|owner)@example\.com/);
+  };
+
+  /**
+   * Refuses every read from the next page load on, in Firestore's own format, so that the library
+   * really reads the answers. The library knows two ways: Firestore refuses a single "read", or the
+   * whole "connection". Counting is a request of its own and is always refused. Each path in
+   * `answered` is still answered once.
+   */
+  const refuseReads = async (page: Page, how: 'read' | 'connection', answered: string[] = []) => {
+    const left = [...answered];
+    /** What the open page asked for and has no answer to yet. An earlier page can still ask too. */
+    let waiting: { targetId: number; path: string | undefined }[] = [];
+    let connection: string | null = null;
+    const headers = () => ({
+      'access-control-allow-origin': new URL(page.url()).origin,
+      'access-control-allow-credentials': 'true',
+    });
+    const refused = { error: { code: 429, status: 'RESOURCE_EXHAUSTED', message } };
+
+    const answersFor = async (targetId: number, path: string | undefined): Promise<object[]> => {
+      if (path !== undefined && left.includes(path)) {
+        left.splice(left.indexOf(path), 1);
+        const response = await fetch(`${DOCUMENTS}/${path}`, { headers: ADMIN });
+        const document: unknown = await response.json();
+        const targetIds = [targetId];
+        const readTime = new Date().toISOString();
+        return [
+          { targetChange: { targetChangeType: 'ADD', targetIds } },
+          { documentChange: { document, targetIds } },
+          { targetChange: { targetChangeType: 'CURRENT', targetIds, readTime } },
+          { targetChange: { readTime } },
+        ];
+      }
+      if (how === 'connection') return [refused];
+      const cause = { code: 8, message };
+      return [{ targetChange: { targetChangeType: 'REMOVE', targetIds: [targetId], cause } }];
+    };
+
+    await page.route(/documents:(batchGet|runAggregationQuery)/, (route) =>
+      route.request().method() === 'POST'
+        ? route.fulfill({ status: 429, headers: headers(), json: [refused] })
+        : route.continue(),
+    );
+    await page.route(/Listen\/channel/, async (route) => {
       const request = route.request();
-      const sent = decodeURIComponent(request.postData() ?? '');
-      targetId ||= Number(/"targetId":(\d+)/.exec(sent)?.[1] ?? 0);
-      if (request.method() !== 'GET') return route.continue();
-      const body = JSON.stringify([[1, [answer(targetId)]]]);
+      const { searchParams } = new URL(request.url());
+      const id = searchParams.get('SID');
+      if (request.method() !== 'GET') {
+        // A new connection asks for everything again.
+        if (id === null) waiting = [];
+        for (const [key, value] of new URLSearchParams(request.postData() ?? '')) {
+          if (!key.endsWith('__data__')) continue;
+          const { addTarget } = JSON.parse(value) as {
+            addTarget?: { targetId: number; documents?: { documents: string[] } };
+          };
+          if (!addTarget) continue;
+          const path = addTarget.documents?.documents[0]?.split('/documents/')[1];
+          waiting.push({ targetId: addTarget.targetId, path });
+        }
+        return route.continue();
+      }
+      connection = id;
+      const isOpen = () => connection === id && !page.isClosed();
+      while (waiting.length === 0 && isOpen()) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      // Nobody listens any more, so the request can be gone already.
+      if (!isOpen()) return route.abort().catch(() => undefined);
+      const { targetId, path } = waiting.shift()!;
+      const answers = await answersFor(targetId, path);
+      // The library ignores a message whose number it already had.
+      const last = Number(searchParams.get('AID'));
+      const body = JSON.stringify(answers.map((answer, index) => [last + 1 + index, [answer]]));
       await route.fulfill({
-        headers: {
-          'access-control-allow-origin': new URL(page.url()).origin,
-          'access-control-allow-credentials': 'true',
-          'content-type': 'text/plain',
-        },
+        headers: { ...headers(), 'content-type': 'text/plain' },
         body: `${body.length}\n${body}`,
       });
     });
@@ -114,27 +187,129 @@ test.describe('EC-003: Firestore reports that the free limit is used up', () => 
   test('AC-4, AC-6: a refused read is explained without the address', async ({ page }) => {
     await signIn(page);
     const lines = watchConsole(page);
-    await answerWith(page, (targetId) => ({
-      targetChange: {
-        targetChangeType: 'REMOVE',
-        targetIds: [targetId],
-        cause: { code: 8, message },
-      },
-    }));
+    await refuseReads(page, 'read');
+    // Reads of this screen can still be running, and they must not matter after the reload.
+    await item(page, 'Customers').click();
     await page.reload();
-    await expect(page.getByRole('alert')).toHaveText(
-      "Today's free limit is used up. Please try again tomorrow. Nothing was charged.",
-    );
-    await expect(page.locator('body')).not.toContainText('ana@example.com');
-    expect(lines.join('\n')).not.toMatch(/(ana|owner)@example\.com/);
+    await expect(page.getByRole('alert')).toHaveText(USED_UP);
+    await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
+    await expect(menu(page)).toHaveCount(0);
+    await expectNoAddress(page, lines);
   });
+
+  // Settings reads a single entry first, Customers counts first, and the others read lists.
+  for (const name of NAMES) {
+    test(`AC-4, AC-6: ${name} explains a refused read`, async ({ page }) => {
+      await signIn(page);
+      await item(page, name).click();
+      await expectScreen(page, name);
+      const lines = watchConsole(page);
+      await refuseReads(page, 'read', [APPROVAL]);
+      await page.reload();
+      await expectScreen(page, name);
+      await expect(page.getByRole('main').getByRole('alert')).toHaveText(USED_UP);
+      await expect(page.getByRole('status')).toHaveCount(0);
+      await expectNoAddress(page, lines);
+    });
+  }
+
+  for (const name of ['Home', 'Customers']) {
+    test(`AC-4, AC-6: ${name} names the limit when Firestore refuses the connection`, async ({
+      page,
+    }) => {
+      test.setTimeout(60_000);
+      await signIn(page);
+      await item(page, name).click();
+      await expectScreen(page, name);
+      const lines = watchConsole(page);
+      await refuseReads(page, 'connection', [APPROVAL]);
+      await page.reload();
+      await expectScreen(page, name);
+      await expect(page.getByRole('main').getByRole('alert')).toHaveText(USED_UP, LONG);
+      await expectNoAddress(page, lines);
+    });
+  }
+
+  test('AC-6: a refused connection at the start does not load without an end', async ({ page }) => {
+    test.setTimeout(60_000);
+    await signIn(page);
+    const lines = watchConsole(page);
+    await refuseReads(page, 'connection');
+    await page.reload();
+    // The library passes this on as a lost connection. docs/build-notes.md has a point about it.
+    const alert = page.getByRole('alert');
+    await expect(alert).toBeVisible(LONG);
+    expect([USED_UP, NOT_REACHED]).toContain(await alert.textContent());
+    await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
+    await expectNoAddress(page, lines);
+  });
+
+  for (const how of ['read', 'connection'] as const) {
+    test(`AC-4, AC-6: a campaign that is followed explains a refused ${how}`, async ({ page }) => {
+      test.setTimeout(90_000);
+      const text = (stringValue: string) => ({ stringValue });
+      const count = (integerValue: number) => ({ integerValue });
+      const now = { timestampValue: new Date().toISOString() };
+      const map = (fields: object) => ({ mapValue: { fields } });
+      const response = await fetch(`${DOCUMENTS}/${CAMPAIGN}`, {
+        method: 'PATCH',
+        headers: ADMIN,
+        body: JSON.stringify({
+          fields: {
+            ...{ name: text('May sale'), status: text('running'), attemptId: text('c'.repeat(32)) },
+            ...{ createdBy: text(OWNER), createdAt: now, confirmedBy: text(OWNER) },
+            ...{ confirmedAt: now, pictureCount: count(0) },
+            template: map({
+              ...{ name: text('News'), subject: text('Hello'), heading: text('') },
+              ...{ text: text('We have news.'), buttonLabel: text(''), buttonUrl: text('') },
+              updatedAt: now,
+              fallbacks: map({
+                ...{ firstName: text('there'), lastName: text(''), fullName: text('there') },
+              }),
+            }),
+            details: map({
+              ...{ name: text('Shop'), address: text('1 Main Street') },
+              ...{ email: text('shop@example.com'), phone: text('') },
+            }),
+            counts: map({
+              ...{ total: count(3), sent: count(1), failed: count(0) },
+              ...{ uncertain: count(0), skipped: count(0) },
+            }),
+          },
+        }),
+      });
+      expect(response.status).toBe(200);
+
+      await signIn(page);
+      await page.goto(`/#/${CAMPAIGN}`);
+      await expect(page.getByRole('heading', { level: 2, name: 'May sale' })).toBeVisible();
+      const lines = watchConsole(page);
+      // The page reads the campaign once, and then listens to it.
+      await refuseReads(page, how, [APPROVAL, CAMPAIGN]);
+      await page.reload();
+      await expect(page.getByRole('heading', { level: 2, name: 'May sale' })).toBeVisible();
+      const alert = page.getByRole('main').getByRole('alert');
+      if (how === 'read') {
+        await expect(alert).toHaveText(USED_UP);
+        await page.getByRole('button', { name: 'Try again' }).click();
+        await expect(page.getByRole('heading', { level: 2, name: 'May sale' })).toHaveCount(0);
+        await expect(alert).toHaveText(USED_UP);
+      } else {
+        // The library passes this on as a lost connection, so the last known numbers stay.
+        await expect(page.getByRole('status')).toContainText(
+          'If your internet connection works, today’s free limit may be used up.',
+          LONG,
+        );
+        await expect(page.locator('dl[aria-label="Campaign"]')).toContainText('2 waiting of 3');
+      }
+      await expectNoAddress(page, lines);
+    });
+  }
 
   test('AC-6: the library does not write a refused connection to the console', async ({ page }) => {
     await signIn(page);
     const lines = watchConsole(page);
-    await answerWith(page, () => ({
-      error: { code: 429, status: 'RESOURCE_EXHAUSTED', message },
-    }));
+    await refuseReads(page, 'connection');
     // The library ends the connection after it has read the error, which is also when it logs it.
     const ended = page.waitForRequest((request) => request.url().includes('TYPE=terminate'));
     await page.reload();
