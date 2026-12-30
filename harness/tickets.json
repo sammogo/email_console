@@ -1095,14 +1095,39 @@
     ]
   },
   "EC-034": {
-    "status": "approved",
-    "failures": 0,
+    "status": "done",
+    "failures": 1,
     "ticketHash": "c76f4fb127e672fc93f50d86c9e831811b55e9d211480a682f788666e0e2dd3a",
     "history": [
       {
         "at": "2026-12-28T17:35:52.018Z",
         "status": "approved",
         "note": "Approved by the project owner."
+      },
+      {
+        "at": "2026-12-30T02:50:45.056Z",
+        "status": "in_progress",
+        "note": "Work started."
+      },
+      {
+        "at": "2026-12-30T03:11:29.642Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code 139e0863dba5."
+      },
+      {
+        "at": "2026-12-30T03:39:03.623Z",
+        "status": "in_progress",
+        "note": "No warning when the file names a deleted customer whose erase request was done while the backup was made (backup.ts, hasOpenErasures)"
+      },
+      {
+        "at": "2026-12-30T03:42:50.396Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code 129f855d341a."
+      },
+      {
+        "at": "2026-12-30T05:04:28.263Z",
+        "status": "done",
+        "note": "QA passed. Gates passed (full) for code d754ae454c51."
       }
     ]
   },
@@ -1146,14 +1171,49 @@
     ]
   },
   "EC-037": {
-    "status": "approved",
-    "failures": 0,
+    "status": "done",
+    "failures": 2,
     "ticketHash": "11da5a5a03bdacc11863bf1a55035a9010ae26940b928e92aa6cf4f38aada639",
     "history": [
       {
         "at": "2026-12-28T17:35:52.018Z",
         "status": "approved",
         "note": "Approved by the project owner."
+      },
+      {
+        "at": "2026-12-29T19:32:49.087Z",
+        "status": "in_progress",
+        "note": "Work started."
+      },
+      {
+        "at": "2026-12-29T19:49:36.218Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code 45637237e5b3."
+      },
+      {
+        "at": "2026-12-29T20:29:29.136Z",
+        "status": "in_progress",
+        "note": "AC-7: the keyboard focus is lost on the page body after pressing 'Try again' on Home (src/app/Waiting.tsx) and 'Remove deleted groups' in a draft (src/app/CampaignEditor.tsx)"
+      },
+      {
+        "at": "2026-12-29T22:48:08.907Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code a42bcf01db55."
+      },
+      {
+        "at": "2026-12-29T22:51:40.950Z",
+        "status": "in_progress",
+        "note": "AC-5: campaigns with the status 'preparing' are read by listCurrent and use up its 7 places, so Home reads up to 13 documents, and a paused campaign can be missing"
+      },
+      {
+        "at": "2026-12-29T23:52:50.158Z",
+        "status": "qa",
+        "note": "Gates passed (quick) for code a51b952949a2."
+      },
+      {
+        "at": "2026-12-30T04:55:44.505Z",
+        "status": "done",
+        "note": "QA passed. Gates passed (full) for code 3b6d948d8e1b."
       }
     ]
   },

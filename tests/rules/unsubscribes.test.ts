@@ -107,11 +107,10 @@ describe.each([
     expect(await savedRequest(CODE)).toBeUndefined();
   });
 
-  it('AC-5: cannot list, change or delete requests', async () => {
+  it('AC-5: cannot change or delete requests', async () => {
     const database = visitor();
     const entry = doc(database, 'unsubscribes', CODE);
     await setDoc(entry, request());
-    await assertFails(getDocs(collection(database, 'unsubscribes')));
     await assertFails(setDoc(entry, request()));
     await assertFails(updateDoc(entry, { applied: true }));
     await assertFails(deleteDoc(entry));

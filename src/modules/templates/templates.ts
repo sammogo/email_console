@@ -51,6 +51,8 @@ export interface TemplateStore {
   getWithPictures(id: string): Promise<TemplateWithPictures | undefined>;
   /** Reads all templates, in any order, without their pictures. */
   list(): Promise<Template[]>;
+  /** Reads at most one template. */
+  hasAny(): Promise<boolean>;
   /**
    * The last save wins. Pictures that are not in the list are deleted. Returns false, and saves
    * nothing, when the template is gone.

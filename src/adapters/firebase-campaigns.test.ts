@@ -112,6 +112,58 @@ it('EC-042 AC-6: reads the counts of running campaigns only', async () => {
   expect(getDocsFromServer).toHaveBeenCalledExactlyOnceWith('campaigns where status == running');
 });
 
+it('EC-037 AC-4, AC-5: reads only a few running and paused campaigns', async () => {
+  const find = async (atMost: number, ...answers: [status: string, ...ids: string[]][]) => {
+    vi.mocked(getDocsFromServer).mockClear();
+    for (const [status, ...ids] of answers) {
+      const docs = ids.map((id) => ({ id, data: () => ({ status }) }));
+      vi.mocked(getDocsFromServer).mockResolvedValueOnce({ docs } as never);
+    }
+    const { campaigns, isMore } = await store.listCurrent(atMost);
+    const queries = vi.mocked(getDocsFromServer).mock.calls.map(([query]) => query);
+    return { found: campaigns.map(({ id, status }) => `${id} ${status}`), isMore, queries };
+  };
+  const running = (count: number) => `campaigns where status == running where at most ${count}`;
+  const paused = (count: number) => `campaigns where status == paused where at most ${count}`;
+  expect(await find(4, ['running', 'a'], ['paused', 'b'])).toEqual({
+    ...{ found: ['a running', 'b paused'], isMore: false },
+    queries: [running(4), paused(3)],
+  });
+  // No place is left for the paused ones.
+  expect(await find(2, ['running', 'a', 'b'])).toEqual({
+    ...{ found: ['a running', 'b running'], isMore: true },
+    queries: [running(2)],
+  });
+  // Finding nothing costs a read too.
+  expect(await find(3, ['running'], ['paused', 'a', 'b'])).toEqual({
+    ...{ found: ['a paused', 'b paused'], isMore: true },
+    queries: [running(3), paused(2)],
+  });
+  // The owner paused "a" between the two queries.
+  expect(await find(5, ['running', 'a', 'b'], ['paused', 'a'])).toEqual({
+    ...{ found: ['b running', 'a paused'], isMore: false },
+    queries: [running(5), paused(3)],
+  });
+});
+
+it('EC-037 AC-5: reads only the last confirmed campaign, also with a new or damaged status', async () => {
+  const counts = { total: 3, sent: 1, failed: 0, uncertain: 0, skipped: 0 };
+  const find = (...docs: object[]) => {
+    vi.mocked(getDocsFromServer).mockResolvedValueOnce({ docs } as never);
+    return store.lastConfirmed();
+  };
+  const data = { name: 'May sale', status: 'a new status', counts };
+  expect(await find({ id: 'one', data: () => data })).toEqual({ id: 'one', ...data });
+  expect(getDocsFromServer).toHaveBeenCalledExactlyOnceWith(
+    'campaigns where sorted by confirmedAt desc where at most 1',
+  );
+  expect(await find({ id: 'two', data: () => ({}) })).toEqual({
+    ...{ id: 'two', name: '', status: '' },
+    counts: { ...counts, total: 0, sent: 0 },
+  });
+  expect(await find()).toBeUndefined();
+});
+
 it('EC-021 AC-1: saves a new campaign as a draft', async () => {
   expect((await calls(undefined, () => store.addDraft(draft))).done).toEqual([
     read,

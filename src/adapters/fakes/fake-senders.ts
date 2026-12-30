@@ -24,6 +24,12 @@ export class FakeSenders implements SenderStore {
     return this.chosen;
   }
 
+  async get(id: string): Promise<Sender | undefined> {
+    await this.#connect();
+    this.reads += 1;
+    return this.entries.find((entry) => entry.id === id);
+  }
+
   watchChosenId(watcher: Watcher<string | undefined>): StopWatching {
     return this.#watch(() => this.chosen, watcher);
   }

@@ -3,6 +3,7 @@ import { EMPTY_DRAFT } from '../../modules/campaigns/drafts.ts';
 import { DailyLimitError, TemporarySendError } from '../../modules/sending/email-sender.ts';
 import type { NewTestEmail } from '../../modules/sending/test-email.ts';
 import { FakeAppsScript } from './fake-apps-script.ts';
+import { FakeBackups } from './fake-backups.ts';
 import { FakeCampaigns } from './fake-campaigns.ts';
 import { FakeClock } from './fake-clock.ts';
 import { FakeGmail } from './fake-gmail.ts';
@@ -41,6 +42,23 @@ describe('FakeCampaigns', () => {
       campaigns.changeRecipients('one', 'a', { save: [], remove: ids });
     await expect(change(remove)).rejects.toThrow();
     expect(await change(remove.slice(1))).toBe(true);
+  });
+});
+
+describe('FakeBackups', () => {
+  it('EC-034: leaves out a record without the field of the order, as Firestore does', async () => {
+    const backups = new FakeBackups();
+    backups.records.set('customers/a', { linkCode: '2' });
+    backups.records.set('customers/b', {});
+    backups.records.set('customers/c', { linkCode: '1' });
+    const pathsOf = async (order: { orderBy?: string }) =>
+      (await backups.readPage({ collection: 'customers', limit: 9, ...order })).map(
+        ({ path }) => path,
+      );
+    expect(await pathsOf({ orderBy: 'linkCode' })).toEqual(['customers/c', 'customers/a']);
+    expect(await pathsOf({})).toEqual(['customers/a', 'customers/b', 'customers/c']);
+    // Counting has no order, so it counts all of them.
+    expect(await backups.count('customers')).toBe(3);
   });
 });
 

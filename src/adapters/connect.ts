@@ -1,9 +1,11 @@
 import { setLogLevel } from 'firebase/app';
 import type { Access } from '../modules/access/access.ts';
+import type { BackupServices } from '../modules/backup/backup.ts';
 import type { BusinessServices } from '../modules/campaigns/business-details.ts';
 import type { AttemptStore } from '../modules/campaigns/confirm.ts';
 import type { CampaignStore } from '../modules/campaigns/counts.ts';
 import type { DraftStore } from '../modules/campaigns/drafts.ts';
+import type { CurrentCampaignStore } from '../modules/campaigns/home.ts';
 import type { AddServices, CustomerStore } from '../modules/contacts/customers.ts';
 import type { ImportStore } from '../modules/contacts/import-customers.ts';
 import type { GroupServices } from '../modules/groups/groups.ts';
@@ -15,6 +17,7 @@ import type { TemplateServices } from '../modules/templates/templates.ts';
 import { browserPictures } from './browser-pictures.ts';
 import { connectHosted } from './connect-hosted.ts';
 import { FirebaseAccess } from './firebase-access.ts';
+import { FirebaseBackups } from './firebase-backups.ts';
 import { FirebaseBusiness } from './firebase-business.ts';
 import { FirebaseCampaigns } from './firebase-campaigns.ts';
 import { FirebaseCustomers } from './firebase-customers.ts';
@@ -31,6 +34,7 @@ import { randomBytes, sha256 } from './web-crypto.ts';
 export interface Services
   extends
     AddServices,
+    BackupServices,
     BusinessServices,
     DailyLimitServices,
     GroupServices,
@@ -39,7 +43,7 @@ export interface Services
     TemplateServices,
     TestEmailServices {
   access: Access;
-  campaigns: CampaignStore & DraftStore & AttemptStore;
+  campaigns: CampaignStore & DraftStore & AttemptStore & CurrentCampaignStore;
   customers: CustomerStore & ImportStore;
   /**
    * Where the panel and the unsubscribe page are, such as "https://shop.example.com". The property
@@ -60,6 +64,7 @@ export async function connect(origin: string): Promise<Services> {
     : await connectHosted();
   return {
     access: new FirebaseAccess(connection),
+    backups: new FirebaseBackups(connection.firestore),
     business: new FirebaseBusiness(connection.firestore),
     campaigns: new FirebaseCampaigns(connection.firestore),
     customers: new FirebaseCustomers(connection.firestore),

@@ -37,6 +37,11 @@ import {
   type CampaignStore,
 } from '../modules/campaigns/counts.ts';
 import type { Draft, DraftContent, DraftStore } from '../modules/campaigns/drafts.ts';
+import type {
+  CurrentCampaigns,
+  CurrentCampaignStore,
+  LastCampaign,
+} from '../modules/campaigns/home.ts';
 import { toPicture } from '../modules/sending/campaign-pictures.ts';
 import { hasEmail, type FrozenEmail } from '../modules/sending/job-campaign.ts';
 import type { TemplatePicture } from '../modules/templates/pictures.ts';
@@ -64,7 +69,9 @@ const STATUSES: Campaign['status'][] = [
  * While a campaign is prepared, `attemptId` says which attempt may write and `progressAt` when it
  * last did. Each step changes `progressAt`, so the database can refuse a step of an old attempt.
  */
-export class FirebaseCampaigns implements CampaignStore, DraftStore, AttemptStore {
+export class FirebaseCampaigns
+  implements CampaignStore, DraftStore, AttemptStore, CurrentCampaignStore
+{
   readonly #database: Firestore;
 
   constructor(database: Firestore) {
@@ -81,6 +88,37 @@ export class FirebaseCampaigns implements CampaignStore, DraftStore, AttemptStor
 
   async #countsWith(status: Campaign['status']): Promise<CampaignCounts[]> {
     return (await this.#withStatus(status)).map((entry) => readCounts(entry.data()['counts']));
+  }
+
+  async listCurrent(atMost: number): Promise<CurrentCampaigns> {
+    // Two queries that compare only the status need no index of their own. A range from "paused" to
+    // "running" would also read those that are "preparing".
+    const running = await this.#confirmedWith('running', atMost);
+    // Finding nothing costs a read too.
+    const left = atMost - Math.max(running.length, 1);
+    const paused = left > 0 ? await this.#confirmedWith('paused', left) : [];
+    // One that was paused between the two queries is in both.
+    const stillRunning = running.filter(({ id }) => !paused.some((one) => one.id === id));
+    return { campaigns: [...stillRunning, ...paused], isMore: paused.length === left };
+  }
+
+  async #confirmedWith(status: 'running' | 'paused', atMost: number): Promise<ConfirmedCampaign[]> {
+    return (await this.#withStatus(status, limit(atMost))).map(toCampaign).filter(isConfirmed);
+  }
+
+  async lastConfirmed(): Promise<LastCampaign | undefined> {
+    const campaigns = collection(this.#database, 'campaigns');
+    // Only confirmed campaigns have this field, so this finds them with every status.
+    const last = query(campaigns, orderBy('confirmedAt', 'desc'), limit(1));
+    const [entry] = (await getDocsFromServer(last)).docs;
+    if (!entry) return undefined;
+    const { name, status, counts } = entry.data();
+    return {
+      id: entry.id,
+      name: toText(name),
+      status: toText(status),
+      counts: readCounts(counts),
+    };
   }
 
   addDraft({ id, ...fields }: Draft): Promise<void> {
@@ -321,9 +359,10 @@ export class FirebaseCampaigns implements CampaignStore, DraftStore, AttemptStor
     });
   }
 
-  async #withStatus(status: string) {
+  async #withStatus(status: string, ...limits: QueryConstraint[]) {
     const campaigns = collection(this.#database, 'campaigns');
-    return (await getDocsFromServer(query(campaigns, where('status', '==', status)))).docs;
+    const found = query(campaigns, where('status', '==', status), ...limits);
+    return (await getDocsFromServer(found)).docs;
   }
 
   #campaign(id: string) {
