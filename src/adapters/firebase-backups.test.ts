@@ -4,6 +4,7 @@ import {
   getDocFromServer,
   getDocsFromServer,
   runTransaction,
+  serverTimestamp,
   Timestamp,
   type Firestore,
 } from 'firebase/firestore';
@@ -107,6 +108,21 @@ it('EC-035: reads and saves in one step, with dates as Date', async () => {
     createdAt: new Date(7),
   });
   expect(transaction.delete).toHaveBeenCalledExactlyOnceWith('groupNames/old');
+});
+
+it('EC-046: saves pictures as bytes, and a field with the time of the database', async () => {
+  const transaction = { set: vi.fn() };
+  vi.mocked(runTransaction).mockImplementation((_database, work) => work(transaction as never));
+  const bytes = new Uint8Array([0, 128, 255]);
+  await backups.change((step) => {
+    step.save('templates/a/pictures/1', { data: bytes, alt: 'A rose' });
+    step.saveWithTime('erasures/ab', { done: false }, 'requestedAt');
+    return Promise.resolve();
+  });
+  expect(transaction.set.mock.calls).toEqual([
+    ['templates/a/pictures/1', { data: Bytes.fromUint8Array(bytes), alt: 'A rose' }],
+    ['erasures/ab', { done: false, requestedAt: serverTimestamp() }],
+  ]);
 });
 
 it('EC-034: reads one record, which can be missing', async () => {

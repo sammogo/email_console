@@ -19,15 +19,38 @@ const createdAt = ({ data }: CustomerRecord): number => {
 
 /**
  * Everybody in the backup whom a restore brings back or changes, each address once. This is the only
- * place that decides it. When somebody was deleted and added again while the backup was made, the
- * file holds both, and the newer one counts.
+ * place that decides it. `deleted` has the link codes of all customers who were deleted on purpose.
+ * Whoever was added again after that has a new code. When both are in the file, because it happened
+ * while the backup was made, the newer one counts.
  */
-export function customersToRestore(customers: CustomerRecord[]): CustomerRecord[] {
+export function customersToRestore(
+  customers: CustomerRecord[],
+  deleted: ReadonlySet<unknown>,
+): CustomerRecord[] {
   const byPath = new Map<string, CustomerRecord>();
   for (const customer of newestFirst(customers)) {
-    if (!byPath.has(customer.path)) byPath.set(customer.path, customer);
+    if (deleted.has(customer.data['linkCode']) || byPath.has(customer.path)) continue;
+    byPath.set(customer.path, customer);
   }
   return [...byPath.values()];
+}
+
+/**
+ * How many deleted customers of the backup are not there after the restore. Each is counted once,
+ * also with two addresses. Whoever was added again is there, so she is not left out.
+ */
+export function countLeftOut(
+  customers: CustomerRecord[],
+  deleted: ReadonlySet<unknown>,
+  after: CustomerRecord[],
+): number {
+  const paths = new Set(after.map(({ path }) => path));
+  const codes = new Set(after.map(({ data }) => data['linkCode']));
+  const leftOut = customers.filter(
+    ({ path, data: { linkCode } }) =>
+      deleted.has(linkCode) && !codes.has(linkCode) && !paths.has(path),
+  );
+  return new Set(leftOut.map(({ data }) => data['linkCode'])).size;
 }
 
 /**

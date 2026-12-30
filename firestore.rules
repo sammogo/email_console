@@ -289,6 +289,14 @@ service cloud.firestore {
         && number in ['1', '2', '3']
         && isPicture(request.resource.data)
         && isInAttempt();
+      // Restoring a backup saves them before their campaign, like the recipients. So the pictures of a
+      // campaign that exists never change. When a draft with this ID is made later, confirming it
+      // replaces or deletes all of them, and deleting it deletes them too.
+      allow create, update: if isApproved()
+        && number in ['1', '2', '3']
+        && isPicture(request.resource.data)
+        && !exists(/databases/$(database)/documents/campaigns/$(id))
+        && !existsAfter(/databases/$(database)/documents/campaigns/$(id));
       // A draft can still have pictures of an attempt that stopped. They are deleted in the same step
       // as the draft, so this looks at the campaign as it was before.
       allow delete: if isApproved()
@@ -480,20 +488,36 @@ service cloud.firestore {
     }
 
     // Requests to erase a deleted customer from the campaigns. Each is saved in the same step in which
-    // she is deleted, and only the cloud job changes it after that. It holds no name or address.
+    // she is deleted, or by a restore, and only the cloud job changes it after that. It holds no name
+    // or address.
     match /erasures/{code} {
+      function customer() {
+        return /databases/$(database)/documents/customers/$(request.resource.data.customerId);
+      }
+
+      function isNewRequest(data) {
+        return isLinkCode(code)
+          && data.keys().hasOnly(['customerId', 'requestedAt', 'done'])
+          && data.customerId is string
+          && data.customerId.matches('[0-9a-f]{64}')
+          && data.requestedAt == request.time
+          && data.done == false;
+      }
+
       allow read: if isApproved();
       allow create: if isApproved()
-        && isLinkCode(code)
-        && request.resource.data.keys().hasOnly(['customerId', 'requestedAt', 'done'])
-        && request.resource.data.customerId is string
-        && request.resource.data.customerId.matches('[0-9a-f]{64}')
-        && request.resource.data.requestedAt == request.time
-        && request.resource.data.done == false
-        && get(/databases/$(database)/documents/customers/$(request.resource.data.customerId))
-          .data.linkCode == code
-        && !existsAfter(
-          /databases/$(database)/documents/customers/$(request.resource.data.customerId));
+        && isNewRequest(request.resource.data)
+        && get(customer()).data.linkCode == code
+        && !existsAfter(customer());
+      // Restoring a backup brings back the request of somebody who was deleted earlier. Her address
+      // must belong to the link code, and she must not be a customer. Somebody else, or she herself
+      // with a new code, can have the address by now.
+      allow create: if isApproved()
+        && isNewRequest(request.resource.data)
+        && request.resource.data.customerId
+          in get(/databases/$(database)/documents/unsubscribeLinks/$(code)).data.customerIds
+        && (!exists(customer()) || get(customer()).data.linkCode != code)
+        && (!existsAfter(customer()) || getAfter(customer()).data.linkCode != code);
     }
 
     // Which customer moved away from an address, so that an import does not add her again. The ID is

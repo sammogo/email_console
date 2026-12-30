@@ -147,6 +147,79 @@ describe('EC-045 AC-7: who may use the requests', () => {
   });
 });
 
+describe('EC-046: a request from a backup', () => {
+  const link = (code: string) => `unsubscribeLinks/${code}`;
+  const ask = (data: object = request(), code = CODE, database = signedIn()) =>
+    setDoc(doc(database, 'erasures', code), data);
+  const remove = () => asAdmin((database) => deleteDoc(doc(database, 'customers', ana.id)));
+  const person = (linkCode: string) => {
+    const { id: _id, ...fields } = ana;
+    return { ...fields, linkCode, firstNameLower: 'ana', lastNameLower: 'lopez' };
+  };
+
+  it('is accepted for somebody who is no customer any more, but only once', async () => {
+    await remove();
+    await assertSucceeds(ask());
+    expect(await stored(`erasures/${CODE}`)).toEqual({
+      ...{ customerId: ana.id, done: false },
+      requestedAt: expect.any(Timestamp) as Timestamp,
+    });
+    await assertFails(ask());
+  });
+
+  it('is accepted for her old code after she was added again with a new one', async () => {
+    await remove();
+    await put(`customers/${ana.id}`, person(OTHER));
+    await put(link(OTHER), { customerIds: [ana.id] });
+    await assertSucceeds(ask());
+    await assertFails(ask(request(), OTHER));
+    expect(await stored(`customers/${ana.id}`)).toBeDefined();
+  });
+
+  it('is refused for a customer, and without a link that has her address', async () => {
+    await assertFails(ask());
+    await remove();
+    await assertFails(ask(request(), OTHER));
+    await put(link(OTHER), { customerIds: ['e'.repeat(64)] });
+    await assertFails(ask(request(), OTHER));
+    await assertFails(ask({ ...request(), customerId: 'e'.repeat(64) }));
+    expect(await stored(`erasures/${OTHER}`)).toBeUndefined();
+  });
+
+  it('is refused in the step that adds her, which would erase a customer', async () => {
+    await remove();
+    const addWith = (linkCode: string) => {
+      const database = signedIn();
+      const batch = writeBatch(database);
+      batch.set(doc(database, 'customers', ana.id), person(linkCode));
+      batch.set(doc(database, 'erasures', CODE), request());
+      return batch.commit();
+    };
+    await assertFails(addWith(CODE));
+    // With another code she is somebody new, so only the old request is worked on.
+    await assertSucceeds(addWith(OTHER));
+  });
+
+  it.each<[string, () => object]>([
+    ['a name', () => ({ ...request(), firstName: 'Ana' })],
+    ['saved progress', () => ({ ...request(), after: 'campaigns/z' })],
+    ['the time of the backup', () => ({ ...request(), requestedAt: new Date() })],
+    ['"done" already true', () => ({ ...request(), done: true })],
+  ])('is refused with %s', async (_name, data) => {
+    await remove();
+    await assertFails(ask(data()));
+  });
+
+  it.each([
+    ['a signed-out visitor', signedOut],
+    ['an unlisted address', () => signedIn('stranger@example.com')],
+    ['a listed but unverified address', () => signedIn(OWNER, false)],
+  ])('is refused from %s', async (_name, visitor) => {
+    await remove();
+    await assertFails(ask(request(), CODE, visitor()));
+  });
+});
+
 describe('EC-045: the panel with the real database', () => {
   it('AC-1: deletes her and saves the request in one step', async () => {
     const store = new FirebaseCustomers(signedIn());

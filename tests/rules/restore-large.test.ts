@@ -33,6 +33,7 @@ import {
   fakeCustomer,
   fakeDraft,
   fakeId,
+  fakePicture,
   fakeRecipient,
   fakeTemplate,
   hashOf,
@@ -220,6 +221,63 @@ describe('EC-035: full steps', () => {
     LONG,
   );
 });
+
+it(
+  'EC-046 AC-4: the largest pictures and many requests, in full steps',
+  async () => {
+    const source = new FakeBackups();
+    const { records } = source;
+    const largest = (content: number) => {
+      const data = new Uint8Array(100 * 1024).fill(content);
+      data.set([0xff, 0xd8, 0xff]);
+      return fakePicture(content, { data });
+    };
+    const text = '✿'.repeat(10_000);
+    // One full step of templates and one more.
+    for (let index = 0; index < 6; index++) {
+      records.set(`templates/t${index}`, fakeTemplate(`T ${index}`, { text }));
+      for (const number of [1, 2, 3]) {
+        records.set(`templates/t${index}/pictures/${number}`, largest(index * 3 + number));
+      }
+    }
+    records.set('campaigns/may', fakeCampaign('May', 'running', { pictureCount: 3 }));
+    for (const number of [1, 2, 3]) {
+      records.set(`campaigns/may/pictures/${number}`, largest(100 + number));
+    }
+    const gone = Array.from({ length: 11 }, (_, index) => `gone${index}`);
+    for (const name of gone) {
+      records.set(`unsubscribeLinks/${fakeCode(name)}`, { customerIds: [fakeId(name)] });
+      records.set(`erasures/${fakeCode(name)}`, {
+        ...{ customerId: fakeId(name), requestedAt: FAKE_DATE, done: true },
+      });
+    }
+    // The rules look at the customer too, so these addresses belong to somebody else by now.
+    await put(
+      Object.fromEntries(
+        gone.map((name) => [
+          `customers/${fakeId(name)}`,
+          fakeCustomer(name, { linkCode: fakeCode(`${name} again`) }),
+        ]),
+      ),
+    );
+    expect(await run(source)).toEqual({ status: 'done' });
+    const { backups } = services();
+    const pictures = [...records].filter(([path]) => path.includes('/pictures/'));
+    expect(pictures).toHaveLength(21);
+    for (const [path, data] of pictures) {
+      const found = await backups.read(path);
+      // Comparing 100 KB with toEqual() is slow.
+      const isEqual = Buffer.from(found!.data['data'] as Uint8Array).equals(
+        Buffer.from(data['data'] as Uint8Array),
+      );
+      expect(isEqual, path).toBe(true);
+      expect({ ...found!.data, data: 0 }).toEqual({ ...data, data: 0 });
+    }
+    expect((await stored('erasures')).size).toBe(11);
+    expect(summarize(await planOf(source)).writes).toBe(0);
+  },
+  LONG,
+);
 
 describe('EC-035: the new rights together', () => {
   const LIST = 'campaigns/may/recipients';

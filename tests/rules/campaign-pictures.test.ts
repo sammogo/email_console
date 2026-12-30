@@ -252,8 +252,48 @@ describe('EC-044 AC-3: the pictures of a campaign', () => {
     expect(await stored()).toEqual([picture(1), picture(2)]);
   });
 
-  it('cannot be saved without a campaign', async () => {
-    await assertFails(setDoc(entry('1'), saved()));
+  it('EC-046: can be saved and replaced while there is no campaign, but not deleted', async () => {
+    await assertSucceeds(setDoc(entry('1'), saved()));
+    await assertSucceeds(setDoc(entry('1'), saved(picture(5, 100 * 1024))));
+    await assertFails(deleteDoc(entry('1')));
+    expect(await stored()).toEqual([picture(5, 100 * 1024)]);
+  });
+
+  it.each<[string, string, object]>([
+    ['the number 0', '0', {}],
+    ['the number 4', '4', {}],
+    ['another field', '1', { note: 'x' }],
+    ['too many bytes', '1', { data: saved(picture(1, 100 * 1024 + 1)).data }],
+    ['a text instead of bytes', '1', { data: 'AAAA' }],
+    ['another type', '1', { type: 'image/png' }],
+    ['an empty description', '1', { alt: '' }],
+    ['another position', '1', { position: 'left' }],
+  ])('EC-046: cannot have %s without a campaign either', async (_name, number, change) => {
+    await assertFails(setDoc(entry(number), { ...saved(), ...change }));
+  });
+
+  it('EC-046: cannot be saved in the same step as a new campaign', async () => {
+    const cancelled = { ...RUNNING, status: 'cancelled' };
+    for (const data of [DRAFT, cancelled]) {
+      const database = signedIn();
+      const batch = writeBatch(database);
+      batch.set(campaign(database), data);
+      batch.set(entry('1', database), saved());
+      await assertFails(batch.commit());
+      // The campaign alone is accepted, so it is the picture that was refused.
+      await environment.clearFirestore();
+      await withoutRules((all) => setDoc(doc(all, 'allowedUsers', OWNER), {}));
+      await assertSucceeds(setDoc(campaign(), data));
+      await assertFails(setDoc(entry('1'), saved()));
+    }
+  });
+
+  it('EC-046: that a restore left behind go away with a draft that has their ID', async () => {
+    await assertSucceeds(setDoc(entry('1'), saved()));
+    await assertSucceeds(setDoc(campaign(), DRAFT));
+    await assertFails(setDoc(entry('1'), saved(picture(2))));
+    await deleteDraft(new FirebaseCampaigns(signedIn()), 'one');
+    expect(await stored()).toEqual([]);
   });
 
   it.each<[string, string, object]>([
@@ -282,6 +322,8 @@ describe('EC-044 AC-3: the pictures of a campaign', () => {
     ['an unlisted address', () => signedIn('stranger@example.com')],
     ['a listed but unverified address', () => signedIn(OWNER, false)],
   ])('cannot be read or changed by %s', async (_name, visitor) => {
+    // EC-046: also not while there is no campaign.
+    await assertFails(setDoc(entry('1', visitor()), saved()));
     for (const data of [DRAFT, PREPARING, RUNNING]) {
       await put(data);
       const database = visitor();

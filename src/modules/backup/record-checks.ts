@@ -3,15 +3,23 @@
  * saves is accepted: these paths, these fields and nothing else. The limits are those of
  * firestore.rules.
  */
+import { fromBase64 } from '../../shared/base64.ts';
 import { MAX_SELECTED } from '../campaigns/drafts.ts';
 import { remaining, type CampaignCounts } from '../campaigns/counts.ts';
 import { MAX_NAME_LENGTH as MAX_GROUP_NAME } from '../groups/groups.ts';
 import { isDailyLimit } from '../sending/daily-limit.ts';
 import { isValidAddress } from '../suppression/address.ts';
 import { readEntry } from '../suppression/do-not-send.ts';
-import { MAX_PICTURES } from '../templates/pictures.ts';
+import {
+  cleanDescription,
+  descriptionProblem,
+  isSmallJpeg,
+  MAX_BYTES,
+  MAX_PICTURES,
+  MAX_WIDTH,
+} from '../templates/pictures.ts';
 import { isButtonAddress } from '../templates/templates.ts';
-import type { BackupKind, SavedRecord } from './backup.ts';
+import type { BackupKind, FileBytes, SavedRecord } from './backup.ts';
 
 type Check = (value: unknown) => boolean;
 type Checks = Record<string, Check>;
@@ -91,6 +99,25 @@ const isTemplate: Check = (value) => {
   const { buttonLabel, buttonUrl } = value as { buttonLabel: string; buttonUrl: string };
   return buttonUrl === '' ? buttonLabel === '' : buttonLabel !== '' && isButtonAddress(buttonUrl);
 };
+
+/** So that a longer text is refused before anything is made of it. */
+const MAX_BYTES_TEXT = Math.ceil(MAX_BYTES / 3) * 4;
+/** The bytes are only looked at here. They stay text until they are saved, to need less memory. */
+const isJpeg: Check = (value) => {
+  if (!shape({ $bytes: text(MAX_BYTES_TEXT) })(value)) return false;
+  const bytes = fromBase64((value as FileBytes).$bytes);
+  return bytes !== undefined && isSmallJpeg(bytes);
+};
+const isPicture = shape({
+  data: isJpeg,
+  type: oneOf('image/jpeg'),
+  width: (value) => isNumber(value) && value > 0 && value <= MAX_WIDTH,
+  height: (value) => isNumber(value) && value > 0,
+  // As the app saves it: one line that a customer can read.
+  alt: (value) =>
+    typeof value === 'string' && cleanDescription(value) === value && !descriptionProblem(value),
+  position: oneOf('above', 'below'),
+});
 
 const isBusiness = shape({
   name: text(100),
@@ -205,13 +232,12 @@ const KIND_CHECKS: Record<BackupKind, Kind[]> = {
   customers: [{ path: at(`customers/${CUSTOMER_ID}`), check: isCustomer }],
   groups: [{ path: at(`groups/${ID}`), check: shape({ name: text(MAX_GROUP_NAME, 1) }) }],
   templates: [{ path: at(`templates/${ID}`), check: isTemplate }],
-  // The fields of pictures are not used yet (EC-046).
-  templatePictures: [{ path: at(`templates/${ID}/pictures/[123]`), check: isObject }],
+  templatePictures: [{ path: at(`templates/${ID}/pictures/[123]`), check: isPicture }],
   campaigns: [{ path: at(`campaigns/${ID}`), check: isCampaign }],
   campaignRecipients: [
     { path: at(`campaigns/${ID}/recipients/${CUSTOMER_ID}`), check: isRecipient },
   ],
-  campaignPictures: [{ path: at(`campaigns/${ID}/pictures/[123]`), check: isObject }],
+  campaignPictures: [{ path: at(`campaigns/${ID}/pictures/[123]`), check: isPicture }],
   settings: [
     { path: at('settings/business'), check: isBusiness },
     { path: at('settings/sending'), check: shape({ dailyLimit: isDailyLimit }) },

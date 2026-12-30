@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { fakeCustomer } from '../../adapters/fakes/fake-records.ts';
-import { customersToRestore, newestFirst, restoreCustomer } from './restore-customers.ts';
+import {
+  countLeftOut,
+  customersToRestore,
+  newestFirst,
+  restoreCustomer,
+} from './restore-customers.ts';
 
 const IN_BACKUP = new Set(['loyal', 'summer']);
 const restore = (saved: object, current?: object) =>
@@ -59,6 +64,38 @@ it('EC-035: takes the newer one of two customers with the same address', () => {
   const other = at('b', new Date(2));
   const damaged = at('c', 'May');
   expect(newestFirst([damaged, old, other, newer])).toEqual([newer, other, old, damaged]);
-  expect(customersToRestore([old, other, newer])).toEqual([newer, other]);
-  expect(customersToRestore([newer, old])).toEqual([newer]);
+  expect(customersToRestore([old, other, newer], new Set())).toEqual([newer, other]);
+  expect(customersToRestore([newer, old], new Set())).toEqual([newer]);
+});
+
+describe('EC-046: deleted customers', () => {
+  const at = (path: string, linkCode: string, time = 1) => ({
+    path,
+    data: { linkCode, createdAt: new Date(time) },
+  });
+
+  it('AC-1: does not bring them back, also when the newer one of two was deleted', () => {
+    const all = [at('a', 'old', 1), at('a', 'new', 2), at('b', 'other')];
+    const pathsWithout = (...deleted: string[]) =>
+      customersToRestore(all, new Set(deleted)).map(({ data }) => data.linkCode);
+    expect(pathsWithout('old')).toEqual(['new', 'other']);
+    expect(pathsWithout('new')).toEqual(['old', 'other']);
+    expect(pathsWithout('old', 'new', 'unknown')).toEqual(['other']);
+  });
+
+  it.each([
+    ['once', [at('a', 'x')], [], 1],
+    ['once with two addresses', [at('a', 'x'), at('b', 'x')], [], 1],
+    ['each of two', [at('a', 'x'), at('b', 'y'), at('c', 'stays')], [at('c', 'stays')], 2],
+    ['not when she was added again', [at('a', 'x')], [at('a', 'new')], 0],
+    ['not when she is a customer', [at('a', 'x')], [at('b', 'x')], 0],
+    [
+      'when somebody else has one of her addresses',
+      [at('a', 'x'), at('b', 'x')],
+      [at('b', 'z')],
+      1,
+    ],
+  ])('counts who is left out: %s', (_name, customers, after, expected) => {
+    expect(countLeftOut(customers, new Set(['x', 'y']), after)).toBe(expected);
+  });
 });

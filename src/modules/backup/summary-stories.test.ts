@@ -1,5 +1,5 @@
 /**
- * EC-035: random stories that compare every number and list of the summary with what the restore
+ * EC-035, EC-046: random stories that compare every number and list of the summary with what the restore
  * really changes. What is expected here is only counted in the records before and after it.
  */
 import { expect, it } from 'vitest';
@@ -13,6 +13,7 @@ import {
   fakeCounts,
   fakeDraft,
   fakeId,
+  fakePicture,
   fakeRecipient,
   fakeTemplate,
   hashOf,
@@ -52,12 +53,23 @@ function change(records: Records, random: Random, newId: () => string) {
   const customer = records.get(`customers/${id}`);
   const code = customer?.['linkCode'] as string;
   const block = { unsubscribedAt: FAKE_DATE, unsubscribedVia: 'owner' };
+  /** Up to `count` pictures, which are sometimes equal to earlier ones. */
+  const putPictures = (owner: string, count: number) => {
+    for (let number = 1; number <= count; number++) {
+      records.set(`${owner}/pictures/${number}`, fakePicture(random(3)));
+    }
+  };
   const actions: (() => void)[] = [
     () => {
       if (!customer) putCustomer(records, address, { linkCode: fakeCode(newId()) });
       else records.set(`customers/${id}`, { ...customer, lastName: newId() });
     },
-    () => void records.delete(`customers/${id}`),
+    () => {
+      if (!customer) return;
+      records.delete(`customers/${id}`);
+      const request = { customerId: id, requestedAt: FAKE_DATE, done: random(2) === 0 };
+      if (!records.has(`erasures/${code}`)) records.set(`erasures/${code}`, request);
+    },
     () => {
       const next = one(ADDRESSES);
       if (!customer || records.has(`customers/${fakeId(next)}`)) return;
@@ -83,9 +95,10 @@ function change(records: Records, random: Random, newId: () => string) {
     () => {
       const path = `templates/${one(['t0', 't1'])}`;
       for (const picture of inside(records, new RegExp(`^${path}/`))) records.delete(picture.path);
-      if (records.has(path) && random(2) === 0) return void records.delete(path);
-      records.set(path, fakeTemplate(newId()));
-      if (random(2) === 0) records.set(`${path}/pictures/1`, {});
+      if (records.has(path) && random(3) === 0) return void records.delete(path);
+      // Sometimes only the pictures change.
+      if (!records.has(path) || random(2) === 0) records.set(path, fakeTemplate(newId()));
+      putPictures(path, random(4));
     },
     () => void records.set('settings/sending', { dailyLimit: 50 + random(3) * 100 }),
     () => {
@@ -118,8 +131,9 @@ function change(records: Records, random: Random, newId: () => string) {
         const attempt = { status, attemptId: 'a'.repeat(32), progressAt: FAKE_DATE };
         return void records.set(path, fakeDraft(name, attempt));
       }
-      const pictureCount = random(2);
-      if (pictureCount > 0) records.set(`${path}/pictures/1`, {});
+      const pictureCount = random(4);
+      // An earlier restore can have left some out.
+      putPictures(path, random(3) === 0 ? 0 : pictureCount);
       const counts = fakeCounts(people.length, { sent });
       records.set(path, fakeCampaign(name, status, { counts, pictureCount }));
     },
@@ -137,6 +151,8 @@ const PATHS: Record<SummaryKind, RegExp> = {
   recipients: /^campaigns\/[^/]+\/recipients\//,
   links: /^unsubscribeLinks\//,
   moved: /^movedAddresses\//,
+  pictures: /\/pictures\//,
+  erasures: /^erasures\//,
 };
 
 /** The summary as it must be, counted in what is really there. */
@@ -144,13 +160,24 @@ function count(backup: OpenedBackup, before: Records, after: Records, saved: str
   const file: Records = new Map(
     Object.values(backup.records).flatMap((list) => list.map(({ path, data }) => [path, data])),
   );
+  /** A template is what the owner sees, so it has its pictures. */
+  const whole = (records: Records, kind: SummaryKind, path: string) =>
+    kind === 'templates'
+      ? inside(records, new RegExp(`^${path}(/|$)`)).sort((a, b) => (a.path < b.path ? -1 : 1))
+      : records.get(path);
+  const isDeleted = ({ data }: { data: Record<string, unknown> }) => {
+    const path = `erasures/${data['linkCode'] as string}`;
+    return before.has(path) || file.has(path);
+  };
   const tallyOf = (kind: SummaryKind) => {
     const changed = inside(after, PATHS[kind]).filter(
-      ({ path, data }) => !isSame(before.get(path), data),
+      ({ path }) => !isSame(whole(before, kind, path), whole(after, kind, path)),
     );
     const add = changed.filter(({ path }) => !before.has(path)).length;
     const paths = new Set(changed.map(({ path }) => path));
-    const same = inside(file, PATHS[kind]).filter(({ path }) => !paths.has(path)).length;
+    const same = inside(file, PATHS[kind]).filter(
+      (one) => !paths.has(one.path) && !(kind === 'customers' && isDeleted(one)),
+    ).length;
     return { add, change: changed.length - add, same };
   };
   const kinds = Object.keys(PATHS) as SummaryKind[];
@@ -177,6 +204,12 @@ function count(backup: OpenedBackup, before: Records, after: Records, saved: str
     madeAt: backup.createdAt,
     tallies: Object.fromEntries(kinds.map((kind) => [kind, tallyOf(kind)])),
     writes: saved.flat().length,
+    // Whoever is in the backup, but not here afterwards.
+    leftOut: new Set(
+      inside(file, PATHS.customers)
+        .filter(({ path, data }) => !after.has(path) && !codes.has(data['linkCode']))
+        .map(({ data }) => data['linkCode']),
+    ).size,
     twice: [...codes.values()].filter(
       (some) => some.length > 1 && some.some(({ path }) => file.has(path)),
     ).length,
@@ -195,21 +228,28 @@ function count(backup: OpenedBackup, before: Records, after: Records, saved: str
         return total > 0 && !has(after, path, 'recipients');
       }),
     ),
-    withoutPictures: {
-      templates: names(added('templates').filter(({ path }) => has(file, path, 'pictures'))),
-      campaigns: names(
-        returning.filter(
-          ({ path, data }) => Number(data['pictureCount']) > 0 && !has(after, path, 'pictures'),
-        ),
-      ),
-    },
+    withoutPictures: names(
+      returning.filter(({ path, data }) => {
+        const pictures = inside(after, new RegExp(`^${path}/pictures/`));
+        return pictures.length < Number(data['pictureCount'] ?? 0);
+      }),
+    ),
   };
+}
+
+/** Nobody who was deleted comes back, and her name comes back nowhere. */
+function expectNobodyBack(backup: OpenedBackup, before: Records, after: Records) {
+  const requests = [...inside(before, PATHS.erasures), ...backup.records.erasures];
+  const deleted = new Set<unknown>(requests.map(({ path }) => path.slice('erasures/'.length)));
+  const named = [...inside(after, PATHS.customers), ...inside(after, PATHS.recipients)].filter(
+    ({ path, data }) => !before.has(path) && deleted.has(data['linkCode']) && data['email'] !== '',
+  );
+  expect(named).toEqual([]);
 }
 
 /** The order of the names says nothing. */
 const inOrder = (summary: RestoreSummary) => {
   const { current: _current, canPause: _canPause, ...others } = summary;
-  const { templates, campaigns } = summary.withoutPictures;
   return {
     ...others,
     renamedGroups: summary.renamedGroups.toSorted((a, b) => (a.newName < b.newName ? -1 : 1)),
@@ -218,12 +258,15 @@ const inOrder = (summary: RestoreSummary) => {
     cancelled: summary.cancelled.toSorted(),
     finished: summary.finished.toSorted(),
     withoutRecipients: summary.withoutRecipients.toSorted(),
-    withoutPictures: { templates: templates.toSorted(), campaigns: campaigns.toSorted() },
+    withoutPictures: summary.withoutPictures.toSorted(),
   };
 };
 
 it('EC-035: every number and list of the summary is what the restore really does', async () => {
-  const seen = { twice: 0, renamed: 0, kept: 0, limit: 0, pictures: 0, unsent: 0, change: 0 };
+  const seen = {
+    ...{ twice: 0, renamed: 0, kept: 0, limit: 0, pictures: 0, unsent: 0, change: 0 },
+    ...{ leftOut: 0, requests: 0, newPictures: 0 },
+  };
   for (let story = 1; story <= 120; story++) {
     const random = randomOf(story * 15_485_863);
     let ids = 0;
@@ -251,11 +294,15 @@ it('EC-035: every number and list of the summary is what the restore really does
       expect(await run(target, backup)).toMatchObject({ status: 'done' });
       const real = count(backup, now.records, target.records, target.saved);
       expect(inOrder(summary), `story ${story}: ${name}`).toEqual(real);
+      expectNobodyBack(backup, now.records, target.records);
+      seen.leftOut += summary.leftOut;
+      seen.requests += summary.tallies.erasures.add;
+      seen.newPictures += summary.tallies.pictures.change;
       seen.twice += summary.twice;
       seen.renamed += summary.renamedGroups.length;
       seen.kept += summary.keptGroups.length;
       seen.limit += Number(summary.keptLimit !== undefined);
-      seen.pictures += summary.withoutPictures.campaigns.length;
+      seen.pictures += summary.withoutPictures.length;
       seen.unsent += summary.withoutRecipients.length;
       seen.change += summary.tallies.customers.change;
       return target;

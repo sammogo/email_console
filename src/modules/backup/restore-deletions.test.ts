@@ -1,0 +1,319 @@
+/** EC-046: a restore never brings back a customer who was deleted on purpose. */
+import { beforeEach, describe, expect, it } from 'vitest';
+import { FakeBackups } from '../../adapters/fakes/fake-backups.ts';
+import { FakeClock } from '../../adapters/fakes/fake-clock.ts';
+import {
+  FAKE_DATE,
+  fakeBackupFile,
+  fakeCampaign,
+  fakeCode,
+  fakeCounts,
+  fakeCustomer,
+  fakeId,
+  fakeRecipient,
+  hashOf,
+  putCustomer,
+} from '../../adapters/fakes/fake-records.ts';
+import { planRestore } from './plan-restore.ts';
+import { openBackup, type OpenedBackup } from './read-backup.ts';
+import { summarize } from './restore-summary.ts';
+import { restore } from './restore.ts';
+
+const sha256 = (text: string) => Promise.resolve(hashOf(text));
+const clock = new FakeClock();
+const always = () => true;
+const NOBODY = { email: '', firstName: '', lastName: '', isErased: true };
+const unsubscribed = { unsubscribedAt: FAKE_DATE, unsubscribedVia: 'owner' };
+
+let before: FakeBackups;
+let now: FakeBackups;
+beforeEach(() => {
+  before = new FakeBackups();
+  now = new FakeBackups();
+});
+
+const open = async (): Promise<OpenedBackup> => {
+  const opened = await openBackup(new Blob([await fakeBackupFile(before)]), sha256);
+  if (opened.status !== 'opened') throw new Error(opened.status);
+  return opened.backup;
+};
+const plan = async (backup?: OpenedBackup) =>
+  (await planRestore({ backups: now, clock }, backup ?? (await open()), always))!;
+/** Restores everything, and returns what the owner saw before it. */
+const run = async (planned = plan()) => {
+  const ready = await planned;
+  const result = await restore({ backups: now, clock, sha256 }, ready, always, () => {});
+  expect(result).toEqual({ status: 'done' });
+  return summarize(ready);
+};
+const at = (path: string) => now.records.get(path);
+const customer = (name: string) => at(`customers/${fakeId(name)}`);
+const request = (name: string, done = false, address = name) => ({
+  ...{ customerId: fakeId(address), requestedAt: FAKE_DATE, done },
+});
+/** Deletes her as the panel does. */
+const remove = ({ records }: FakeBackups, name: string, done = false) => {
+  records.delete(`customers/${fakeId(name)}`);
+  records.set(`erasures/${fakeCode(name)}`, request(name, done));
+};
+const recipientAt = (name: string) => `campaigns/may/recipients/${fakeId(name)}`;
+const putCampaign = (names: string[], status = 'sent') => {
+  const counts = fakeCounts(names.length, status === 'sent' ? { sent: names.length } : {});
+  before.records.set('campaigns/may', fakeCampaign('May', 'running', { counts }));
+  for (const name of names) before.records.set(recipientAt(name), fakeRecipient(name, status));
+};
+/** Does something once, right before the step in which `isNext` is true. */
+const beforeStep = (isNext: () => boolean, work: () => void) => {
+  now.before = (step) => {
+    if (step !== 'change' || !isNext()) return;
+    now.before = () => {};
+    work();
+  };
+};
+
+describe('AC-1: a deleted customer', () => {
+  beforeEach(() => {
+    putCustomer(before.records, 'ana');
+    putCustomer(before.records, 'bea');
+  });
+
+  it.each([false, true])('does not come back, with "done" that is %s', async (done) => {
+    putCustomer(now.records, 'ana');
+    putCustomer(now.records, 'bea');
+    remove(now, 'ana', done);
+    const { leftOut, writes, tallies } = await run();
+    expect([customer('ana'), customer('bea')]).toEqual([undefined, fakeCustomer('bea')]);
+    expect([leftOut, writes]).toEqual([1, 0]);
+    expect(tallies.customers).toEqual({ add: 0, change: 0, same: 1 });
+    expect(at(`erasures/${fakeCode('ana')}`)).toEqual(request('ana', done));
+  });
+
+  it('does not come back when only the backup knows it, and the request is saved again', async () => {
+    // She was deleted while the backup was made.
+    before.records.set(`erasures/${fakeCode('ana')}`, request('ana', true));
+    const { leftOut } = await run();
+    expect([leftOut, customer('ana')]).toEqual([1, undefined]);
+    const saved = { customerId: fakeId('ana'), requestedAt: now.time, done: false };
+    expect(at(`erasures/${fakeCode('ana')}`)).toEqual(saved);
+    expect(await run()).toMatchObject({ writes: 0, leftOut: 1 });
+  });
+
+  it('stays away from an older backup too, after everything was lost', async () => {
+    const older = await open();
+    remove(before, 'ana', true);
+    await run();
+    const { leftOut, writes } = await run(plan(older));
+    expect([leftOut, writes, customer('ana')]).toEqual([1, 0, undefined]);
+  });
+
+  it('keeps all her blocks, because she can be added again by hand', async () => {
+    before.records.set(`suppressions/${fakeId('ana')}`, unsubscribed);
+    before.records.set(`unsubscribes/${fakeCode('bea')}`, { at: FAKE_DATE, applied: false });
+    for (const name of ['ana', 'bea']) {
+      now.records.set(`erasures/${fakeCode(name)}`, request(name, true));
+    }
+    const { leftOut } = await run();
+    expect(leftOut).toBe(2);
+    expect(at(`suppressions/${fakeId('ana')}`)).toEqual(unsubscribed);
+    expect(at(`suppressions/${fakeId('bea')}`)).toEqual({
+      ...{ unsubscribedAt: FAKE_DATE, unsubscribedVia: 'link' },
+    });
+    expect(at(`unsubscribeLinks/${fakeCode('ana')}`)).toEqual({ customerIds: [fakeId('ana')] });
+  });
+
+  it('does not come back when she is deleted right before the customers are saved', async () => {
+    putCustomer(now.records, 'ann', { linkCode: fakeCode('ana') });
+    beforeStep(
+      () => at(`unsubscribeLinks/${fakeCode('bea')}`) !== undefined,
+      () => {
+        now.records.delete(`customers/${fakeId('ann')}`);
+        now.records.set(`erasures/${fakeCode('ana')}`, request('ana', false, 'ann'));
+      },
+    );
+    await run();
+    expect([customer('ana'), customer('ann')]).toEqual([undefined, undefined]);
+    expect(customer('bea')).toEqual(fakeCustomer('bea'));
+  });
+});
+
+describe('AC-2: her entry in a campaign that comes back', () => {
+  it('has no name or address, also under an earlier address, and the totals are the same', async () => {
+    for (const name of ['ana', 'bea']) putCustomer(before.records, name);
+    putCampaign(['ana', 'bea', 'old', 'cleo']);
+    const old = { linkCode: fakeCode('ana'), neutralGreeting: true };
+    before.records.set(recipientAt('old'), fakeRecipient('old', 'failed', old));
+    before.records.set(recipientAt('cleo'), fakeRecipient('cleo', 'waiting'));
+    const counts = fakeCounts(4, { sent: 2, failed: 1 });
+    before.records.set('campaigns/may', fakeCampaign('May', 'running', { counts }));
+    now.records.set(`erasures/${fakeCode('ana')}`, request('ana', true));
+    now.records.set(`erasures/${fakeCode('cleo')}`, request('cleo', true));
+    await run();
+    expect(at(recipientAt('ana'))).toStrictEqual(fakeRecipient('ana', 'sent', NOBODY));
+    expect(at(recipientAt('old'))).toStrictEqual(
+      fakeRecipient('old', 'failed', { ...old, ...NOBODY }),
+    );
+    expect(at(recipientAt('cleo'))).toStrictEqual(fakeRecipient('cleo', 'cancelled', NOBODY));
+    expect(at(recipientAt('bea'))).toStrictEqual(fakeRecipient('bea', 'sent'));
+    expect(at('campaigns/may')).toMatchObject({ status: 'cancelled', counts });
+  });
+
+  it.each([
+    ['the first recipients', () => true],
+    ['the campaign itself', () => at(recipientAt('ana')) !== undefined],
+  ])('is erased when she is deleted right before the step with %s', async (_name, isNext) => {
+    putCampaign(['ana', 'bea']);
+    beforeStep(isNext, () => {
+      now.records.set(`erasures/${fakeCode('ana')}`, request('ana'));
+    });
+    await run();
+    expect(at(recipientAt('ana'))).toEqual(fakeRecipient('ana', 'sent', NOBODY));
+    expect(at(recipientAt('bea'))).toEqual(fakeRecipient('bea', 'sent'));
+    expect(at('campaigns/may')).toMatchObject({ counts: fakeCounts(2, { sent: 2 }) });
+    expect(now.saved.at(-1)).toEqual(['campaigns/may']);
+  });
+
+  it('is erased when an earlier restore saved her name before it stopped', async () => {
+    putCampaign(['ana', 'bea']);
+    now.records.set(recipientAt('ana'), fakeRecipient('ana', 'sent'));
+    now.records.set(recipientAt('bea'), fakeRecipient('bea', 'sent'));
+    remove(now, 'ana');
+    const planned = await plan();
+    expect(summarize(planned).tallies.recipients).toEqual({ add: 0, change: 1, same: 1 });
+    // Bea is deleted after the plan was made, and her entry is not a part of it.
+    remove(now, 'bea');
+    await run(Promise.resolve(planned));
+    for (const name of ['ana', 'bea']) {
+      expect(at(recipientAt(name))).toEqual(fakeRecipient(name, 'sent', NOBODY));
+    }
+  });
+
+  it('erases many at the last moment in steps that Firestore accepts', async () => {
+    const names = Array.from({ length: 401 }, (_, index) => `c${index}`);
+    putCampaign(names);
+    beforeStep(
+      () => now.saved.length === 2,
+      () => {
+        for (const name of names) now.records.set(`erasures/${fakeCode(name)}`, request(name));
+      },
+    );
+    await run();
+    expect(now.saved.map(({ length }) => length)).toEqual([400, 1, 400, 1, 1]);
+    expect(names.filter((name) => at(recipientAt(name))!['isErased'] !== true)).toEqual([]);
+  });
+
+  it('changes nothing in a campaign that another device brings back at the last moment', async () => {
+    putCampaign(['ana']);
+    beforeStep(
+      () => at(recipientAt('ana')) !== undefined,
+      () => void now.records.set('campaigns/may', { status: 'cancelled' }),
+    );
+    await run();
+    expect(at('campaigns/may')).toEqual({ status: 'cancelled' });
+    expect(now.saved).toHaveLength(1);
+  });
+});
+
+describe('AC-3: somebody who was deleted and added again', () => {
+  const again = { linkCode: fakeCode('new ana'), firstName: 'Ann', firstNameLower: 'ann' };
+
+  it('keeps her current record, and is not in the number of those who are left out', async () => {
+    putCustomer(before.records, 'ana', { groupIds: ['loyal'] });
+    putCampaign(['ana']);
+    remove(now, 'ana', true);
+    putCustomer(now.records, 'ana', again);
+    const { leftOut, tallies } = await run();
+    expect(customer('ana')).toEqual(fakeCustomer('ana', again));
+    expect([leftOut, tallies.customers]).toEqual([0, { add: 0, change: 0, same: 0 }]);
+    expect(at(recipientAt('ana'))).toMatchObject(NOBODY);
+  });
+
+  it('comes back once when both are in the backup, and only her old entries are erased', async () => {
+    putCustomer(before.records, 'ana', again);
+    putCustomer(before.records, 'other');
+    before.records.set(`erasures/${fakeCode('ana')}`, request('ana'));
+    before.records.set(`unsubscribeLinks/${fakeCode('ana')}`, { customerIds: [fakeId('ana')] });
+    putCampaign(['ana', 'bea']);
+    const { linkCode } = again;
+    before.records.set(recipientAt('bea'), fakeRecipient('bea', 'sent', { linkCode }));
+    const backup = await open();
+    // Her old record was read before she was deleted.
+    backup.records.customers.push({
+      ...{ path: `customers/${fakeId('ana')}` },
+      data: fakeCustomer('ana', { createdAt: new Date(FAKE_DATE.getTime() + 1) }),
+    });
+    expect((await run(plan(backup))).leftOut).toBe(0);
+    expect(customer('ana')).toEqual(fakeCustomer('ana', again));
+    expect(at(recipientAt('ana'))).toMatchObject(NOBODY);
+    expect(at(recipientAt('bea'))).toEqual(fakeRecipient('bea', 'sent', { linkCode }));
+    // The request is for her old code only.
+    expect(at(`erasures/${fakeCode('ana')}`)).toMatchObject({ done: false });
+    expect(at(`erasures/${again.linkCode}`)).toBeUndefined();
+  });
+
+  it('is not changed when it happens after the plan was made', async () => {
+    putCustomer(before.records, 'ana');
+    putCustomer(now.records, 'ana', { lastName: 'Other' });
+    const planned = await plan();
+    remove(now, 'ana');
+    putCustomer(now.records, 'ana', again);
+    await run(Promise.resolve(planned));
+    expect(customer('ana')).toEqual(fakeCustomer('ana', again));
+  });
+});
+
+describe('requests that only the backup has', () => {
+  const link = (name: string, ...addresses: string[]) =>
+    before.records.set(`unsubscribeLinks/${fakeCode(name)}`, {
+      customerIds: addresses.map(fakeId),
+    });
+  const erasures = () => [...now.records.keys()].filter((path) => path.startsWith('erasures/'));
+
+  it('are saved a few at a time, after the links that the cloud job needs', async () => {
+    const names = Array.from({ length: 11 }, (_, index) => `c${index}`);
+    for (const name of names) {
+      link(name, name);
+      before.records.set(`erasures/${fakeCode(name)}`, request(name, name === 'c0'));
+    }
+    const { tallies, writes } = await run();
+    expect(tallies.erasures).toEqual({ add: 11, change: 0, same: 0 });
+    expect(now.saved.map(({ length }) => length)).toEqual([11, 5, 5, 1]);
+    expect(writes).toBe(22);
+    expect(new Set(erasures().map((path) => at(path)!['done']))).toEqual(new Set([false]));
+  });
+
+  it('are not saved for somebody who is a customer now, also at another address', async () => {
+    link('ana', 'ana', 'ann');
+    before.records.set(`erasures/${fakeCode('ana')}`, request('ana', true));
+    putCustomer(before.records, 'ana');
+    putCustomer(now.records, 'ann', { linkCode: fakeCode('ana') });
+    const { tallies, leftOut } = await run();
+    expect(tallies.erasures).toEqual({ add: 0, change: 0, same: 1 });
+    expect([leftOut, erasures()]).toEqual([0, []]);
+    // Restoring never deletes, and never adds her a second time.
+    expect(customer('ann')).toBeDefined();
+    expect(customer('ana')).toBeUndefined();
+  });
+
+  it('are not saved when the address does not belong to the link, because the rules refuse it', async () => {
+    link('ana', 'other');
+    before.records.set(`erasures/${fakeCode('ana')}`, request('ana'));
+    before.records.set(`erasures/${fakeCode('bea')}`, request('bea'));
+    expect((await run()).tallies.erasures).toEqual({ add: 0, change: 0, same: 2 });
+    expect(erasures()).toEqual([]);
+  });
+
+  it('stay as they are when another device saves one, or brings her back, meanwhile', async () => {
+    for (const name of ['ana', 'bea', 'cleo']) {
+      link(name, name);
+      before.records.set(`erasures/${fakeCode(name)}`, request(name, true));
+    }
+    const planned = await plan();
+    now.records.set(`erasures/${fakeCode('ana')}`, request('ana', true));
+    putCustomer(now.records, 'bea');
+    putCustomer(now.records, 'cleo', { linkCode: fakeCode('new') });
+    await run(Promise.resolve(planned));
+    expect(at(`erasures/${fakeCode('ana')}`)).toEqual(request('ana', true));
+    expect(at(`erasures/${fakeCode('bea')}`)).toBeUndefined();
+    expect(at(`erasures/${fakeCode('cleo')}`)).toMatchObject({ customerId: fakeId('cleo') });
+  });
+});

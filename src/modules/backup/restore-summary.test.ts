@@ -10,6 +10,7 @@ import {
   fakeCustomer,
   fakeDraft,
   fakeId,
+  fakePicture,
   fakeRecipient,
   fakeTemplate,
   hashOf,
@@ -47,10 +48,11 @@ it('EC-035: an empty backup changes nothing', async () => {
     tallies: {
       ...{ customers: NONE, groups: NONE, templates: NONE, settings: NONE, blocks: NONE },
       ...{ campaigns: NONE, recipients: NONE, links: NONE, moved: NONE },
+      ...{ pictures: NONE, erasures: NONE },
     },
     ...{ writes: 0, current: 'empty', renamedGroups: [], keptGroups: [], drafts: [] },
     ...{ cancelled: [], finished: [], withoutRecipients: [], canPause: false, twice: 0 },
-    withoutPictures: { templates: [], campaigns: [] },
+    ...{ leftOut: 0, withoutPictures: [] },
   });
 });
 
@@ -81,22 +83,43 @@ it('EC-035: counts what is added, what changes and what stays, for each kind', a
   before.records.set(`campaigns/a/recipients/${fakeId('ana')}`, fakeRecipient('ana', 'sent'));
   records.set('campaigns/b', fakeCampaign('B', 'running'));
   records.set(`campaigns/b/recipients/${fakeId('ana')}`, fakeRecipient('ana', 'sent'));
+  // EC-046: one picture is new, one is different, one is equal, and two are only here.
+  const inBackup = { 'templates/a': [1, 2], 'templates/b': [1], 'campaigns/b': [1] };
+  for (const [owner, numbers] of Object.entries(inBackup)) {
+    for (const one of numbers) records.set(`${owner}/pictures/${one}`, fakePicture(one));
+  }
+  saveBoth('templates/c', fakeTemplate('C'));
+  now.records.set('templates/a/pictures/1', fakePicture(1));
+  now.records.set('templates/a/pictures/2', fakePicture(9));
+  now.records.set('templates/a/pictures/3', fakePicture(3));
+  now.records.set('templates/c/pictures/1', fakePicture(1));
+  // One request is only in the backup, and one customer of the backup was deleted here.
+  putCustomer(records, 'eva');
+  putCustomer(now.records, 'eva');
+  now.records.delete(`customers/${fakeId('eva')}`);
+  const erasure = { requestedAt: FAKE_DATE, done: true };
+  now.records.set(`erasures/${fakeCode('eva')}`, { ...erasure, customerId: fakeId('eva') });
+  records.set(`unsubscribeLinks/${fakeCode('fay')}`, { customerIds: [fakeId('fay')] });
+  records.set(`erasures/${fakeCode('fay')}`, { ...erasure, customerId: fakeId('fay') });
 
-  const { tallies, writes, current } = await summary();
+  const { tallies, writes, current, leftOut } = await summary();
   expect(tallies).toEqual({
     customers: { add: 1, change: 1, same: 1 },
     groups: { add: 1, change: 1, same: 1 },
-    templates: { add: 1, change: 0, same: 1 },
+    // A template also changes when only its pictures do.
+    templates: { add: 1, change: 2, same: 0 },
+    pictures: { add: 2, change: 1, same: 1 },
     settings: { add: 1, change: 0, same: 1 },
     blocks: { add: 1, change: 1, same: 1 },
     campaigns: { add: 1, change: 0, same: 1 },
     recipients: { add: 1, change: 0, same: 1 },
-    links: { add: 1, change: 0, same: 2 },
+    links: { add: 2, change: 0, same: 3 },
     moved: { add: 1, change: 0, same: 1 },
+    erasures: { add: 1, change: 0, same: 0 },
   });
-  // A new group has 2 records and a changed name 3.
-  expect(writes).toBe(2 + 5 + 1 + 1 + 2 + 2 + 1 + 1);
-  expect(current).toBe('newer');
+  // A new group has 2 records and a changed name 3. 3 pictures are saved, and 2 removed.
+  expect(writes).toBe(2 + 5 + 1 + 1 + 2 + 2 + 2 + 1 + (3 + 2) + 1);
+  expect([current, leftOut]).toEqual(['newer', 1]);
 });
 
 describe('EC-035: whether data was perhaps lost', () => {
@@ -275,7 +298,7 @@ it('EC-035: a daily limit that does not come back as it was', async () => {
   expect(await summary()).not.toHaveProperty('keptLimit');
 });
 
-it('EC-035: names the groups, campaigns and templates that need attention', async () => {
+it('EC-035: names the groups and campaigns that need attention', async () => {
   const { records } = before;
   records.set('groups/a', { name: 'Loyal' });
   records.set('groups/b', { name: 'Summer' });
@@ -283,12 +306,10 @@ it('EC-035: names the groups, campaigns and templates that need attention', asyn
   now.records.set('groups/x', { name: 'loyal' });
   now.records.set('groups/b', { name: 'Best' });
   now.records.set('groups/y', { name: 'Summer' });
-  records.set('templates/a', fakeTemplate('With pictures'));
-  records.set('templates/b', fakeTemplate('Without pictures'));
-  saveBoth('templates/c', fakeTemplate('Already here'));
-  records.set('templates/a/pictures/1', {});
-  records.set('templates/c/pictures/1', {});
   records.set('campaigns/a', fakeDraft(''));
+  records.set('campaigns/d', fakeCampaign('Whole', 'running', { pictureCount: 1 }));
+  records.set(`campaigns/d/recipients/${fakeId('ana')}`, fakeRecipient('ana', 'sent'));
+  records.set('campaigns/d/pictures/1', fakePicture());
   // This backup was made after an earlier restore, which left the picture out.
   records.set('campaigns/b', fakeCampaign('Running', 'running', { pictureCount: 1 }));
   records.set(`campaigns/b/recipients/${fakeId('ana')}`, fakeRecipient('ana', 'sent'));
@@ -299,10 +320,10 @@ it('EC-035: names the groups, campaigns and templates that need attention', asyn
     renamedGroups: [{ name: 'Loyal', newName: 'Loyal (2)' }],
     keptGroups: ['Best'],
     drafts: ['Untitled campaign'],
-    cancelled: ['Running'],
+    cancelled: ['Running', 'Whole'],
     finished: ['Old'],
     withoutRecipients: ['Old'],
-    withoutPictures: { templates: ['With pictures'], campaigns: ['Running'] },
+    withoutPictures: ['Running'],
   });
 });
 

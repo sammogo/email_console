@@ -8,6 +8,7 @@ import {
   fakeCounts,
   fakeDraft,
   fakeId,
+  fakePicture,
   fakeRecipient,
   hashOf,
   putCustomer,
@@ -121,7 +122,8 @@ describe('EC-035 AC-6: refuses', () => {
     [
       'a picture of a draft',
       ({ records, counts }) => {
-        records.campaignPictures.push({ path: 'campaigns/draft/pictures/1', data: {} });
+        const data = fakePicture(1, { data: { $bytes: '/9j/AQ==' } });
+        records.campaignPictures.push({ path: 'campaigns/draft/pictures/1', data });
         counts.campaignPictures = 1;
       },
     ],

@@ -5,26 +5,33 @@
  * 1. The unsubscribe links and then the old addresses. They only make a request block more.
  * 2. The do-not-send list, after looking once more at what was saved since the plan was made. From
  *    then on, an address that changes takes its block along.
- * 3. The settings, the groups, and only now the customers. Whoever must be blocked is blocked.
- * 4. The templates and the campaigns. The recipients of a campaign come before the campaign itself,
- *    so a campaign that exists is complete.
+ * 3. The requests to erase deleted customers that only the backup has. The cloud job finds the
+ *    earlier addresses of a customer in her link, so the links are there already.
+ * 4. The settings, the groups, and only now the customers. Whoever must be blocked is blocked.
+ * 5. The templates, each in one step with its pictures, and the campaigns. The recipients and pictures
+ *    of a campaign come before the campaign itself, so a campaign that exists is complete.
  *
  * Each step reads again what it changes, because other people and the cloud job can change data at
- * any time. Somebody or something that was deleted after the plan was made does not come back.
+ * any time. Somebody or something that was deleted after the plan was made does not come back. A
+ * step that saves customers or recipients also looks for new requests to erase somebody.
  */
 import { inSteps } from '../../shared/in-steps.ts';
 import { isSame } from '../../shared/is-same.ts';
 import type { BusinessDetails } from '../campaigns/business-details.ts';
+import { eraseIfDeleted } from '../campaigns/restore-campaign.ts';
 import { restoreCustomer } from '../contacts/restore-customers.ts';
 import { nameKey } from '../groups/groups.ts';
 import { numberedName, type RestoredGroups } from '../groups/restore-groups.ts';
+import { ERASURES } from '../sending/erased.ts';
 import { readEntry, type Suppression } from '../suppression/do-not-send.ts';
 import { blocksToRestore, restoreEntry } from '../suppression/restore-blocks.ts';
 import type { RestoreStep, SavedRecord } from './backup.ts';
 import {
   checkWanted,
+  countTemplateWrites,
   groupsIn,
   groupWrites,
+  idOf,
   readAll,
   restoreSetting,
   restoreTemplate,
@@ -32,15 +39,22 @@ import {
   toProtection,
   type PlannedCampaign,
   type PlannedRecord,
+  type PlannedTemplate,
   type RestorePlan,
   type RestoreServices,
 } from './plan-restore.ts';
+import { picturePaths, picturesToRestore, toDatabase } from './restore-pictures.ts';
 
 /** Firestore saves at most 500 records in one step, and a step also checks a few others. */
 export const RECORDS_PER_STEP = 200;
 export const RECIPIENTS_PER_STEP = 400;
-/** A template can have a long text. */
-const TEMPLATES_PER_STEP = 20;
+/**
+ * A template can have 0.4 MB of pictures, and Firestore accepts 10 MB in one step. The rules also look
+ * up each template for its pictures, and Firestore allows 20 look-ups in one step.
+ */
+const TEMPLATES_PER_STEP = 5;
+/** For each request, the rules look up a link and a customer. */
+const ERASURES_PER_STEP = 5;
 
 type Fields = SavedRecord['data'];
 
@@ -102,6 +116,7 @@ class Restoring {
     // An address that somebody left since then belongs to her, so that entry stays.
     await this.#saveAll(moved, RECORDS_PER_STEP, ({ data }, now) => now ?? data);
     await this.#saveBlocks();
+    await this.#saveErasures();
 
     await this.#saveAll(settings, RECORDS_PER_STEP, ({ data }, now) =>
       restoreSetting(data, now, true),
@@ -113,12 +128,13 @@ class Restoring {
       await this.#saveGroup(group, writes[index]!);
     }
     const known = groupsIn(backup.records);
-    await this.#saveAll(customers, RECORDS_PER_STEP, ({ data }, now) =>
-      restoreCustomer(data, now, known),
+    await this.#saveAll(
+      customers,
+      RECORDS_PER_STEP,
+      ({ data }, now) => restoreCustomer(data, now, known),
+      ({ data }) => `${ERASURES}/${data['linkCode'] as string}`,
     );
-    await this.#saveAll(templates, TEMPLATES_PER_STEP, ({ data }, now) =>
-      restoreTemplate(data, now),
-    );
+    for (const some of inSteps(templates, TEMPLATES_PER_STEP)) await this.#saveTemplates(some);
     for (const campaign of campaigns) await this.#saveCampaign(campaign);
   }
 
@@ -130,19 +146,26 @@ class Restoring {
     return result;
   }
 
-  /** `restore` gets each record as it is now, and returns how it must be. */
+  /**
+   * `restore` gets each record as it is now, and returns how it must be. A record is left alone when
+   * there is something at the path that `unless` returns.
+   */
   async #saveAll(
     records: PlannedRecord[],
     atOnce: number,
     restore: (record: PlannedRecord, now: Fields | undefined) => Fields,
+    unless?: (record: PlannedRecord) => string,
   ): Promise<void> {
     for (const some of inSteps(records, atOnce)) {
       await this.#change(async (step) => {
         const current = await Promise.all(some.map(({ path }) => step.read(path)));
+        const reasons = await Promise.all(
+          unless ? some.map((record) => step.read(unless(record))) : [],
+        );
         some.forEach((record, index) => {
           const now = current[index];
           // It was deleted meanwhile.
-          if (!now && !record.isNew) return;
+          if (reasons[index] || (!now && !record.isNew)) return;
           const after = restore(record, now);
           if (!isSame(after, now)) step.save(record.path, after);
         });
@@ -207,6 +230,57 @@ class Restoring {
     }
   }
 
+  /**
+   * Each request starts from the beginning, also when the cloud job had finished it. The campaigns
+   * that are here can be older than that, and looking again does no harm.
+   */
+  async #saveErasures(): Promise<void> {
+    for (const some of inSteps(this.#plan.erasures, ERASURES_PER_STEP)) {
+      await this.#change(async (step) => {
+        const read = (paths: string[]) => Promise.all(paths.map((path) => step.read(path)));
+        const paths = some.map(({ linkCode }) => `${ERASURES}/${linkCode}`);
+        const current = await read(paths);
+        const customers = await read(some.map(({ customerId }) => `customers/${customerId}`));
+        some.forEach(({ linkCode, customerId }, index) => {
+          // Another device was faster, or brought her back from an older backup.
+          if (current[index] || customers[index]?.['linkCode'] === linkCode) return;
+          step.saveWithTime(paths[index]!, { customerId, done: false }, 'requestedAt');
+        });
+      }, some.length);
+    }
+  }
+
+  /**
+   * The version in the backup replaces a template with all its pictures. Nobody ever sees the text of
+   * one version with the pictures of another one.
+   */
+  async #saveTemplates(templates: PlannedTemplate[]): Promise<void> {
+    const writes = templates.reduce((sum, one) => sum + countTemplateWrites(one), 0);
+    await this.#change(async (step) => {
+      const current = await Promise.all(
+        templates.map(async ({ path }) => {
+          const paths = picturePaths(path);
+          const found = await Promise.all(paths.map((one) => step.read(one)));
+          const pictures = paths.flatMap((one, index) => {
+            const data = found[index];
+            return data ? [{ path: one, data }] : [];
+          });
+          return { text: await step.read(path), pictures };
+        }),
+      );
+      templates.forEach(({ path, data, isNew, allPictures }, index) => {
+        const { text, pictures } = current[index]!;
+        // It was deleted meanwhile.
+        if (!text && !isNew) return;
+        const after = restoreTemplate(data, text);
+        if (!isSame(after, text)) step.save(path, after);
+        const { changes, removed } = picturesToRestore(allPictures, pictures);
+        for (const picture of changes) step.save(picture.path, toDatabase(picture.data));
+        for (const one of removed) step.remove(one);
+      });
+    }, writes);
+  }
+
   /** The entry of the name makes sure that no two groups have the same one. */
   async #saveGroup(
     { id, name, isNew }: RestoredGroups['changes'][number],
@@ -237,18 +311,57 @@ class Restoring {
     }, writes);
   }
 
-  /** The rules allow the recipients only while there is no such campaign. */
-  async #saveCampaign({ campaign, recipients }: PlannedCampaign): Promise<void> {
-    const steps = [...inSteps(recipients, RECIPIENTS_PER_STEP), [campaign]];
-    for (const records of steps) {
-      const isOpen = await this.#change(async (step) => {
-        // Another device has restored it meanwhile.
+  /** The rules allow the recipients and pictures only while there is no such campaign. */
+  async #saveCampaign(planned: PlannedCampaign): Promise<void> {
+    const { campaign, recipients, pictures } = planned;
+    /** Does nothing, and returns false, when another device has restored the campaign meanwhile. */
+    const save = (work: (step: RestoreStep) => Promise<void> | void, records: number) =>
+      this.#change(async (step) => {
         if (await step.read(campaign.path)) return false;
-        for (const { path, data } of records) step.save(path, data);
+        await work(step);
         return true;
-      }, records.length);
-      if (!isOpen) return;
+      }, records);
+    const saveRecipients = async (step: RestoreStep, some: SavedRecord[]) => {
+      const deleted = await this.#readDeleted();
+      for (const { path, data } of some) step.save(path, eraseIfDeleted(data, deleted));
+    };
+
+    for (const some of inSteps(recipients, RECIPIENTS_PER_STEP)) {
+      if (!(await save((step) => saveRecipients(step, some), some.length))) return;
     }
+    if (pictures.length > 0) {
+      const savePictures = (step: RestoreStep) => {
+        for (const { path, data } of pictures) step.save(path, toDatabase(data));
+      };
+      if (!(await save(savePictures, pictures.length))) return;
+    }
+    // Nobody can change the list once the campaign is there, and the cloud job looks only at
+    // campaigns that are there. So this is the last moment to erase whoever was deleted meanwhile.
+    let { named } = planned;
+    let late: SavedRecord[];
+    do {
+      late = [];
+      const isOpen = await save(async (step) => {
+        const deleted = await this.#readDeleted();
+        late = named
+          .filter(({ data }) => deleted.has(data['linkCode'] as string))
+          .slice(0, RECIPIENTS_PER_STEP);
+        for (const { path, data } of late) step.save(path, eraseIfDeleted(data, deleted));
+        if (late.length === 0) step.save(campaign.path, campaign.data);
+      }, 1);
+      if (!isOpen) return;
+      const erased = new Set(late);
+      named = named.filter((one) => !erased.has(one));
+    } while (late.length > 0);
+  }
+
+  /**
+   * The link codes of everybody who was deleted until now. They are few, so this costs less than
+   * looking for each recipient. It never stops a step that has begun.
+   */
+  async #readDeleted(): Promise<ReadonlySet<string>> {
+    const requests = await readAll(this.#services.backups, ERASURES, () => true);
+    return new Set(requests.map(({ path }) => idOf(path)));
   }
 }
 

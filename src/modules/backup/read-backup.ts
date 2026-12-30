@@ -74,8 +74,9 @@ function readContent(content: Record<string, unknown>): OpenedBackup | undefined
 }
 
 /**
- * The opposite of toFileValue() in backup.ts, except for bytes. A wrong date stays as it is, and so
- * does everything that is deeper than any data of the app, because following it could fail.
+ * The opposite of toFileValue() in backup.ts, except for bytes, which stay text until they are saved.
+ * A wrong date stays as it is, and so does everything that is deeper than any data of the app,
+ * because following it could fail.
  */
 function fromFileValue(value: unknown, levelsLeft = 10): unknown {
   if (levelsLeft === 0) return value;
@@ -88,11 +89,15 @@ function fromFileValue(value: unknown, levelsLeft = 10): unknown {
   return Object.fromEntries(Object.entries(value).map(([name, one]) => [name, convert(one)]));
 }
 
-/** Each record is there once, and each recipient belongs to a campaign that is no draft. */
+/**
+ * Each record is there once. Each recipient and picture belongs to a campaign that is no draft, or
+ * to a template.
+ */
 function fitTogether(records: RecordsByKind): boolean {
+  const owners = new Set([...records.campaigns, ...records.templates].map(({ path }) => path));
   const drafts = records.campaigns.filter(({ data }) => data['status'] === 'draft');
-  const confirmed = new Set(records.campaigns.map(({ path }) => path));
-  for (const { path } of drafts) confirmed.delete(path);
+  for (const { path } of drafts) owners.delete(path);
+  const { campaignRecipients, campaignPictures, templatePictures } = records;
   return (
     KINDS.every((kind) => {
       // A customer who was deleted and added again meanwhile is there with both link codes.
@@ -101,8 +106,8 @@ function fitTogether(records: RecordsByKind): boolean {
       );
       return new Set(keys).size === keys.length;
     }) &&
-    [...records.campaignRecipients, ...records.campaignPictures].every(({ path }) =>
-      confirmed.has(path.split('/', 2).join('/')),
+    [...campaignRecipients, ...campaignPictures, ...templatePictures].every(({ path }) =>
+      owners.has(path.split('/', 2).join('/')),
     )
   );
 }

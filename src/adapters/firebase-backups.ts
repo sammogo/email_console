@@ -9,6 +9,7 @@ import {
   limit as atMost,
   orderBy as inOrderOf,
   query,
+  serverTimestamp,
   startAfter,
   Timestamp,
   type Firestore,
@@ -64,7 +65,10 @@ export class FirebaseBackups implements RestoreStore {
           const data = (await transaction.get(doc(this.#database, path))).data();
           return data && toFields(data);
         },
-        save: (path, data) => void transaction.set(doc(this.#database, path), data),
+        save: (path, data) => void transaction.set(doc(this.#database, path), withBytes(data)),
+        saveWithTime: (path, data, field) => {
+          transaction.set(doc(this.#database, path), { ...data, [field]: serverTimestamp() });
+        },
         remove: (path) => void transaction.delete(doc(this.#database, path)),
       }),
     );
@@ -72,6 +76,15 @@ export class FirebaseBackups implements RestoreStore {
 }
 
 const idOf = ({ path }: SavedRecord): string => path.slice(path.lastIndexOf('/') + 1);
+
+/** Only pictures have bytes, and never inside of another field. */
+const withBytes = (data: Record<string, unknown>): Record<string, unknown> =>
+  Object.fromEntries(
+    Object.entries(data).map(([name, value]) => [
+      name,
+      value instanceof Uint8Array ? Bytes.fromUint8Array(value) : value,
+    ]),
+  );
 
 const toFields = (data: object): Record<string, unknown> =>
   Object.fromEntries(Object.entries(data).map(([name, value]) => [name, toValue(value)]));

@@ -110,6 +110,8 @@ class World implements RestoreStore {
     const result = await work({
       read: (path) => Promise.resolve(this.job.data(path)),
       save: (path, data) => void changes.set(path, data),
+      saveWithTime: (path, data, field) =>
+        void changes.set(path, { ...data, [field]: this.#clock.now() }),
       remove: (path) => void changes.set(path, undefined),
     });
     this.saves += changes.size;
@@ -277,14 +279,15 @@ async function play(story: number) {
   const services = { backups: now, clock, sha256 };
   const early = new Set([...old.unsubscribed, ...now.unsubscribed]);
   const isProtected = (address: string) =>
-    [...early, ...now.unsubscribed].some((name) => {
-      const saved = old.people.get(name)!;
-      // She was deleted after the backup, came back through the restore, and unsubscribed only after
-      // that. Then nothing connects her old record with the new one. EC-046 leaves out the old one.
-      const isTwice = !early.has(name) && now.job.data(`erasures/${saved.code}`);
-      const all = [now.people.get(name)!, ...(isTwice ? [] : [saved])];
-      return all.some((one) => one.address === address);
-    });
+    [...early, ...now.unsubscribed].some((name) =>
+      [old, now].some((side) => side.people.get(name)!.address === address),
+    );
+  const customerCodes = () =>
+    new Set(now.records('customers').map(({ data }) => data['linkCode'] as string));
+  const before = customerCodes();
+  /** EC-046: the link codes of everybody who was deleted on one of the sides. */
+  const deletedCodes = () =>
+    [...backup.records.erasures, ...now.records('erasures')].map(({ path }) => path.split('/')[1]!);
   const wrong: string[] = [];
   const run = async (stopAfter: number, isBusy: boolean): Promise<RestoreResult> => {
     let left = stopAfter;
@@ -294,12 +297,12 @@ async function play(story: number) {
     };
     const plan = await planRestore(services, backup, always);
     if (isBusy && !isLost) now.step(random, codeOf);
-    const before = now.saves;
+    const savesBefore = now.saves;
     const result = await restore(services, plan!, always, () => {});
     now.before = () => {};
     // The owner sees exactly the number of records that are saved, unless somebody else works too.
     const { writes } = summarize(plan!);
-    const saved = now.saves - before;
+    const saved = now.saves - savesBefore;
     if (!isBusy && (result.status === 'done' ? saved !== writes : saved > writes)) {
       wrong.push(`${saved} records were saved, but the summary says ${writes}`);
     }
@@ -332,7 +335,21 @@ async function play(story: number) {
     // Every reason stays.
     if (Object.keys(data).some((name) => !names.includes(name))) wrong.push(`${path} is gone`);
   }
+  const deleted = deletedCodes();
+  for (const code of deleted) {
+    if (customerCodes().has(code) && !before.has(code)) wrong.push(`${code} came back`);
+  }
   const reached = send('after');
+  // The job has erased everybody, also in campaigns that are older than her request.
+  const gone = new Set<unknown>(deleted.filter((code) => !customerCodes().has(code)));
+  for (const { path } of now.records('campaigns')) {
+    for (const { path: entry, data } of now.records(`${path}/recipients`)) {
+      if (gone.has(data['linkCode']) && data['isErased'] !== true) wrong.push(`${entry} is named`);
+    }
+  }
+  const later = await makeBackup({ backups: now, clock }, always);
+  // Then a later backup has no warning about somebody who was deleted.
+  if (later.status !== 'ready' || later.hasOpenErasures) wrong.push('the later backup warns');
   for (const address of reached) {
     if (isProtected(address)) wrong.push(`${address} after the restore`);
   }
@@ -351,6 +368,7 @@ async function play(story: number) {
   await open(now, clock);
   return {
     ...{ wrong, isLost, reached: reached.length, returning: returning.length },
+    deleted: gone.size,
     isStopped: stopped.status === 'failed',
     isProtecting: old.unsubscribed.size + now.unsubscribed.size > 0,
   };
@@ -408,6 +426,33 @@ describe('EC-035: a campaign that came back as cancelled', () => {
     expect(other.job.data(PATH)).toEqual(now.job.data(PATH));
   });
 
+  it.each([false, true])(
+    'EC-046: a request that only the backup has erases her here too, with "done" that was %s',
+    async (done) => {
+      // An older backup was restored first, so her name is in a campaign that is here.
+      const { clock, now } = await setUp();
+      const before = now.clone();
+      for (const world of [before, now]) world.job.remove(customerAt('bea'));
+      const request = { customerId: fakeId('bea'), requestedAt: clock.now(), done };
+      before.job.put(`erasures/${fakeCode('bea')}`, request);
+      const summary = await restoreInto(now, before, clock);
+      expect(summary.tallies.erasures.add).toBe(1);
+      expect(entry(now, 'bea')).toMatchObject({ firstName: 'bea' });
+      const warns = async () => {
+        const made = await makeBackup({ backups: now, clock }, always);
+        return made.status === 'ready' && made.hasOpenErasures;
+      };
+      expect(await warns()).toBe(true);
+      now.run();
+      clock.advanceMinutes(10);
+      now.run();
+      expect(entry(now, 'bea')).toMatchObject({ firstName: '', isErased: true });
+      expect(entry(now, 'cleo')).toEqual(fakeRecipient('cleo', 'cancelled'));
+      expect(now.job.data(PATH)).toMatchObject(CANCELLED);
+      expect(await warns()).toBe(false);
+    },
+  );
+
   it('a draft that was sent since the backup stays as it is, and is not in the summary', async () => {
     const { clock } = await setUp();
     const [before, now] = [new World(clock), new World(clock)];
@@ -424,7 +469,7 @@ describe('EC-035: a campaign that came back as cancelled', () => {
 const STORIES = 150;
 
 it('EC-035 AC-2, AC-3, AC-7: the cloud job emails nobody who unsubscribed, and nobody twice', async () => {
-  const seen = { lost: 0, stopped: 0, reached: 0, returning: 0, protecting: 0 };
+  const seen = { lost: 0, stopped: 0, reached: 0, returning: 0, protecting: 0, deleted: 0 };
   for (let story = 1; story <= STORIES; story++) {
     const result = await play(story);
     expect(result.wrong, `story ${story}`).toEqual([]);
@@ -433,6 +478,7 @@ it('EC-035 AC-2, AC-3, AC-7: the cloud job emails nobody who unsubscribed, and n
     seen.protecting += Number(result.isProtecting);
     seen.reached += result.reached;
     seen.returning += result.returning;
+    seen.deleted += result.deleted;
   }
   // The stories are worth something.
   for (const [name, times] of Object.entries(seen)) expect(times, name).toBeGreaterThan(20);
