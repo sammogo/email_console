@@ -199,7 +199,7 @@ describe('EC-023 AC-1: the review', () => {
     unmount();
     await services.campaigns.removeDraft(ID);
     show(services);
-    expect(await screen.findByText('This campaign draft does not exist.')).toBeTruthy();
+    expect(await screen.findByText('This campaign does not exist.')).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Back to Campaigns' }).getAttribute('href')).toBe(
       '#/campaigns',
     );
@@ -509,7 +509,8 @@ describe('EC-024: confirming', () => {
     await waitFor(() => expect(window.location.hash).toBe(CAMPAIGN));
     expect(await screen.findByText('Sending')).toBeTruthy();
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Campaign');
-    expect(texts(screen.getAllByRole('definition'))).toEqual([
+    // After these, the email has its own sender and subject.
+    expect(texts(screen.getAllByRole('definition')).slice(0, 4)).toEqual([
       'Sending',
       '3 waiting of 3',
       'Hello {{firstName}}',

@@ -251,7 +251,8 @@ class Erasing {
    */
   #skip(campaign: StoredRecord, entry: StoredRecord): boolean {
     const counted: CountedCampaign = readCounted(campaign);
-    const isSaved = saveOutcome(this.#database, counted, entry, DELETED, OPEN);
+    const services = { database: this.#database, clock: this.#clock };
+    const isSaved = saveOutcome(services, counted, entry, DELETED, OPEN);
     // The next customer in this campaign needs the new counts.
     campaign.updateTime = counted.updateTime;
     Object.assign(campaign.data, { status: counted.status, counts: counted.counts });

@@ -1,8 +1,10 @@
 import {
+  Bytes,
   collection,
   deleteField,
   doc,
   documentId,
+  getCountFromServer,
   getDocFromServer,
   getDocsFromServer,
   limit,
@@ -14,13 +16,17 @@ import {
   type DocumentReference,
   type DocumentSnapshot,
   type Firestore,
+  type QueryConstraint,
   type Timestamp,
   type Transaction,
 } from 'firebase/firestore';
 import {
+  HISTORY_PER_READ,
+  isConfirmed,
   RESULTS_PER_READ,
   type Campaign,
   type ConfirmedCampaign,
+  type HistoryPage,
   type RecipientResult,
   type ResultStatus,
 } from '../modules/campaigns/campaigns.ts';
@@ -31,6 +37,8 @@ import {
   type CampaignStore,
 } from '../modules/campaigns/counts.ts';
 import type { Draft, DraftContent, DraftStore } from '../modules/campaigns/drafts.ts';
+import { toPicture } from '../modules/sending/campaign-pictures.ts';
+import { hasEmail, type FrozenEmail } from '../modules/sending/job-campaign.ts';
 import type { TemplatePicture } from '../modules/templates/pictures.ts';
 import type { Template } from '../modules/templates/templates.ts';
 import type { StopWatching, Watcher } from '../shared/watcher.ts';
@@ -157,6 +165,52 @@ export class FirebaseCampaigns implements CampaignStore, DraftStore, AttemptStor
     const campaigns = collection(this.#database, 'campaigns');
     const { docs } = await getDocsFromServer(query(campaigns, where('status', 'in', STATUSES)));
     return docs.map(toCampaign);
+  }
+
+  listHistory(): Promise<HistoryPage> {
+    return this.#historyPage([]);
+  }
+
+  /**
+   * Only a campaign that was confirmed has `confirmedAt`, so this needs no search for a status and no
+   * index of its own. `start` holds the last entry that was read, and not only its time, because two
+   * campaigns can have the same time.
+   */
+  async #historyPage(start: QueryConstraint[]): Promise<HistoryPage> {
+    const history = query(
+      collection(this.#database, 'campaigns'),
+      orderBy('confirmedAt', 'desc'),
+      // Searching adds this same order by itself, but counting after an entry fails without it.
+      orderBy(documentId(), 'desc'),
+    );
+    const read = getDocsFromServer(query(history, ...start, limit(HISTORY_PER_READ)));
+    const { docs } = await read.catch(async (error: unknown) => {
+      // Only counting reliably reports that the free limit is used up. Then this fails with that.
+      await getCountFromServer(query(history, limit(1)));
+      throw error;
+    });
+    const campaigns = docs.flatMap((entry) => {
+      const campaign = toKnownCampaign(entry);
+      return campaign && isConfirmed(campaign) ? campaign : [];
+    });
+    const page = { campaigns, unreadable: docs.length - campaigns.length };
+    if (docs.length < HISTORY_PER_READ) return page;
+    const after = [startAfter(docs.at(-1))];
+    // Counting reads no campaign, so nobody has to press a button that finds nothing.
+    const rest = await getCountFromServer(query(history, ...after, limit(1)));
+    return rest.data().count > 0 ? { ...page, next: () => this.#historyPage(after) } : page;
+  }
+
+  getPictures(id: string, count: number): Promise<(TemplatePicture | undefined)[]> {
+    return Promise.all(
+      Array.from({ length: count }, async (_, index) => {
+        const entry = doc(this.#database, 'campaigns', id, 'pictures', `${index + 1}`);
+        const saved = (await getDocFromServer(entry)).data();
+        const bytes: unknown = saved?.['data'];
+        const data = bytes instanceof Bytes ? bytes.toUint8Array() : undefined;
+        return toPicture({ data: { ...saved, type: 'image/jpeg', data } });
+      }),
+    );
   }
 
   releaseStopped(id: string): Promise<boolean> {
@@ -306,8 +360,19 @@ function toDraft(entry: DocumentSnapshot): Draft {
 }
 
 const toText = (value: unknown) => (typeof value === 'string' ? value : '');
+/** Undefined when it is missing or something else. */
+const toKnownDate = (value: unknown): Date | undefined => {
+  const time = value as Partial<Timestamp> | null | undefined;
+  return typeof time?.toDate === 'function' ? time.toDate() : undefined;
+};
 /** A missing date is long ago, so that one damaged entry does not hide all campaigns. */
-const toDate = (value: unknown) => (value as Timestamp | undefined)?.toDate() ?? new Date(0);
+const toDate = (value: unknown) => toKnownDate(value) ?? new Date(0);
+
+const emailOf = ({ template, details, pictureCount }: FrozenEmail): FrozenEmail => ({
+  template,
+  details,
+  pictureCount,
+});
 
 function toCampaign(entry: DocumentSnapshot): Campaign {
   const saved = entry.data()!;
@@ -321,6 +386,7 @@ function toCampaign(entry: DocumentSnapshot): Campaign {
   const attemptId = toText(saved['attemptId']);
   if (status === 'preparing') return { ...shared, status, attemptId };
   const template = saved['template'] as Partial<Template> | undefined;
+  const finishedAt = toKnownDate(saved['finishedAt']);
   return {
     ...shared,
     status,
@@ -329,6 +395,8 @@ function toCampaign(entry: DocumentSnapshot): Campaign {
     subject: toText(template?.subject),
     confirmedBy: toText(saved['confirmedBy']),
     confirmedAt: toDate(saved['confirmedAt']),
+    ...(finishedAt && { finishedAt }),
+    ...(hasEmail(saved) && { email: emailOf(saved) }),
     ...(saved['problem'] === 'damaged-pictures' && { problem: 'damaged-pictures' as const }),
   };
 }

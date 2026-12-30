@@ -228,6 +228,11 @@ function play(start: number, isGentle: boolean) {
         if (reason === 'cannot-be-built') wrong.push(`${when}: ${id} says that ${code} failed`);
       }
       const state = status(id);
+      // EC-033
+      const date = store.data(`campaigns/${id}`)!['finishedAt'];
+      if (date instanceof Date !== (state === 'finished')) {
+        wrong.push(`${when}: ${id} is ${state} with the finish date ${String(date)}`);
+      }
       if (state === 'draft' || state === 'preparing') continue;
       const count = (wanted: string) => all.filter((one) => one['status'] === wanted).length;
       const [sent, failed] = [count('sent'), count('failed')];

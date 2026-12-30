@@ -61,6 +61,31 @@ export function browserTestsOf(id: string, tickets: readonly FileContent[]): str
   return `test:emulated -- --grep ${id}${optional}`;
 }
 
+/** Decides who gets an email. A mistake here cannot be taken back. */
+const SENDING_CODE = ['src/modules/sending/', 'src/modules/suppression/', 'src/worker/'];
+/** Any of these can change every result. */
+const TEST_SETUP =
+  /^(package(-lock)?\.json|vitest\.config\.ts|stryker\.config\.mjs|harness\/gates\.json)$/;
+
+export interface MutationRun {
+  files: string[];
+  /** Tests everything again, instead of reusing earlier results. */
+  force: boolean;
+}
+
+/**
+ * The mutation tests of one ticket. They reuse the earlier results of code and tests that did not
+ * change. When the ticket touches the sending code, all of that code is tested again. `changed` is
+ * undefined when nobody knows what changed.
+ */
+export function mutationRunsOf(files: string[], changed: string[] | undefined): MutationRun[] {
+  if (!changed || changed.some((path) => TEST_SETUP.test(path))) return [{ files, force: true }];
+  const isSending = (path: string) => SENDING_CODE.some((folder) => path.startsWith(folder));
+  const reusing = { files, force: false };
+  if (!changed.some(isSending)) return [reusing];
+  return [{ files: files.filter(isSending), force: true }, reusing];
+}
+
 export function summarize(
   mode: string,
   results: readonly CheckResult[],

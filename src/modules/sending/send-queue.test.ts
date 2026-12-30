@@ -292,6 +292,8 @@ describe('EC-027: sending a campaign', () => {
       name: 'Spring',
       status: 'finished',
       confirmedAt: world.clock.now(),
+      // EC-033
+      finishedAt: world.clock.now(),
       template: TEMPLATE,
       details: DETAILS,
       counts: { ...newCounts(3), sent: 3 },

@@ -1,6 +1,8 @@
 /** Campaigns with their status, also after they are confirmed. */
 import type { StopWatching, Watcher } from '../../shared/watcher.ts';
+import type { FrozenEmail } from '../sending/job-campaign.ts';
 import type { OutcomeReasons } from '../sending/outcome-reason.ts';
+import type { TemplatePicture } from '../templates/pictures.ts';
 import type { CampaignCounts } from './counts.ts';
 
 interface AnyCampaign {
@@ -27,6 +29,13 @@ export interface ConfirmedCampaign extends AnyCampaign {
   subject: string;
   confirmedBy: string;
   confirmedAt: Date;
+  /**
+   * When the last email got its result. Only a finished campaign has it, and one that finished before
+   * EC-033 does not.
+   */
+  finishedAt?: Date;
+  /** Everything that was confirmed, except the pictures. Missing when the entry is damaged. */
+  email?: FrozenEmail;
   /** Missing when there is none. */
   problem?: CampaignProblem;
 }
@@ -64,6 +73,18 @@ export interface RecipientResult {
 /** How many recipients are read at once. */
 export const RESULTS_PER_READ = 50;
 
+/** How many campaigns of the history are read at once. */
+export const HISTORY_PER_READ = 20;
+
+/** A part of the history. The campaign that was confirmed last comes first. */
+export interface HistoryPage {
+  campaigns: ConfirmedCampaign[];
+  /** How many more entries were read here, but are too damaged to show. */
+  unreadable: number;
+  /** Reads the campaigns before these. Missing when there are none. */
+  next?: () => Promise<HistoryPage>;
+}
+
 export interface StatusStore {
   getCampaign(id: string): Promise<Campaign | undefined>;
   /** Gives the same as getCampaign(), and each change. */
@@ -75,6 +96,13 @@ export interface StatusStore {
   listResults(id: string, status: ResultStatus, after?: string): Promise<RecipientResult[]>;
   /** Reads all campaigns, in any order. */
   listCampaigns(): Promise<Campaign[]>;
+  /** Reads the 20 campaigns that were confirmed last. Drafts are never in it. */
+  listHistory(): Promise<HistoryPage>;
+  /**
+   * Reads the campaign's own copies of its first `count` pictures, in their order. One that is
+   * missing or damaged is undefined.
+   */
+  getPictures(id: string, count: number): Promise<(TemplatePicture | undefined)[]>;
   /**
    * Makes a draft again of a campaign that was being prepared without progress for 5 minutes. The
    * database decides this with its own clock, and refuses it earlier. Returns false, and changes

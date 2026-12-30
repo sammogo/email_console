@@ -656,7 +656,7 @@ test('EC-023: refreshing shows a draft that another device changed or deleted', 
   await expect(facts(page).nth(0)).toHaveText('1 recipient');
   await remove(`campaigns/${ID}`);
   await button(page, 'Refresh review').click();
-  await expect(page.getByText('This campaign draft does not exist.')).toBeVisible();
+  await expect(page.getByText('This campaign does not exist.')).toBeVisible();
   await expectNoReview(page);
   await link(page, 'Back to Campaigns').click();
   await expectScreen(page, LIST, 'Campaigns');

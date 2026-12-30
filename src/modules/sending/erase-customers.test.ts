@@ -173,7 +173,32 @@ describe('EC-045 AC-3: somebody who is waiting', () => {
     const world = new World().add('one', status, { ana: 'waiting', bea: 'sent' });
     world.deleted('ana').run();
     const counts = { ...newCounts(2), sent: 1, skipped: 1 };
-    expect(world.campaign('one')).toMatchObject({ status: 'finished', counts });
+    // EC-033: erasing her was the last result, so the campaign finished now.
+    const finishedAt = world.clock.now();
+    expect(world.campaign('one')).toMatchObject({ status: 'finished', counts, finishedAt });
+    world.clock.advanceMinutes(10);
+    world.run();
+    expect(world.campaign('one')).toMatchObject({ finishedAt });
+  });
+
+  it('EC-033: saves no finish date in a cancelled campaign, or while somebody is waiting', () => {
+    const world = new World()
+      .add('one', 'cancelled', { ana: 'waiting', bea: 'sent' })
+      .add('two', 'running', { ana: 'waiting', bea: 'waiting' })
+      .add('three', 'running', { ana: 'waiting' });
+    const cancel = () =>
+      world.store.put('campaigns/three', { ...world.campaign('three'), status: 'cancelled' });
+    world.deleted('ana').run(once(isSaving('campaigns/three'), 'before', cancel));
+    world.run();
+    for (const [id, status] of [
+      ['one', 'cancelled'],
+      ['two', 'running'],
+      ['three', 'cancelled'],
+    ] as const) {
+      expect(world.person(id, 'ana')).toMatchObject({ isErased: true });
+      expect(world.campaign(id).status).toBe(status);
+      expect(world.campaign(id)).not.toHaveProperty('finishedAt');
+    }
   });
 
   it('counts several customers of one campaign', () => {

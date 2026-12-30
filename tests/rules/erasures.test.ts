@@ -250,7 +250,8 @@ describe('EC-045: the cloud job with the real database', () => {
     await put('testEmails/one', { customerId: ana.id, ...names, status: 'sent' });
     await new FirebaseCustomers(signedIn()).remove(ana);
 
-    eraseCustomers(connect(), later());
+    const clock = later();
+    eraseCustomers(connect(), clock);
     const nobody = { email: '', firstName: '', lastName: '', isErased: true };
     expect(await person('c10')).toEqual({
       ...nobody,
@@ -264,6 +265,8 @@ describe('EC-045: the cloud job with the real database', () => {
     expect(await stored('campaigns/paused')).toEqual({
       status: 'finished',
       counts: { ...newCounts(2), sent: 1, skipped: 1 },
+      // EC-033: she was the last one, so the campaign finished in this run.
+      finishedAt: Timestamp.fromDate(clock.now()),
     });
     expect(await person('draft')).toBeUndefined();
     expect(await stored('campaigns/draft')).toMatchObject({ status: 'draft' });

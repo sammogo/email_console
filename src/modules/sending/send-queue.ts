@@ -281,7 +281,7 @@ class QueueRun {
   #closeOld(campaign: JobCampaign): true {
     for (const recipient of this.#find(`${campaign.path}/recipients`, 'sending', BATCH)) {
       if (this.#isOld(recipient)) {
-        saveOutcome(this.#services.database, campaign, recipient, STOPPED);
+        saveOutcome(this.#services, campaign, recipient, STOPPED);
       }
     }
     return true;
@@ -297,7 +297,7 @@ class QueueRun {
       if (!this.#isOld(recipient)) return;
       const [campaign] = database.read([campaignOf(started.path)]);
       if (!campaign) throw new JobError('damaged-campaign');
-      saveOutcome(database, readCounted(campaign), recipient, STOPPED);
+      saveOutcome(this.#services, readCounted(campaign), recipient, STOPPED);
     }
     this.#limit.forget(started);
   }
@@ -346,7 +346,7 @@ class QueueRun {
      * campaign is really running. Otherwise she stays as she is, and sendWaiting() ends here.
      */
     const decide = (outcome: Outcome): true => {
-      saveOutcome(database, campaign, recipient, outcome, ['running']);
+      saveOutcome(this.#services, campaign, recipient, outcome, ['running']);
       return true;
     };
     // An erased address cannot be built either, but only a campaign that is not running has one.
@@ -393,7 +393,7 @@ class QueueRun {
       return !isStopped;
     };
     return this.#handOver({ email: built.email, attempts, sendingAt, mayLeave }, (outcome) => {
-      saveOutcome(database, campaign, sending, outcome);
+      saveOutcome(this.#services, campaign, sending, outcome);
       this.#limit.forget(recipient);
     });
   }

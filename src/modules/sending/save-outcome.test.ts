@@ -10,7 +10,8 @@ const ONE = 'campaigns/one';
 const ANA = 'campaigns/one/recipients/ana';
 
 const setUp = (total = 3) => {
-  const store = new FakeJobDatabase(new FakeClock());
+  const clock = new FakeClock();
+  const store = new FakeJobDatabase(clock);
   store.put(ONE, { name: 'Spring', status: 'running', counts: newCounts(total) });
   store.put(ANA, { status: 'sending', attempts: 1 });
   const [one, ana] = store.read([ONE, ANA]);
@@ -29,9 +30,9 @@ const setUp = (total = 3) => {
       if (moment === 'before') saves += 1;
       watch(saves, moment);
     };
-    return saveOutcome(store.connect(steps), campaign, ana!, outcome);
+    return saveOutcome({ database: store.connect(steps), clock }, campaign, ana!, outcome);
   };
-  return { store, campaign, save, saves: () => saves };
+  return { store, clock, campaign, save, saves: () => saves };
 };
 const counted = (change: object, total = 3) => ({ ...newCounts(total), ...change });
 /** Another run saves one of its own results. */
@@ -72,6 +73,39 @@ describe('EC-027: saving a result', () => {
     expect(store.data(ONE)).toMatchObject({ status: 'finished', counts: counted({ sent: 1 }, 1) });
   });
 
+  it('EC-033 AC-1: saves when it finished in that same step, and never again', () => {
+    const { store, clock, campaign, save } = setUp(1);
+    clock.advanceMinutes(5);
+    const finishedAt = clock.now();
+    save({ status: 'sent' }, (number, moment) => {
+      // The answer is lost, and the next try comes later.
+      if (number === 1 && moment === 'after') {
+        clock.advanceMinutes(1);
+        throw new JobError('maybe-saved');
+      }
+    });
+    const finished = {
+      ...{ name: 'Spring', status: 'finished', finishedAt },
+      counts: counted({ sent: 1 }, 1),
+    };
+    expect(store.data(ONE)).toEqual(finished);
+    // Another copy of the job can still hold her record as it was before.
+    const [ana] = store.read([ANA]);
+    const late = { ...ana!, updateTime: 'before' };
+    saveOutcome({ database: store, clock }, campaign, late, { status: 'sent' });
+    expect(store.data(ONE)).toEqual(finished);
+  });
+
+  it('EC-033 AC-1: saves the time of the try that succeeded', () => {
+    const { store, clock, save } = setUp(1);
+    save({ status: 'sent' }, (number, moment) => {
+      if (number > 1 || moment === 'after') return;
+      clock.advanceMinutes(1);
+      throw new JobError('no-answer');
+    });
+    expect(store.data(ONE)!['finishedAt']).toEqual(new Date('2026-01-05T09:01:00.000Z'));
+  });
+
   it.each([
     // The last email left while she pressed "Pause".
     ['paused', 1, 'finished'],
@@ -79,13 +113,15 @@ describe('EC-027: saving a result', () => {
     ['cancelled', 1, 'cancelled'],
     ['cancelled', 2, 'cancelled'],
   ])('EC-032: a campaign that is %s meanwhile, with %i left, is then %s', (status, total, then) => {
-    const { store, campaign, save, saves } = setUp(total);
+    const { store, clock, campaign, save, saves } = setUp(total);
     save({ status: 'sent' }, (number, moment) => {
       if (number === 1 && moment === 'before') store.put(ONE, { ...store.data(ONE), status });
     });
     expect(saves()).toBe(2);
     expect(store.data(ONE)).toEqual({
       ...{ name: 'Spring', status: then },
+      // EC-033: only a finished campaign has a finish date.
+      ...(then === 'finished' && { finishedAt: clock.now() }),
       counts: counted({ sent: 1 }, total),
     });
     // The run then knows that it must stop.
@@ -191,27 +227,28 @@ describe('EC-027: saving a result', () => {
   ])(
     'EC-045 AC-5: for a running campaign only, when it is %s by now, saves: %s',
     (status, isSaved) => {
-      const { store, campaign } = setUp();
+      const { store, clock, campaign } = setUp();
+      const services = { database: store, clock };
       const [ana] = store.read([ANA]);
       // The run has not noticed it, so the first try is refused.
       store.put(ONE, { ...store.data(ONE), status });
       const failed = { status: 'failed', reason: 'cannot-be-built' } as const;
-      expect(saveOutcome(store, campaign, ana!, failed, ['running'])).toBe(isSaved);
+      expect(saveOutcome(services, campaign, ana!, failed, ['running'])).toBe(isSaved);
       expect(store.data(ANA)!.status).toBe(isSaved ? 'failed' : 'sending');
       expect(store.data(ONE)).toMatchObject({ status, counts: counted({ failed: +isSaved }) });
       expect(campaign.status).toBe(status);
       // Now it knows the status, and does not even try.
       const writes = store.writes;
       const [again] = store.read([ANA]);
-      if (!isSaved) saveOutcome(store, campaign, again!, failed, ['running']);
+      if (!isSaved) saveOutcome(services, campaign, again!, failed, ['running']);
       expect(store.writes).toBe(writes);
     },
   );
 
   it('saves nothing for a recipient who does not exist', () => {
-    const { store, campaign } = setUp();
+    const { store, clock, campaign } = setUp();
     const gone = { path: 'campaigns/one/recipients/bea', updateTime: 'before' };
-    saveOutcome(store, campaign, gone, { status: 'sent' });
+    saveOutcome({ database: store, clock }, campaign, gone, { status: 'sent' });
     expect(store.writes).toBe(0);
   });
 
@@ -219,13 +256,13 @@ describe('EC-027: saving a result', () => {
     ['is gone', 'campaigns/two', undefined],
     ['has damaged counts', ONE, { counts: { total: 3 } }],
   ])('fails when the campaign %s', (_name, path, data) => {
-    const { store } = setUp();
+    const { store, clock } = setUp();
     if (data) store.put(ONE, data);
     const campaign = { path, updateTime: 'before', status: 'running', counts: newCounts(3) };
     const [ana] = store.read([ANA]);
-    expect(() => saveOutcome(store, campaign, ana!, { status: 'sent' })).toThrow(
-      expect.objectContaining({ problem: 'damaged-campaign' }),
-    );
+    expect(() =>
+      saveOutcome({ database: store, clock }, campaign, ana!, { status: 'sent' }),
+    ).toThrow(expect.objectContaining({ problem: 'damaged-campaign' }));
     expect(store.data(ANA)!.status).toBe('sending');
   });
 });

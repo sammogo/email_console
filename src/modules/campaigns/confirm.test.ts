@@ -164,6 +164,7 @@ describe('EC-024 AC-1: confirming', () => {
   it('is no longer a draft', async () => {
     const services = await three();
     await confirm(services, await reviewOf(services));
+    const { template, details } = services.campaigns.frozen('one')!;
     expect(await loadCampaign(services.campaigns, 'one')).toEqual({
       id: 'one',
       name: 'May sale',
@@ -174,6 +175,8 @@ describe('EC-024 AC-1: confirming', () => {
       subject: 'Hello {{firstName}}',
       confirmedBy: 'owner@example.com',
       confirmedAt: services.clock.now(),
+      // EC-033
+      email: { template, details, pictureCount: 1 },
     });
     expect(await services.campaigns.listDrafts()).toEqual([]);
     expect(await services.campaigns.replaceDraft('one', EMPTY_DRAFT)).toBe(false);

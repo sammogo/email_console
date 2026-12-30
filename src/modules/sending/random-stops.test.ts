@@ -73,6 +73,19 @@ function play(start: number) {
     return status(id) === 'cancelled' || (status(id) === 'finished') === !isOpen;
   };
 
+  /** EC-033: the first finish date that was saved for each campaign. */
+  const finishDates = new Map<string, Date>();
+  const checkFinishDate = (id: string) => {
+    const date = store.data(`campaigns/${id}`)!['finishedAt'];
+    if (date instanceof Date !== (status(id) === 'finished')) {
+      wrong.push(`${id} is ${status(id)} with the finish date ${String(date)}`);
+    }
+    if (!(date instanceof Date)) return;
+    const first = finishDates.get(id) ?? date;
+    finishDates.set(id, first);
+    if (first.getTime() !== date.getTime()) wrong.push(`${id} has another finish date`);
+  };
+
   /** The owner presses a button, which only does what the rules allow. */
   const press = () => {
     const id = CAMPAIGNS[Math.floor(random() * 2)]!;
@@ -125,7 +138,14 @@ function play(start: number) {
         if (isActive) wrong.push(`${first.path} was closed while a run was sending to her`);
       }
       if (kind === 'save') {
-        for (const id of CAMPAIGNS) if (!isConsistent(id)) wrong.push(`${id} is not consistent`);
+        for (const id of CAMPAIGNS) {
+          if (!isConsistent(id)) wrong.push(`${id} is not consistent`);
+          checkFinishDate(id);
+        }
+        for (const { data } of moment === 'before' ? changes : []) {
+          const date = data['finishedAt'];
+          if (date instanceof Date && date.getTime() !== now()) wrong.push('an old finish date');
+        }
       }
       interrupt();
       if (!isCalm && random() < 0.01) {

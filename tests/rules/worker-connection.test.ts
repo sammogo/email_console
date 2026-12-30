@@ -335,10 +335,13 @@ describe('EC-027: the built job with a campaign that the panel confirmed', () =>
       name: 'Shop',
       body: 'Hi ana,\n\nsee https://example.com/élan.\n\nShop\n1 Main Street\n555-0100\nUnsubscribe: https://shop.example.com/unsubscribe#codeana',
     });
-    expect(await shown()).toMatchObject({
+    const finished = await shown();
+    expect(finished).toMatchObject({
       status: 'finished',
       counts: { total: 3, sent: 3, failed: 0, uncertain: 0, skipped: 0 },
     });
+    // EC-033: the job saves when it finished, and the panel can read that.
+    expect(Math.abs(Date.now() - finished!.finishedAt!.getTime())).toBeLessThan(60_000);
     expect(await stored('campaigns/one/recipients/ana')).toMatchObject({
       status: 'sent',
       attempts: 1,
@@ -346,6 +349,7 @@ describe('EC-027: the built job with a campaign that the panel confirmed', () =>
     });
     expect(runQueue()).toEqual({ sent: 0 });
     expect(apps.emails).toHaveLength(3);
+    expect(await shown()).toEqual(finished);
   }, 60_000);
 
   it('AC-3: sends no second email after a crash right after Gmail accepted it', async () => {

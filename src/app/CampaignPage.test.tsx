@@ -888,7 +888,7 @@ describe('EC-021: deleted parts', () => {
 
   it('says that a draft does not exist', async () => {
     render(<EditCampaignPage services={fakeServices()} account={OWNER} id="one" />);
-    expect(await screen.findByText('This campaign draft does not exist.')).toBeTruthy();
+    expect(await screen.findByText('This campaign does not exist.')).toBeTruthy();
     const link = screen.getByRole('link', { name: 'Back to Campaigns' });
     expect(link.getAttribute('href')).toBe('#/campaigns');
   });
@@ -940,7 +940,7 @@ describe('EC-024: when the status changes while a stopped campaign is opened', (
     }
     render(<EditCampaignPage services={services} account={OWNER} id="one" />);
   };
-  const missing = () => screen.queryByText('This campaign draft does not exist.');
+  const missing = () => screen.queryByText('This campaign does not exist.');
 
   it('shows that another device is preparing it', async () => {
     await openWhile(start);
