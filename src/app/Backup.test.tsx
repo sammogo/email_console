@@ -163,6 +163,24 @@ it('EC-034 AC-5: explains when it does not fit at all, and offers no file', asyn
   expect(screen.queryByRole('status')).toBeNull();
 });
 
+it.each([
+  ['no advice when the file does not name her', '', false],
+  ['the advice about this file when it names her', 'Ana', true],
+])('EC-034: she is erased after the screen opened: %s', async (_name, firstName, isNamed) => {
+  const services = fakeServices();
+  services.customers.erasures.set('ab', { customerId: 'ana', done: false });
+  open(services);
+  await screen.findByText(BEFORE);
+  const { records } = services.backups;
+  records.set('erasures/ab', { customerId: 'ana', done: true });
+  records.set('campaigns/a', { status: 'finished' });
+  records.set('campaigns/a/recipients/ana', { linkCode: 'ab', firstName });
+  await press();
+  await screen.findByText(READY);
+  expect(screen.queryByText(BEFORE)).toBeNull();
+  expect(screen.queryAllByText(AFTER)).toHaveLength(isNamed ? 1 : 0);
+});
+
 it('EC-034: advises to wait while a deleted customer is still being erased', async () => {
   const services = fakeServices();
   services.customers.erasures.set('ab', { customerId: 'ana', done: false });

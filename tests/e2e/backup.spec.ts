@@ -249,23 +249,81 @@ test('EC-034: AC-4 a connection lost halfway gives no file, and trying again wor
   expectOnlyConnectionCheck(outsideRequests);
 });
 
+/** What the panel saves when Ana is deleted, and then the cloud job. */
+const request = { customerId: ANA.id, requestedAt: DATE };
+const deleteAna = async () => {
+  const response = await fetch(`${DOCUMENTS}/customers/${ANA.id}`, {
+    method: 'DELETE',
+    headers: { Authorization: 'Bearer owner' },
+  });
+  expect(response.status).toBe(200);
+  await put(`erasures/${ANA.linkCode}`, { ...request, done: false });
+};
+const finishErasing = async () => {
+  const nobody = { email: '', firstName: '', lastName: '', isErased: true };
+  await put(`campaigns/${CAMPAIGN}/recipients/${ANA.id}`, { ...recipient, ...nobody });
+  await put(`erasures/${ANA.linkCode}`, { ...request, done: true });
+};
+const before = (page: Page) => section(page).getByText(/Wait 10 minutes before you download it\./);
+const after = (page: Page) =>
+  section(page).getByText(/This file can still contain .+ Wait 10 minutes/);
+
 test('EC-034: advises to wait 10 minutes while a deleted customer is still being erased', async ({
   page,
 }) => {
   await fill();
-  const request = { customerId: ANA.id, requestedAt: DATE };
-  await put(`erasures/${ANA.linkCode}`, { ...request, done: false });
+  await deleteAna();
+  const downloads = watchDownloads(page);
   await signIn(page);
-  const before = section(page).getByText(/Wait 10 minutes before you download it\./);
-  const after = section(page).getByText(/This file can still contain .+ Wait 10 minutes/);
-  await expect(before).toBeVisible();
+  await expect(before(page)).toBeVisible();
   await button(page).click();
-  await expect(after).toBeVisible();
-  await expect(before).toHaveCount(0);
+  await expect(after(page)).toBeVisible();
+  await expect(before(page)).toHaveCount(0);
 
-  await put(`erasures/${ANA.linkCode}`, { ...request, done: true });
+  await finishErasing();
   await button(page).click();
-  await expect(after).toHaveCount(0);
+  await expect.poll(() => downloads.length).toBe(2);
   await expect(again(page)).toBeVisible();
   await expect(section(page).getByText(/Wait 10 minutes/)).toHaveCount(0);
+  expect(await textOf(downloads[0]!)).toContain('ana@example.com');
+  expect(await textOf(downloads[1]!)).not.toContain('ana@example.com');
+});
+
+test('EC-034: warns when a deleted customer is erased completely while the file is made', async ({
+  page,
+}) => {
+  await fill();
+  const downloads = watchDownloads(page);
+  await signIn(page);
+  // The requests to erase are read last, when her name is in the file already.
+  let isMaking = false;
+  let isErased = false;
+  await page.route(`${DATABASE}/**`, async (route) => {
+    const body = decodeURIComponent(route.request().postData() ?? '');
+    // They are also counted, before anything is read.
+    const isCount = route.request().url().includes(':runAggregationQuery');
+    const isLastRead = !isCount && body.includes('"erasures"');
+    if (isMaking && !isErased && isLastRead) {
+      isErased = true;
+      await deleteAna();
+      await finishErasing();
+    }
+    return route.continue();
+  });
+  await expect(before(page)).toHaveCount(0);
+  isMaking = true;
+  await button(page).click();
+  await expect(after(page)).toBeVisible();
+  expect(isErased).toBe(true);
+  await expect.poll(() => downloads.length).toBe(1);
+  const first = JSON.parse(await textOf(downloads[0]!)) as BackupFile;
+  expect(first.records.customers.map(({ data }) => data['email'])).toContain('ana@example.com');
+  expect(first.records.erasures.map(({ data }) => data['done'])).toEqual([true]);
+
+  // The next file does not name her, so nothing is left to say.
+  await button(page).click();
+  await expect.poll(() => downloads.length).toBe(2);
+  await expect(again(page)).toBeVisible();
+  await expect(section(page).getByText(/Wait 10 minutes/)).toHaveCount(0);
+  expect(await textOf(downloads[1]!)).not.toContain('ana@example.com');
 });
