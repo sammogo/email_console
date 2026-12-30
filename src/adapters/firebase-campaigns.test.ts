@@ -437,12 +437,16 @@ it('EC-031 AC-3, AC-7: reads at most 50 recipients with one result, without an i
   vi.mocked(getDocsFromServer).mockResolvedValue({
     docs: [
       { id: 'ana', data: () => ({ ...saved, reason: 'bounced', linkCode: 'secret' }) },
-      { id: 'bea', data: () => ({ email: 1, reason: 2 }) },
+      { id: 'bea', data: () => ({ email: 1, reason: 2, isErased: 'yes' }) },
+      // EC-045: a deleted customer.
+      { id: 'cleo', data: () => ({ email: '', reason: 'bounced', isErased: true }) },
     ],
   } as never);
+  const nothing = { email: '', firstName: '', lastName: '' };
   expect(await store.listResults('one', 'skipped')).toEqual([
     { id: 'ana', ...saved, reason: 'bounced' },
-    { id: 'bea', email: '', firstName: '', lastName: '', reason: undefined },
+    { id: 'bea', ...nothing, reason: undefined },
+    { id: 'cleo', ...nothing, reason: 'bounced', isErased: true },
   ]);
   const first = 'campaigns/one/recipients where status == skipped where sorted by ID';
   expect(getDocsFromServer).toHaveBeenLastCalledWith(`${first} where at most 50`);

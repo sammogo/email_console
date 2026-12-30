@@ -58,12 +58,16 @@ test('EC-026: AC-7 the built job ends without an error and sends nothing when th
 
   expect(loadWorker(buildJob(), servicesOf(apps)).runQueue()).toEqual({ sent: 0 });
 
-  // The local Firestore really answered, and it found no request to unsubscribe, no campaign and no
-  // test email.
+  // The local Firestore really answered, and it found no request to unsubscribe or to erase somebody,
+  // no campaign and no test email.
   const documents = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents`;
   const nothing = { url: `${documents}:runQuery`, code: 200, found: [] };
   expect(answers).toEqual([
     { ...nothing, collection: 'unsubscribes' },
+    // EC-032: whose email was started.
+    { ...nothing, url: `${documents}:batchGet`, collection: undefined },
+    // EC-045
+    { ...nothing, collection: 'erasures' },
     { ...nothing, collection: 'campaigns' },
     // EC-030
     { ...nothing, collection: 'testEmails' },

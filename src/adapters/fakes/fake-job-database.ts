@@ -79,14 +79,17 @@ export class FakeJobDatabase implements JobDatabase {
     };
   }
 
-  find({ collection, field, limit, ...condition }: RecordQuery): StoredRecord[] {
-    const fits = (value: unknown) =>
-      'from' in condition
-        ? value instanceof Date && value >= condition.from
-        : value === condition.is;
-    const found = this.#in(collection)
-      .filter(({ data }) => fits(data[field]))
-      .slice(0, limit);
+  find(query: RecordQuery): StoredRecord[] {
+    const fits = ({ path, data }: StoredRecord) => {
+      if ('from' in query) {
+        const value = data[query.field];
+        return value instanceof Date && value >= query.from;
+      }
+      return (
+        path > (query.after ?? '') && (query.field === undefined || data[query.field] === query.is)
+      );
+    };
+    const found = this.#in(query.collection).filter(fits).slice(0, query.limit);
     this.reads += Math.max(1, found.length);
     return structuredClone(found);
   }

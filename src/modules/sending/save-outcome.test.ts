@@ -30,7 +30,7 @@ const setUp = (total = 3) => {
       if (moment === 'before') saves += 1;
       watch(saves, moment);
     };
-    saveOutcome({ database: store.connect(steps), clock }, campaign, ana!, outcome);
+    return saveOutcome({ database: store.connect(steps), clock }, campaign, ana!, outcome);
   };
   return { store, clock, campaign, save, saves: () => saves };
 };
@@ -210,6 +210,40 @@ describe('EC-027: saving a result', () => {
     // It goes on with the current counts.
     expect(campaign.counts).toEqual(counted({ uncertain: 1 }));
   });
+
+  it('EC-045: says true only when this call certainly saved it', () => {
+    expect(setUp().save({ status: 'sent' })).toBe(true);
+    const lost = setUp();
+    const isSaved = lost.save({ status: 'sent' }, (number, moment) => {
+      if (number === 1 && moment === 'after') throw new JobError('maybe-saved');
+    });
+    expect(isSaved).toBe(false);
+  });
+
+  it.each([
+    ['running', true],
+    ['paused', false],
+    ['cancelled', false],
+  ])(
+    'EC-045 AC-5: for a running campaign only, when it is %s by now, saves: %s',
+    (status, isSaved) => {
+      const { store, clock, campaign } = setUp();
+      const services = { database: store, clock };
+      const [ana] = store.read([ANA]);
+      // The run has not noticed it, so the first try is refused.
+      store.put(ONE, { ...store.data(ONE), status });
+      const failed = { status: 'failed', reason: 'cannot-be-built' } as const;
+      expect(saveOutcome(services, campaign, ana!, failed, ['running'])).toBe(isSaved);
+      expect(store.data(ANA)!.status).toBe(isSaved ? 'failed' : 'sending');
+      expect(store.data(ONE)).toMatchObject({ status, counts: counted({ failed: +isSaved }) });
+      expect(campaign.status).toBe(status);
+      // Now it knows the status, and does not even try.
+      const writes = store.writes;
+      const [again] = store.read([ANA]);
+      if (!isSaved) saveOutcome(services, campaign, again!, failed, ['running']);
+      expect(store.writes).toBe(writes);
+    },
+  );
 
   it('saves nothing for a recipient who does not exist', () => {
     const { store, clock, campaign } = setUp();

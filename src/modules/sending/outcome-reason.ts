@@ -8,7 +8,9 @@ export interface OutcomeReasons {
     | 'unsubscribed'
     | 'bounced'
     /** She was deleted or has another address, even if somebody else has the old one by now. */
-    | 'customer-gone';
+    | 'customer-gone'
+    /** The owner deleted her, and her name and address were erased here too. */
+    | 'customer-deleted';
   failed:
     | 'cannot-be-built'
     | 'refused-by-gmail'

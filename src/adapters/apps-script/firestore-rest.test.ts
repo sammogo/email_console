@@ -125,6 +125,35 @@ describe('find', () => {
     });
   });
 
+  const byPath = [{ field: { fieldPath: '__name__' }, direction: 'ASCENDING' }];
+
+  it('EC-045: asks for all records, page by page', () => {
+    const { apps, database, lastBody } = setUp();
+    apps.answer([{ document: ana }]);
+    expect(database.find({ collection: 'campaigns/one/recipients', limit: 2, after: '' })).toEqual([
+      ANA,
+    ]);
+    const from = [{ collectionId: 'recipients' }];
+    expect(lastBody()).toEqual({ structuredQuery: { from, orderBy: byPath, limit: 2 } });
+    apps.answer([]);
+    database.find({ collection: 'campaigns/one/recipients', limit: 2, after: ANA.path });
+    const startAt = { values: [{ referenceValue: ana.name }], before: false };
+    expect(lastBody()).toEqual({ structuredQuery: { from, orderBy: byPath, startAt, limit: 2 } });
+  });
+
+  it('EC-045: asks for the next records with one value', () => {
+    const { apps, database, lastBody } = setUp();
+    apps.answer([]);
+    database.find({ ...waiting, after: ANA.path });
+    expect(lastBody()).toMatchObject({
+      structuredQuery: {
+        where: { fieldFilter: { op: 'EQUAL', value: { stringValue: 'waiting' } } },
+        orderBy: byPath,
+        startAt: { values: [{ referenceValue: ana.name }], before: false },
+      },
+    });
+  });
+
   it('EC-026: finds nothing', () => {
     const { apps, database } = setUp();
     apps.answer([{ readTime: TIME }]);

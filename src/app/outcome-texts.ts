@@ -8,6 +8,7 @@ const REASONS: { [Status in ResultStatus]: Record<OutcomeReasons[Status], string
     bounced: 'The address is marked as bounced, so emails do not reach it.',
     'customer-gone':
       'Deleted from your customers, or got another address, after you confirmed the campaign.',
+    'customer-deleted': 'Customer deleted before this email was sent.',
   },
   failed: {
     'cannot-be-built':

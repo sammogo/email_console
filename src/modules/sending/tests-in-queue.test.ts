@@ -703,7 +703,7 @@ describe('EC-030: damaged tests', () => {
       const { reads } = world.store;
       world.run();
       // EC-032: one more for Ana, who is remembered until the next email.
-      expect(world.store.reads - reads).toBe(5 + 1);
+      expect(world.store.reads - reads).toBe(6 + 1);
     },
   );
 
@@ -714,6 +714,7 @@ describe('EC-030: damaged tests', () => {
     expect(world.sentTo()).toEqual(['owner', 'ana']);
     expect(world.store.data(TEST)).toEqual({
       ...{ status: 'uncertain', reason: 'run-stopped', needsJob: false },
+      ...{ customerId: '', firstName: '', lastName: '' },
     });
     expect(world.pictures()).toBe(0);
   });
@@ -834,11 +835,11 @@ describe('EC-030: deleting the pictures', () => {
   });
 });
 
-it('EC-029 AC-7: an empty queue costs 5 reads, also with old tests', () => {
+it('EC-029 AC-7: an empty queue costs 6 reads, also with old tests', () => {
   const world = new World().addTest();
   world.run();
   const { reads } = world.store;
   world.clock.advanceMinutes(DAY / MINUTE);
   world.run();
-  expect(world.store.reads - reads).toBe(5);
+  expect(world.store.reads - reads).toBe(6);
 });

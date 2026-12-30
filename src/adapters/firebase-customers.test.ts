@@ -23,6 +23,7 @@ vi.mock('firebase/firestore', async (original) => ({
   endAt: (text: string) => `to ${text}`,
   orderBy: (field: string, direction = 'asc') => `order ${field} ${direction}`,
   query: (...parts: unknown[]) => parts,
+  serverTimestamp: () => 'time of the server',
   startAt: (text: string) => `from ${text}`,
   startAfter: (...values: unknown[]) => ['after', ...values],
   where: (...parts: unknown[]) => parts.join(' '),
@@ -338,11 +339,33 @@ describe('changing', () => {
     });
   });
 
-  it('EC-007 AC-7: deletes only the customer', async () => {
+  it('EC-045 AC-1: deletes her and asks to erase her in one step, without name or address', async () => {
+    const request = { customerId: 'ana-id', requestedAt: 'time of the server', done: false };
     expect(await writes(stored, () => store.remove(ana))).toEqual({
+      result: true,
+      calls: [
+        ['delete', 'customers/ana-id'],
+        ['set', 'erasures/code', request],
+      ],
+    });
+  });
+
+  it('EC-045: still deletes her when an old request exists, which nobody may change', async () => {
+    const documents = { ...stored, 'erasures/code': { done: true } };
+    expect(await writes(documents, () => store.remove(ana))).toEqual({
       result: true,
       calls: [['delete', 'customers/ana-id']],
     });
+  });
+
+  it.each([true, false])('EC-045: asks with one read whether a request is open: %s', async (is) => {
+    vi.mocked(getDocsFromServer).mockResolvedValue({ empty: !is } as never);
+    expect(await store.hasOpenErasures()).toBe(is);
+    expect(getDocsFromServer).toHaveBeenCalledExactlyOnceWith([
+      'erasures',
+      'done == false',
+      'limit 1',
+    ]);
   });
 
   it('EC-007: changes her do-not-send entry while she has this address', async () => {

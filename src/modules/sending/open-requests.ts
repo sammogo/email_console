@@ -3,9 +3,9 @@
  * `unsubscribes/{her code}` is not enough, because she can use the link of an older email.
  */
 import type { Clock } from '../../shared/clock.ts';
-import type { JobDatabase, RecordQuery, StoredRecord } from './job-database.ts';
-import { JobError } from './job-problem.ts';
+import type { JobDatabase, RecordQuery } from './job-database.ts';
 import { addressesOf, withRecords } from './link-addresses.ts';
+import { readEach } from './read-each.ts';
 
 /** More at once only happens when hardly any request can be applied, or in a very slow run. */
 export const MAX_OPEN = 100;
@@ -48,7 +48,7 @@ export class OpenRequests {
     );
     const codes = added.map(({ path }) => path.split('/')[1]!);
     const ids = withRecords(
-      (paths) => this.#read(paths),
+      (paths) => readEach(this.#database, paths),
       // When a link is damaged, nobody can know whom else it concerns. Stopping all emails would
       // last until somebody repairs it, so only those who are known get none.
       (get) => codes.flatMap((code) => [...addressesOf(code, get).ids]),
@@ -62,16 +62,5 @@ export class OpenRequests {
   /** Whether one of the requests is for this address. */
   concerns(customerId: string): boolean {
     return this.#concerned.has(customerId);
-  }
-
-  /** A damaged record comes without data, so that it cannot hide the others. */
-  #read(paths: string[]): (StoredRecord | undefined)[] {
-    try {
-      return this.#database.read(paths);
-    } catch (error) {
-      if (!(error instanceof JobError && error.problem === 'damaged-record')) throw error;
-      if (paths.length === 1) return [{ path: paths[0]!, updateTime: '', data: {} }];
-      return paths.flatMap((path) => this.#read([path]));
-    }
   }
 }

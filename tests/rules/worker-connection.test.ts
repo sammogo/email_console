@@ -311,13 +311,13 @@ describe('EC-027: the built job with a campaign that the panel confirmed', () =>
   const statusOf = async (name: string) =>
     (await stored(`campaigns/one/recipients/${name}`))!['status'] as unknown;
 
-  it('makes three searches when the queue is empty, and reports its account', () => {
+  it('makes four searches when the queue is empty, and reports its account', () => {
     const { apps, answers, runQueue } = copy();
     expect(runQueue()).toEqual({ sent: 0 });
     const good = { code: 200, status: undefined };
-    // The unsubscribe requests, who was started, the campaigns and the test emails, and the report in
-    // two steps.
-    expect(answers).toEqual([good, good, good, good, good, good]);
+    // The unsubscribe requests, who was started, the deleted customers, the campaigns and the test
+    // emails, and the report in two steps.
+    expect(answers).toEqual([good, good, good, good, good, good, good]);
     expect(apps.emails).toEqual([]);
     expect(apps.isLocked).toBe(false);
   }, 60_000);
@@ -582,10 +582,10 @@ describe('EC-027: the built job with a campaign that the panel confirmed', () =>
     first.answers.length = 0;
     first.advanceMinutes(24 * 60 - 1);
     expect(first.runQueue()).toEqual({ sent: 0 });
-    // The requests, who was started and these two recipients, the running campaigns, who is "sending",
-    // the test emails, the limit together with its state and the chosen account, and the report in two
-    // steps.
-    expect(first.answers).toEqual(Array(10).fill({ code: 200, status: undefined }));
+    // The requests, who was started and these two recipients, the deleted customers, the running
+    // campaigns, who is "sending", the test emails, the limit together with its state and the chosen
+    // account, and the report in two steps.
+    expect(first.answers).toEqual(Array(11).fill({ code: 200, status: undefined }));
     expect(await stored('worker/state')).toEqual(state);
     // Including the 6 minutes that the last email of a run counts longer.
     first.advanceMinutes(8);

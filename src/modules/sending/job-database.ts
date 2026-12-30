@@ -16,12 +16,18 @@ export interface StoredRecord {
 export type RecordQuery = {
   /** Such as "campaigns" or "campaigns/{id}/recipients". */
   collection: string;
-  field: string;
   limit: number;
 } & (
-  | { is: string | boolean }
+  | {
+      field: string;
+      is: string | boolean;
+      /** Sorts by path, and finds only what comes after this one. Empty for the first page. */
+      after?: string;
+    }
   /** Finds this time and everything later. */
-  | { from: Date }
+  | { field: string; from: Date }
+  /** Finds every record, page by page. */
+  | { field?: undefined; after: string }
 );
 
 export interface RecordChange {
@@ -44,8 +50,9 @@ export type SaveResult =
  */
 export interface JobDatabase {
   /**
-   * In no special order, because sorting would need an index. A record with a value of an unknown
-   * kind comes without any data, so that it cannot hide the others.
+   * In no special order without `after`, because any other sorting than by path would need an index.
+   * A record with a value of an unknown kind comes without any data, so that it cannot hide the
+   * others.
    */
   find(query: RecordQuery): StoredRecord[];
   /**

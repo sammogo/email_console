@@ -61,10 +61,13 @@ export interface CustomerStore extends CurrentCustomers {
    */
   edit(before: Customer, after: EditedCustomer): Promise<EditStatus>;
   /**
-   * Deletes only the customer. Her link and do-not-send entry stay, for links in old emails.
-   * Returns false, and deletes nothing, when she no longer has this ID.
+   * Deletes the customer, and asks the cloud job in the same step to erase her from the campaigns.
+   * The request holds no name or address. Her link and do-not-send entry stay, for links in old
+   * emails. Returns false, and changes nothing, when she no longer has this ID.
    */
   remove(customer: CustomerKey): Promise<boolean>;
+  /** Whether the cloud job still has to erase somebody who was deleted. */
+  hasOpenErasures(): Promise<boolean>;
   /** Finds a customer whose address may have changed. */
   withLinkCode(linkCode: string): Promise<Customer | undefined>;
   /** Counts the customers in a group without reading them. */
