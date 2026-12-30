@@ -1132,7 +1132,7 @@
     ]
   },
   "EC-035": {
-    "status": "approved",
+    "status": "in_progress",
     "failures": 0,
     "ticketHash": "1381edd97e157b6382c9844b742d033060a1815a8aa0e33c025e79c00a0a76d8",
     "history": [
@@ -1140,6 +1140,11 @@
         "at": "2026-12-28T17:35:52.018Z",
         "status": "approved",
         "note": "Approved by the project owner."
+      },
+      {
+        "at": "2026-12-30T05:05:40.039Z",
+        "status": "in_progress",
+        "note": "Work started."
       }
     ]
   },
