@@ -359,13 +359,13 @@ describe('EC-010: the rules for moved addresses and links', () => {
       .authenticatedContext('someone', { email, email_verified: verified })
       .firestore() as unknown as Firestore;
 
-  it('an approved user can read and save one entry, but not list or delete', async () => {
+  it('EC-034: an approved user can read, list and save entries, but not delete', async () => {
     const entry = doc(as(OWNER), 'movedAddresses', ID);
     await assertSucceeds(getDoc(entry));
     await assertSucceeds(setDoc(entry, { linkCode: CODE }));
     await assertSucceeds(setDoc(entry, { linkCode: 'ef'.repeat(16) }));
     await assertSucceeds(getDoc(entry));
-    await assertFails(getDocs(collection(as(OWNER), 'movedAddresses')));
+    await assertSucceeds(getDocs(collection(as(OWNER), 'movedAddresses')));
     await assertFails(deleteDoc(entry));
   });
 
@@ -380,9 +380,11 @@ describe('EC-010: the rules for moved addresses and links', () => {
     await assertFails(setDoc(entry, data));
   });
 
-  it('an approved user can read one link, but not list them', async () => {
-    await assertSucceeds(getDoc(doc(as(OWNER), 'unsubscribeLinks', CODE)));
-    await assertFails(getDocs(collection(as(OWNER), 'unsubscribeLinks')));
+  it('EC-034: an approved user can read one link and list them, but not delete', async () => {
+    const entry = doc(as(OWNER), 'unsubscribeLinks', CODE);
+    await assertSucceeds(getDoc(entry));
+    await assertSucceeds(getDocs(collection(as(OWNER), 'unsubscribeLinks')));
+    await assertFails(deleteDoc(entry));
   });
 
   it.each([
@@ -404,6 +406,7 @@ describe('EC-010: the rules for moved addresses and links', () => {
     await assertFails(setDoc(doc(database, 'movedAddresses', 'ef'.repeat(32)), { linkCode: CODE }));
     await assertFails(deleteDoc(entry));
     await assertFails(getDoc(doc(database, 'unsubscribeLinks', CODE)));
+    await assertFails(getDocs(collection(database, 'unsubscribeLinks')));
   });
 });
 

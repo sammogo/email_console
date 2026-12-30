@@ -1,10 +1,10 @@
 import type { EmailMessage } from '../modules/sending/email-sender.ts';
 import type { TemplatePicture } from '../modules/templates/pictures.ts';
+import { toBase64 } from '../shared/base64.ts';
 
 /** An address that holds the picture itself, so that nothing is loaded from the internet. */
 export function pictureAddress({ data, type }: Pick<TemplatePicture, 'data' | 'type'>): string {
-  const letters = Array.from(data, (byte) => String.fromCharCode(byte));
-  return `data:${type};base64,${btoa(letters.join(''))}`;
+  return `data:${type};base64,${toBase64(data)}`;
 }
 
 /**

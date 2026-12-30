@@ -8,6 +8,7 @@ import {
   type SaveDetailsResult,
 } from '../modules/campaigns/business-details.ts';
 import type { DailyLimitServices } from '../modules/sending/daily-limit.ts';
+import { Backup, type BackupPartServices } from './Backup.tsx';
 import { DailyLimit } from './DailyLimit.tsx';
 import { MissingParts } from './MissingParts.tsx';
 import { EmptyState, ErrorMessage } from './parts.tsx';
@@ -26,7 +27,7 @@ const REASONS = {
 export function SettingsPage({
   services,
 }: {
-  services: BusinessServices & SendingAccountServices & DailyLimitServices;
+  services: BusinessServices & SendingAccountServices & DailyLimitServices & BackupPartServices;
 }) {
   const { business } = services;
   const { outcome, retry } = useTask(useCallback(() => business.get(), [business]));
@@ -36,6 +37,7 @@ export function SettingsPage({
       <EditDetails services={services} loaded={outcome.value} />
       <SendingAccount services={services} />
       <DailyLimit services={services} />
+      <Backup services={services} />
     </>
   );
 }

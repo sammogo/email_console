@@ -377,10 +377,10 @@ service cloud.firestore {
           >= int(number);
     }
 
-    // Whoever knows a code can unsubscribe its customers, so nobody can list the codes. Reading one
-    // entry shows which addresses must be blocked together.
+    // Whoever knows a code can unsubscribe its customers, so only an approved account can list the
+    // codes, for a backup. Reading one entry shows which addresses must be blocked together.
     match /unsubscribeLinks/{code} {
-      allow get: if isApproved();
+      allow read: if isApproved();
       allow create: if isApproved()
         && isLinkCode(code)
         && request.resource.data.keys().hasOnly(['customerIds'])
@@ -395,9 +395,11 @@ service cloud.firestore {
     }
 
     // Requests from the public unsubscribe page, which needs no sign-in. Whoever knows a code can
-    // save its request once and see that it exists. Nobody can list, change or delete requests.
+    // save its request once and see that it exists. Nobody can change or delete requests, and only an
+    // approved account can list them, for a backup.
     match /unsubscribes/{code} {
       allow get: if true;
+      allow list: if isApproved();
       allow create: if isLinkCode(code)
         && request.resource.data.keys().hasOnly(['at', 'applied'])
         && request.resource.data.at == request.time
@@ -423,9 +425,10 @@ service cloud.firestore {
     }
 
     // Which customer moved away from an address, so that an import does not add her again. The ID is
-    // that of the old address, and no name or address is saved. Nobody can delete or list these.
+    // that of the old address, and no name or address is saved. Nobody can delete these. A
+    // backup lists them.
     match /movedAddresses/{customerId} {
-      allow get: if isApproved();
+      allow read: if isApproved();
       allow create, update: if isApproved()
         && customerId.matches('[0-9a-f]{64}')
         && request.resource.data.keys().hasOnly(['linkCode'])

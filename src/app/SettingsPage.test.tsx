@@ -146,6 +146,12 @@ it('EC-022: also shows the daily limit', async () => {
   expect(limit.value).toBe('100');
 });
 
+it('EC-034: also offers a backup', async () => {
+  await open();
+  const section = screen.getByRole('region', { name: 'Backup' });
+  expect(within(section).getByRole('button', { name: 'Download backup' })).toBeTruthy();
+});
+
 it('can try again when the details could not be read', async () => {
   const services = fakeServices();
   services.business.offline = true;
