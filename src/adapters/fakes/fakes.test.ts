@@ -157,12 +157,15 @@ describe('FakeJobDatabase', () => {
     const change = { path: 'a/1', updateTime: 'old', data: { x: 3 } };
     expect(database.save([change], ['a/2', 'a/9'])).toEqual({ status: 'changed' });
     expect(database.data('a/2')).toEqual({ x: 2 });
+    expect(database.writes).toBe(0);
     const { updateTime } = database.read(['a/1'])[0]!;
     expect(database.save([{ ...change, updateTime }], ['a/2', 'a/9'])).toMatchObject({
       status: 'saved',
       updateTimes: [expect.any(String)],
     });
     expect(database.list('a')).toEqual([{ x: 3 }]);
+    // EC-036: each deleted record counts too, also one that was already gone.
+    expect(database.writes).toBe(3);
   });
 
   it('EC-027: can fail before a step, and lose its answer', () => {

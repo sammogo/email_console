@@ -23,10 +23,12 @@ export type WatchSteps = (step: DatabaseStep, moment: 'before' | 'after') => voi
 
 /** Keeps records in memory, with the same checks on the update time as Firestore. */
 export class FakeJobDatabase implements JobDatabase {
-  /** As Firestore counts them: a search that finds nothing is one read. */
+  /** As Firestore counts them: a search that finds nothing is one read, and deleting is a write. */
   reads = 0;
   writes = 0;
   readonly #records = new Map<string, StoredRecord>();
+  /** Every path that was ever used, by collection. So a search does not go through all records. */
+  readonly #paths = new Map<string, Set<string>>();
   readonly #clock: Clock;
   #changes = 0;
 
@@ -43,6 +45,8 @@ export class FakeJobDatabase implements JobDatabase {
       .toISOString()
       .replace('Z', `${`${this.#changes}`.padStart(6, '0')}Z`);
     this.#records.set(path, { path, updateTime, data: structuredClone(data) });
+    const collection = collectionOf(path);
+    this.#paths.set(collection, (this.#paths.get(collection) ?? new Set()).add(path));
   }
 
   /** Deletes a record without any checks, as the panel does. */
@@ -105,14 +109,16 @@ export class FakeJobDatabase implements JobDatabase {
     if (!changes.every(isAsRead)) return { status: 'changed' };
     for (const { path, data } of changes) this.put(path, { ...this.data(path), ...data });
     for (const path of removed) this.#records.delete(path);
-    this.writes += changes.length;
+    this.writes += changes.length + removed.length;
     const updateTimes = changes.map(({ path }) => this.#records.get(path)!.updateTime);
     return { status: 'saved', updateTimes };
   }
 
   #in(collection: string): StoredRecord[] {
-    return [...this.#records.values()]
-      .filter(({ path }) => path.slice(0, path.lastIndexOf('/')) === collection)
+    return [...(this.#paths.get(collection) ?? [])]
+      .flatMap((path) => this.#records.get(path) ?? [])
       .sort((a, b) => (a.path < b.path ? -1 : 1));
   }
 }
+
+const collectionOf = (path: string): string => path.slice(0, path.lastIndexOf('/'));

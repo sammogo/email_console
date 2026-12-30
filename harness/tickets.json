@@ -1120,7 +1120,7 @@
   },
   "EC-036": {
     "status": "in_progress",
-    "failures": 0,
+    "failures": 1,
     "ticketHash": "2dae503c63711b434dd65d7cc3e715fb9c18be3b35c2661f0eac531019522ab5",
     "history": [
       {
@@ -1132,6 +1132,11 @@
         "at": "2026-12-30T02:50:02.979Z",
         "status": "in_progress",
         "note": "Work started."
+      },
+      {
+        "at": "2026-12-30T03:00:07.245Z",
+        "status": "in_progress",
+        "note": "whole-campaign.test.ts: the test 'also when the places become free one by one' took more than 5 seconds in 3 of 3 runs of npm run verify"
       }
     ]
   },
