@@ -290,7 +290,21 @@ async function play(story: number) {
   } else for (let turn = random(8); turn > 0; turn--) now.step(random, codeOf);
   // EC-046: or she adds some of them again by hand, with new link codes, and deletes some of those.
   const isByHand = isLost && random(3) > 0;
+  let byOldAddress = 0;
   if (isByHand) {
+    // Her list can be older than the backup, with an address that somebody has left since.
+    const inUse = new Set(backup.records.customers.map(({ path }) => path));
+    for (const one of now.people.values()) {
+      const link = old.job.data(`unsubscribeLinks/${one.code}`)!;
+      const free = ADDRESSES.filter(
+        (address) =>
+          (link['customerIds'] as string[]).includes(fakeId(address)) &&
+          !inUse.has(customerAt(address)),
+      );
+      if (free.length === 0 || random(4) === 0) continue;
+      one.address = free[random(free.length)]!;
+      byOldAddress += 1;
+    }
     for (const name of PEOPLE) if (random(4) > 0) now.addOrDelete(name, codeOf);
     for (let turn = random(8); turn > 0; turn--) now.step(random, codeOf);
     for (const [name, { isHere }] of now.people) {
@@ -389,7 +403,9 @@ async function play(story: number) {
   );
   for (const { path, data } of backup.records.customers) {
     const isThere = now.job.data(path) || customerCodes().has(data['linkCode'] as string);
-    if (!isThere && !taken.has(path.split('/')[1]!)) wrong.push(`${path} is missing`);
+    const link = old.job.data(`unsubscribeLinks/${data['linkCode'] as string}`)!;
+    const isTaken = (link['customerIds'] as string[]).some((id) => taken.has(id));
+    if (!isThere && !isTaken) wrong.push(`${path} is missing`);
   }
   if (!isLost && !hasOwnStory) {
     // Nothing was ever lost, so only her own request can leave somebody out or erase her entry.
@@ -440,7 +456,7 @@ async function play(story: number) {
   await open(now, clock);
   return {
     ...{ wrong, isLost, reached: reached.length, returning: returning.length },
-    ...{ deleted: gone.size, byHand: deletedByHand.length },
+    ...{ deleted: gone.size, byHand: deletedByHand.length, byOldAddress },
     isStopped: stopped.status === 'failed',
     isProtecting: old.unsubscribed.size + now.unsubscribed.size > 0,
   };
@@ -543,7 +559,7 @@ const STORIES = 150;
 it('EC-035 AC-2, AC-3, AC-7: the cloud job emails nobody who unsubscribed, and nobody twice', async () => {
   const seen = {
     ...{ lost: 0, stopped: 0, reached: 0, returning: 0, protecting: 0 },
-    ...{ deleted: 0, byHand: 0 },
+    ...{ deleted: 0, byHand: 0, byOldAddress: 0 },
   };
   for (let story = 1; story <= STORIES; story++) {
     const result = await play(story);
@@ -555,6 +571,7 @@ it('EC-035 AC-2, AC-3, AC-7: the cloud job emails nobody who unsubscribed, and n
     seen.returning += result.returning;
     seen.deleted += result.deleted;
     seen.byHand += result.byHand;
+    seen.byOldAddress += result.byOldAddress;
   }
   // The stories are worth something.
   for (const [name, times] of Object.entries(seen)) expect(times, name).toBeGreaterThan(20);

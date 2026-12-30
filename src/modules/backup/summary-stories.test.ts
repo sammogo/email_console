@@ -45,6 +45,17 @@ const ADDRESSES = ['a0', 'a1', 'a2', 'a3', 'a4', 'a5'];
 const NAMES = ['Loyal', 'LOYAL', 'Best', 'Summer', 'Loyal (2)'];
 const STATUSES = ['draft', 'preparing', 'running', 'paused', 'cancelled', 'finished'];
 
+/** Gives a customer another address, when she is there and nobody has it. */
+function move(records: Records, id: string, next: string) {
+  const linkCode = records.get(`customers/${id}`)?.['linkCode'];
+  if (!linkCode || records.has(`customers/${fakeId(next)}`)) return;
+  const entry = records.get(`suppressions/${id}`);
+  records.delete(`customers/${id}`);
+  putCustomer(records, next, { linkCode });
+  records.set(`movedAddresses/${id}`, { linkCode });
+  if (entry) records.set(`suppressions/${fakeId(next)}`, entry);
+}
+
 /** Something that happens in the panel, with every record that the panel then saves. */
 function change(records: Records, random: Random, newId: () => string) {
   const one = <T>(list: readonly T[]): T => list[random(list.length)]!;
@@ -71,13 +82,7 @@ function change(records: Records, random: Random, newId: () => string) {
       if (!records.has(`erasures/${code}`)) records.set(`erasures/${code}`, request);
     },
     () => {
-      const next = one(ADDRESSES);
-      if (!customer || records.has(`customers/${fakeId(next)}`)) return;
-      const entry = records.get(`suppressions/${id}`);
-      records.delete(`customers/${id}`);
-      putCustomer(records, next, { linkCode: code });
-      records.set(`movedAddresses/${id}`, { linkCode: code });
-      if (entry) records.set(`suppressions/${fakeId(next)}`, entry);
+      move(records, id, one(ADDRESSES));
     },
     () => void (customer && records.set(`suppressions/${id}`, block)),
     () => void (customer && records.set(`unsubscribes/${code}`, { at: FAKE_DATE, applied: false })),
@@ -165,9 +170,19 @@ function deletedIn({ records }: OpenedBackup, before: Records): Set<unknown> {
     deleted.add(code);
     if (text.includes(code)) continue;
     const ids = before.get(`unsubscribeLinks/${code}`)!['customerIds'] as string[];
-    for (const one of records.customers) {
-      const { linkCode } = one.data;
-      if (ids.includes(one.path.split('/')[1]!) && !here.includes(linkCode)) deleted.add(linkCode);
+    for (const id of ids) {
+      const having = records.customers.filter(({ path: one }) => one === `customers/${id}`);
+      const link = (one: unknown) =>
+        records.unsubscribeLinks.find(
+          ({ path: other }) => other === `unsubscribeLinks/${String(one)}`,
+        );
+      const had = records.customers.filter(({ data }) =>
+        (link(data['linkCode'])!.data['customerIds'] as string[]).includes(id),
+      );
+      // Whoever has the address in the backup, and only without her those who had it earlier.
+      for (const { data } of having.length > 0 ? having : had) {
+        if (!here.includes(data['linkCode'])) deleted.add(data['linkCode']);
+      }
     }
   }
   return deleted;
@@ -280,7 +295,7 @@ const inOrder = (summary: RestoreSummary) => {
 it('EC-035: every number and list of the summary is what the restore really does', async () => {
   const seen = {
     ...{ twice: 0, renamed: 0, kept: 0, limit: 0, pictures: 0, unsent: 0, change: 0 },
-    ...{ leftOut: 0, requests: 0, newPictures: 0 },
+    ...{ leftOut: 0, requests: 0, newPictures: 0, oldAddress: 0 },
   };
   for (let story = 1; story <= 120; story++) {
     const random = randomOf(story * 15_485_863);
@@ -325,6 +340,9 @@ it('EC-035: every number and list of the summary is what the restore really does
 
     const world = new FakeBackups();
     go(world, 25);
+    for (const address of ADDRESSES) {
+      if (random(3) > 0) move(world.records, fakeId(address), ADDRESSES[random(6)]!);
+    }
     // While the backup was made, one group was renamed and another one got its name.
     const read = copy(world);
     if (random(3) === 0) read.records.set('groups/g3', { name: NAMES[random(NAMES.length)]! });
@@ -333,6 +351,17 @@ it('EC-035: every number and list of the summary is what the restore really does
     // She added some of them again by hand, and deleted some of those.
     const byHand = new FakeBackups();
     go(byHand, 25);
+    // Her list can be older than the backup, with an address that somebody has left since.
+    for (const { path } of backup.records.movedAddresses) {
+      const id = path.split('/')[1]!;
+      const isUsed = [...backup.records.customers, ...inside(byHand.records, PATHS.customers)];
+      if (isUsed.some((one) => one.path === `customers/${id}`) || random(2) === 0) continue;
+      const code = fakeCode(newId());
+      byHand.records.set(`unsubscribeLinks/${code}`, { customerIds: [id] });
+      const request = { customerId: id, requestedAt: FAKE_DATE, done: true };
+      byHand.records.set(`erasures/${code}`, request);
+      seen.oldAddress += 1;
+    }
     await check('everything was lost, and she started again', byHand, backup);
     await check('nothing changed', world, backup);
     // Some of these changes delete something.

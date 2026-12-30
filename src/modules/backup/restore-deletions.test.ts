@@ -426,6 +426,116 @@ describe('a request whose link code the backup does not know', () => {
     expect(customer('ana')).toEqual(fakeCustomer('ana'));
   });
 
+  describe('every combination of its addresses with those in the backup', () => {
+    /** All addresses of the new code, with "x" as the one that is compared. */
+    const NEW_CODES: Record<string, string[]> = {
+      'the only address': ['x'],
+      'the later address': ['other', 'x'],
+      'an address that was corrected': ['x', 'other'],
+    };
+    /** The addresses of each customer in the backup. The last one is current. */
+    const BACKUPS: Record<string, Record<string, string[]>> = {
+      'her current address': { ana: ['x'] },
+      'her current address, after a move': { ana: ['first', 'x'] },
+      'an earlier address': { ana: ['x', 'ana'] },
+      'one between two others': { ana: ['first', 'x', 'ana'] },
+      'an address that Cleo has now': { ana: ['x', 'ana'], cleo: ['x'] },
+      'an address that Cleo has now, after a move': { ana: ['x', 'ana'], cleo: ['first', 'x'] },
+      'an earlier address of both': { ana: ['x', 'ana'], cleo: ['x', 'cleo'] },
+      'an address of nobody': { ana: ['ana'] },
+    };
+    type Case = [backup: string, here: string[], leftOut: string[]];
+    const CASES: Case[] = [
+      ['her current address', [], ['ana']],
+      ['her current address', ['ana'], []],
+      ['her current address, after a move', [], ['ana']],
+      ['her current address, after a move', ['ana'], []],
+      ['an earlier address', [], ['ana']],
+      ['an earlier address', ['ana'], []],
+      ['one between two others', [], ['ana']],
+      ['one between two others', ['ana'], []],
+      ['an address that Cleo has now', [], ['cleo']],
+      ['an address that Cleo has now', ['ana'], ['cleo']],
+      ['an address that Cleo has now', ['cleo'], []],
+      ['an address that Cleo has now', ['ana', 'cleo'], []],
+      ['an address that Cleo has now, after a move', [], ['cleo']],
+      ['an address that Cleo has now, after a move', ['cleo'], []],
+      ['an earlier address of both', [], ['ana', 'cleo']],
+      ['an earlier address of both', ['ana'], ['cleo']],
+      ['an earlier address of both', ['cleo'], ['ana']],
+      ['an earlier address of both', ['ana', 'cleo'], []],
+      ['an address of nobody', [], []],
+      ['an address of nobody', ['ana'], []],
+    ];
+    const all = Object.keys(NEW_CODES).flatMap((code) =>
+      CASES.map((one) => [code, ...one] as [string, ...Case]),
+    );
+
+    it.each(all)('%s is %s, and here are %j: left out are %j', async (code, name, here, gone) => {
+      before.records.clear();
+      const people = Object.entries(BACKUPS[name]!);
+      const nameless: string[] = [];
+      for (const [person, addresses] of people) {
+        const linkCode = fakeCode(person);
+        putCustomer(before.records, addresses.at(-1)!, { linkCode });
+        const customerIds = addresses.map(fakeId);
+        before.records.set(`unsubscribeLinks/${linkCode}`, { customerIds });
+        for (const address of addresses.slice(0, -1)) {
+          before.records.set(`movedAddresses/${fakeId(address)}`, { linkCode });
+        }
+        // Each address got a campaign of its own, because two people can have had the same one.
+        for (const address of addresses) {
+          const id = `${person}-${address}`;
+          const counts = fakeCounts(1, { sent: 1 });
+          before.records.set(`campaigns/${id}`, fakeCampaign(id, 'finished', { counts }));
+          before.records.set(
+            `campaigns/${id}/recipients/${fakeId(address)}`,
+            fakeRecipient(address, 'sent', { linkCode }),
+          );
+          if (gone.includes(person)) nameless.push(id);
+        }
+        // She is here at an address that the backup does not know.
+        if (here.includes(person)) putCustomer(now.records, `${person}-now`, { linkCode });
+      }
+      const addresses = NEW_CODES[code]!;
+      removeWith('new', addresses.at(-1)!, ...addresses.slice(0, -1));
+
+      expect((await run()).leftOut).toBe(gone.length);
+      const codes = new Set(
+        [...now.records]
+          .filter(([path]) => path.startsWith('customers/'))
+          .map(([, data]) => data['linkCode']),
+      );
+      const back = people.map(([person]) => person).filter((one) => codes.has(fakeCode(one)));
+      expect(back).toEqual(people.map(([person]) => person).filter((one) => !gone.includes(one)));
+      const erased = [...now.records]
+        .filter(([, data]) => data['isErased'] === true)
+        .map(([path]) => path.split('/')[1]);
+      expect(erased.sort()).toEqual(nameless.sort());
+      expect(await run()).toMatchObject({ writes: 0, leftOut: gone.length });
+    });
+
+    it('two addresses of one code can be those of two customers, and both are left out', async () => {
+      const customerIds = ['old', 'bea'].map(fakeId);
+      before.records.set(`unsubscribeLinks/${fakeCode('bea')}`, { customerIds });
+      removeWith('new', 'ana', 'old');
+      expect((await run()).leftOut).toBe(2);
+      expect([customer('ana'), customer('bea')]).toEqual([undefined, undefined]);
+    });
+
+    it('an address of somebody who was deleted before the backup is nobody any more', async () => {
+      const link = { customerIds: [fakeId('dora')] };
+      before.records.set(`unsubscribeLinks/${fakeCode('dora')}`, link);
+      before.records.set(`erasures/${fakeCode('dora')}`, request('dora', true));
+      removeWith('new', 'dora');
+      expect((await run()).leftOut).toBe(0);
+      expect([customer('ana'), customer('bea')]).toEqual([
+        fakeCustomer('ana'),
+        fakeCustomer('bea'),
+      ]);
+    });
+  });
+
   it.each([
     ['the customers', () => at(`unsubscribeLinks/${fakeCode('bea')}`) !== undefined, false],
     ['the first recipients', () => customer('bea') !== undefined, true],
