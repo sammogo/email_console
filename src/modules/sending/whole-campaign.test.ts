@@ -21,8 +21,8 @@ const MAX_A_DAY = 5000;
 /** The trigger that the owner adds in EC-038. */
 const EVERY_MINUTES = 10;
 const RUNS_A_DAY = (24 * 60) / EVERY_MINUTES;
-/** The campaign needs 15 days, and a little more because each day starts later than the one before. */
-const DAYS = 17;
+/** A place becomes free just after the run 24 hours later, so the next one uses it again. */
+const RUNS_UNTIL_FREE = RUNS_A_DAY + 1;
 /** How long Gmail and the database take for one email. */
 const MINUTES_PER_EMAIL = 2 / 60;
 const ACCOUNT = { id: 'shop-id', email: 'shop@example.com' };
@@ -34,10 +34,10 @@ interface Cost {
 }
 
 /**
- * Plays the whole campaign, and returns the cost of each run. `sentBefore` tells how many minutes ago
- * the emails of an earlier campaign were sent.
+ * Plays these days of the campaign, and returns the cost of each run. `sentBefore` tells how many
+ * minutes ago the emails of an earlier campaign were sent.
  */
-function play(sentBefore: number[]) {
+function play(forDays: number, sentBefore: number[]) {
   const clock = new FakeClock();
   const store = new FakeJobDatabase(clock);
   const gmail = new FakeGmail(clock, DAILY_LIMIT);
@@ -79,15 +79,14 @@ function play(sentBefore: number[]) {
       clock.advanceMinutes((next - clock.now().getTime()) / 60_000);
     },
   };
-  const result = runOnTimer(job, timer, { everyMinutes: EVERY_MINUTES, forDays: DAYS });
-  expect(result).toEqual({ runs: DAYS * RUNS_A_DAY, errors: [] });
-  expect(store.data('campaigns/one')).toMatchObject({
-    status: 'finished',
-    counts: { ...newCounts(CUSTOMERS), sent: CUSTOMERS },
-  });
-  expect(new Set(gmail.sent.map(({ to }) => to)).size).toBe(CUSTOMERS);
-  expect(gmail.sent).toHaveLength(CUSTOMERS);
-  return costs;
+  const result = runOnTimer(job, timer, { everyMinutes: EVERY_MINUTES, forDays });
+  expect(result).toEqual({ runs: forDays * RUNS_A_DAY, errors: [] });
+  const sent = gmail.sent.length;
+  // Nobody got two emails, and each one is counted.
+  expect(new Set(gmail.sent.map(({ to }) => to)).size).toBe(sent);
+  const campaign = store.data('campaigns/one')!;
+  expect(campaign['counts']).toEqual({ ...newCounts(CUSTOMERS), sent });
+  return { costs, sent, status: campaign['status'] };
 }
 
 /** The most in any 24 hours, because nobody has to know when the day of Firestore starts. */
@@ -117,7 +116,8 @@ const SEARCH = 20;
 
 describe('EC-036: a campaign to 1,413 customers at 100 emails a day', () => {
   it('AC-6: the busiest day costs at most 5,000 reads and 5,000 writes', () => {
-    const costs = play([]);
+    const { costs, sent, status } = play(15, []);
+    expect([sent, status]).toEqual([CUSTOMERS, 'finished']);
     const busiest = busiestDay(costs);
     expect(busiest.sent).toBe(DAILY_LIMIT);
     expect(busiest.reads).toBeLessThanOrEqual(MAX_A_DAY);
@@ -136,9 +136,14 @@ describe('EC-036: a campaign to 1,413 customers at 100 emails a day', () => {
 
   it('AC-6: also when the places become free one by one, so that 100 runs send one email each', () => {
     // Every run that sends searches for 20 who wait. So without problems, no other way costs more.
-    const costs = play(Array.from({ length: DAILY_LIMIT }, (_, index) => index * 14.4));
+    const places = Array.from({ length: DAILY_LIMIT }, (_, index) => index * 14.4);
+    const { costs, status } = play(3, places);
+    expect(status).toBe('running');
+    const sent = costs.map((cost) => cost.sent);
+    expect(Math.max(...sent)).toBe(1);
+    // Every place is used again after the same time. So all days are alike, and 3 of them are enough.
+    expect(sent.slice(RUNS_UNTIL_FREE)).toEqual(sent.slice(0, -RUNS_UNTIL_FREE));
     const busiest = busiestDay(costs);
-    expect(Math.max(...costs.map(({ sent }) => sent))).toBe(1);
     expect(busiest.sent).toBe(DAILY_LIMIT);
     expect(busiest.reads).toBeLessThanOrEqual(MAX_A_DAY);
     expect(busiest.writes).toBeLessThanOrEqual(MAX_A_DAY);
