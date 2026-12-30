@@ -21,7 +21,7 @@ Points that agents noticed while building, to check before the first real use (E
 | EC-021 | A customer can keep the ID of a deleted group. Ignore unknown IDs when reading `groupIds`. |
 | EC-014 | `neutralGreeting` stays when the owner types a name later, and no customer screen shows or removes it. |
 | EC-025 | Block all IDs in `unsubscribeLinks/{code}` together, as `changeEntries()` does for the button of the owner. |
-| EC-034, EC-035, EC-046 | A backup must include `movedAddresses`, `unsubscribeLinks` and `suppressions`. Otherwise an old file can add people again who unsubscribed. The rules do not allow listing the first two. |
+| EC-035, EC-046 | A restore must include `movedAddresses`, `unsubscribeLinks` and `suppressions`. Otherwise an old file can add people again who unsubscribed. |
 | After the build | The import page is still called "Check a customer file", although it also saves. Older browser tests use this name. |
 | EC-021 | Reuse `useSelection`, `SelectCustomers`, `CustomerList` and `SearchCustomers`. "Clear selection" still works while a save is running, so the message afterwards can name customers who are no longer selected. |
 | EC-026 | `fillIn()` uses a regular expression with a lookbehind. Check that Apps Script accepts it when the worker first uses it. |
@@ -52,7 +52,7 @@ Points that agents noticed while building, to check before the first real use (E
 | EC-026, EC-038 | `Services.siteAddress` is the address where the panel is open. The job's `SITE_URL` must be the same address, or the preview and the real email have different unsubscribe links. |
 | EC-023, EC-030 | Reuse `EmailPreview` and `MissingParts` from `src/app/` to show an email and what is missing in it. |
 | EC-038 | Check an email with pictures in the real Gmail and Outlook, on a phone and a computer. |
-| EC-023, EC-024, EC-034 | A draft also stores `audience.linkCodes`, in the order of `customerIds`. An ID belongs to an address, so both together name a customer. |
+| EC-023, EC-024, EC-035 | A draft also stores `audience.linkCodes`, in the order of `customerIds`. An ID belongs to an address, so both together name a customer. |
 | EC-023 | "Review" in `CampaignEditor.tsx` only shows a placeholder. `reviewing` there is never reset, so replace it. |
 | EC-024 | The rules let the panel change only drafts, and the campaign list shows only drafts. Add the status changes and the other statuses. |
 | All that select customers | Change a selection only through `useSelection()`. While `isReading` is true, everything that uses the selection must wait. |
@@ -78,12 +78,12 @@ Points that agents noticed while building, to check before the first real use (E
 | EC-035, EC-046 | The job compares when `unsubscribeLinks` and `movedAddresses` were saved, to know whom an old link concerns. A restore gives all records new times, so save `unsubscribeLinks` before `movedAddresses`. |
 | EC-038 | `unsubscribes` is searched by `at`. Firestore indexes single fields by itself, but the emulator cannot prove it. Check one run on the real database. |
 | Owner | An unsubscribe blocks every address the link ever had. If a customer was saved with somebody else's address by mistake, and she unsubscribes later, that address is blocked too, because its owner may have received her emails. It cannot be undone. |
-| EC-034, EC-046 | Pictures of a campaign are in `campaigns/{id}/pictures/{1..3}`, with the same fields as those of a template. |
+| EC-046 | Pictures of a campaign are in `campaigns/{id}/pictures/{1..3}`, with the same fields as those of a template. |
 | EC-038 | Only a real account can prove that `Session.getEffectiveUser().getEmail()` returns the address in a timer run, that it is the address `MailApp` sends from, that `Utilities` gives and accepts bytes from -128 to 127, and that two accounts can write to one project. |
 | EC-038 | "Could not read the address" also appears when the address has characters we refuse. If Gmail does not tell how many emails are left, the account does not appear in Settings. |
 | After the build | A comment in `src/app/ShownCampaign.tsx` lost a space: `"3 waiting",or`. |
 | After the build | A template that repeats a name hundreds of times can pass the limit of 200 KB per email, when the name or its replacement is very long. Such emails end as "failed" for everybody, and are not sent twice. Suggested ticket: refuse them in `buildEmail()` with "This email is too long", so that the preview and the review warn before sending. |
-| EC-035, EC-046 | Decide whether a backup holds `testEmails`. If `worker/state` is missing, earlier tests also make sending pause for 24 hours. |
+| EC-035, EC-046 | A backup does not hold `testEmails`. If `worker/state` is missing, earlier tests also make sending pause for 24 hours. |
 | EC-038 | Send one test with pictures and check it in a real inbox. This also proves that the real Firestore deletes the pictures of the test afterwards. |
 | After the build | Two small tests are missing for the limit report in `src/modules/sending/own-account.ts`: exactly two failed reads, and a failed read that takes more than a minute near the end of a run. They were checked only by reading. |
 | After the build | `src/modules/sending/qa-probe.test.ts` is a real test with 300 random runs. A fitting name is `random-reports.test.ts`. |
@@ -98,7 +98,7 @@ Points that agents noticed while building, to check before the first real use (E
 | After the build | The mutation tests of a ticket reuse earlier results of unchanged code. A change in a shared or helper file is not noticed there, so the complete `npm run verify:full` without a ticket must pass before the first real use. |
 | After the build | In the main folder, Lint also reads the copies in `.claude/worktrees/` and can run out of memory. Remove the copies before the complete run, or let the owner approve `.claude` in the ignore list of `eslint.config.js`. |
 | After the build | GitHub stops a check after 45 minutes, but the complete mutation tests take longer on this computer. The limit in `.github/workflows/ci.yml` may need to be higher. |
-| EC-034, EC-035, EC-046 | A finished campaign now has `finishedAt`. A backup should include it. |
+| EC-035 | A finished campaign has `finishedAt`. A restore must keep it. |
 | EC-038 | Open the history with more than 20 campaigns once on the real database, because the emulator does not check indexes. |
 | After the build | A campaign opened from the history has only the button "Back to Campaigns". |
 | EC-035, EC-046 | `erasures/{linkCode}` holds the requests to erase a deleted customer. If a customer is restored with her old link code and her request was already done, deleting her a second time does not erase her again. |
@@ -112,3 +112,12 @@ Points that agents noticed while building, to check before the first real use (E
 | After the build | A daily limit or a business name of the wrong type in the database makes Home fail. Only a change by hand in the Firebase console can cause it. |
 | After the build | With 7 or more running campaigns, an old report about the daily limit can make a finish date on Home too late until the next run. A campaign that is resumed exactly between the two searches of Home is missing until Home is opened again. |
 | After the build | When the first row of a long list is deleted, the page can jump because the focus moves. |
+| EC-035 | The file format is described at the top of `src/modules/backup/backup.ts`. A backup does not hold `groupNames`, so a restore must create them from the names of the groups. |
+| EC-035 | A backup of a campaign that was "preparing" can have an incomplete list of recipients and no `counts`. A campaign that was confirmed while the backup was made can be in the file as a draft. |
+| EC-035, EC-046 | When a customer is deleted and added again during a backup, the file can hold two records with the same path and different link codes. |
+| EC-035, EC-046 | When somebody is restored with her old link code while her finished request in `erasures` stays, every later backup shows the warning about a deleted customer. |
+| EC-038 | Make and restore one backup on the real database, and try the download in Safari, in Firefox and on a phone. |
+| Owner | A backup of nearly 40,000 records uses most of the 50,000 free reads of a day. The screen advises one backup a day, but does not enforce it. |
+| After the build | A customer record without a link code is missing in a backup without a message. Only a change by hand in the Firebase console can cause such a record. |
+| After the build | "Wait 10 minutes before you download it" can appear again during a second download, when the cloud job finished after Settings was opened. It disappears when the download is ready. Found only by reading. |
+| After the build | `ARCHITECTURE.md` does not name the folder `src/modules/backup/` yet. |
