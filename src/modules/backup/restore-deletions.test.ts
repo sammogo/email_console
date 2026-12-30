@@ -312,6 +312,98 @@ describe('somebody who had another link code when she was deleted', () => {
   });
 });
 
+describe('a request whose link code the backup does not know', () => {
+  const removeWith = (code: string, address: string, ...earlier: string[]) => {
+    now.records.delete(`customers/${fakeId(address)}`);
+    const customerIds = [...earlier, address].map(fakeId);
+    now.records.set(`unsubscribeLinks/${fakeCode(code)}`, { customerIds });
+    now.records.set(`erasures/${fakeCode(code)}`, request(address));
+  };
+  const erasures = () => [...now.records.keys()].filter((path) => path.startsWith('erasures/'));
+  beforeEach(() => {
+    putCustomer(before.records, 'ana');
+    putCustomer(before.records, 'bea');
+  });
+
+  it('AC-1, AC-2: also counts when her address changed before she was deleted', async () => {
+    putCampaign(['ana', 'bea']);
+    removeWith('new', 'ann', 'ana');
+    const { leftOut, tallies } = await run();
+    expect([leftOut, customer('ana')]).toEqual([1, undefined]);
+    expect(tallies.customers).toEqual({ add: 1, change: 0, same: 0 });
+    expect(at(recipientAt('ana'))).toEqual(fakeRecipient('ana', 'sent', NOBODY));
+    expect(at(recipientAt('bea'))).toEqual(fakeRecipient('bea', 'sent'));
+    // The request that is there is enough.
+    expect(erasures()).toEqual([`erasures/${fakeCode('new')}`]);
+    expect(await run()).toMatchObject({ writes: 0, leftOut: 1 });
+  });
+
+  it('AC-2: also erases her under an address that she had before the backup', async () => {
+    putCampaign(['old', 'ana']);
+    const { linkCode } = fakeCustomer('ana');
+    before.records.set(recipientAt('old'), fakeRecipient('old', 'sent', { linkCode }));
+    removeWith('new', 'ana');
+    await run();
+    expect(at(recipientAt('old'))).toMatchObject(NOBODY);
+    expect(at(recipientAt('ana'))).toMatchObject(NOBODY);
+  });
+
+  it('works without a link', async () => {
+    now.records.set(`erasures/${fakeCode('new')}`, request('ana'));
+    expect((await run()).leftOut).toBe(1);
+    expect(customer('ana')).toBeUndefined();
+  });
+
+  it('AC-3: keeps the current record of somebody who was added again after it', async () => {
+    putCampaign(['ana']);
+    removeWith('new', 'ana');
+    const again = { linkCode: fakeCode('newest'), firstName: 'Ann', firstNameLower: 'ann' };
+    putCustomer(now.records, 'ana', again);
+    expect((await run()).leftOut).toBe(0);
+    expect(customer('ana')).toEqual(fakeCustomer('ana', again));
+    expect(at(recipientAt('ana'))).toMatchObject(NOBODY);
+  });
+
+  it('is about somebody else when the customer in the backup only moved away since', async () => {
+    // Ana moved to another address. Then somebody new got her old one, and was deleted.
+    putCampaign(['ana']);
+    putCustomer(now.records, 'ann', { linkCode: fakeCode('ana') });
+    removeWith('new', 'ana');
+    expect((await run()).leftOut).toBe(0);
+    expect(customer('ann')).toBeDefined();
+    expect(at(recipientAt('ana'))).toEqual(fakeRecipient('ana', 'sent'));
+  });
+
+  it('is compared by code when the backup knows it, because an address can change hands', async () => {
+    // Before the backup, Cleo moved away from the address that Ana has now.
+    const customerIds = ['ana', 'cleo'].map(fakeId);
+    putCustomer(before.records, 'cleo');
+    before.records.set(`unsubscribeLinks/${fakeCode('cleo')}`, { customerIds });
+    removeWith('cleo', 'cleo', 'ana');
+    expect((await run()).leftOut).toBe(1);
+    expect(customer('cleo')).toBeUndefined();
+    expect(customer('ana')).toEqual(fakeCustomer('ana'));
+  });
+
+  it.each([
+    ['the customers', () => at(`unsubscribeLinks/${fakeCode('bea')}`) !== undefined, false],
+    ['the first recipients', () => customer('bea') !== undefined, true],
+    ['the campaign itself', () => at(recipientAt('ana')) !== undefined, true],
+  ])('is found when it is saved right before the step with %s', async (_name, isNext, isHere) => {
+    putCampaign(['ana', 'bea']);
+    if (isHere) putCustomer(now.records, 'ana', { linkCode: fakeCode('new') });
+    beforeStep(isNext, () => {
+      // She moves, and is deleted at an address that the backup does not know.
+      now.records.delete(`customers/${fakeId('ana')}`);
+      removeWith('new', 'ann', 'ana');
+    });
+    await run();
+    expect([customer('ana'), customer('bea')]).toEqual([undefined, fakeCustomer('bea')]);
+    expect(at(recipientAt('ana'))).toEqual(fakeRecipient('ana', 'sent', NOBODY));
+    expect(at(recipientAt('bea'))).toEqual(fakeRecipient('bea', 'sent'));
+  });
+});
+
 describe('requests that only the backup has', () => {
   const link = (name: string, ...addresses: string[]) =>
     before.records.set(`unsubscribeLinks/${fakeCode(name)}`, {

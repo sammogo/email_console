@@ -25,7 +25,8 @@ import {
   type Protection,
   type RestoredBlocks,
 } from '../suppression/restore-blocks.ts';
-import type { BackupStore, RestoreStore, SavedRecord } from './backup.ts';
+import { idOf, type BackupStore, type RestoreStore, type SavedRecord } from './backup.ts';
+import { deletedCodes } from './deleted-customers.ts';
 import type { OpenedBackup, RecordsByKind } from './read-backup.ts';
 import { picturesToRestore, type RestoredPictures } from './restore-pictures.ts';
 
@@ -37,7 +38,7 @@ export interface RestoreServices {
 
 const RECORDS_PER_PAGE = 500;
 /** How many small requests run at the same time. */
-const TOGETHER = 10;
+export const TOGETHER = 10;
 export const LIMIT_PATH = 'settings/sending';
 
 type Fields = SavedRecord['data'];
@@ -95,7 +96,7 @@ export interface CurrentRecords extends ProtectionRecords {
 export interface RestorePlan {
   backup: OpenedBackup;
   now: CurrentRecords;
-  /** The link codes of everybody who was deleted on purpose, here or in the backup. */
+  /** The result of deletedCodes(). */
   deleted: ReadonlySet<string>;
   erasures: PlannedErasure[];
   /** Who the backup and the database know, for looking at the blocks again. */
@@ -111,7 +112,6 @@ export interface RestorePlan {
   campaigns: PlannedCampaign[];
 }
 
-export const idOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
 const parentOf = (path: string): string => path.slice(0, path.lastIndexOf('/'));
 /** The path of the campaign or template that a recipient or picture belongs to. */
 export const ownerOf = (path: string): string => parentOf(parentOf(path));
@@ -244,7 +244,7 @@ function compare(backup: OpenedBackup, now: CurrentRecords, time: Date): Restore
   const before = toProtection(now);
   const links = linksToRestore(saved, before);
   const current = { ...before, links: withLinks(before.links, links) };
-  const deleted = new Set([...now.erasures, ...records.erasures].map(({ path }) => idOf(path)));
+  const deleted = deletedCodes(records, now.erasures, before.links, now.customers);
   return {
     ...{ backup, now, links, deleted },
     erasures: planErasures(records, now, current),

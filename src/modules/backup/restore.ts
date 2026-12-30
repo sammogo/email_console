@@ -25,17 +25,18 @@ import { numberedName, type RestoredGroups } from '../groups/restore-groups.ts';
 import { ERASURES } from '../sending/erased.ts';
 import { readEntry, type Suppression } from '../suppression/do-not-send.ts';
 import { blocksToRestore, restoreEntry } from '../suppression/restore-blocks.ts';
-import type { RestoreStep, SavedRecord } from './backup.ts';
+import { idOf, type RestoreStep, type SavedRecord } from './backup.ts';
+import { deletedCodes, unknownRequests } from './deleted-customers.ts';
 import {
   checkWanted,
   countTemplateWrites,
   groupsIn,
   groupWrites,
-  idOf,
   readAll,
   restoreSetting,
   restoreTemplate,
   Stopped,
+  TOGETHER,
   toProtection,
   type PlannedCampaign,
   type PlannedRecord,
@@ -96,6 +97,8 @@ class Restoring {
   readonly #isWanted: () => boolean;
   readonly #onProgress: (progress: RestoreProgress) => void;
   #finished = 0;
+  /** The addresses of deleted customers whose link code the backup does not know. */
+  readonly #links = new Map<string, string[]>();
   readonly saved: { business?: BusinessDetails } = {};
 
   constructor(
@@ -132,7 +135,13 @@ class Restoring {
       customers,
       RECORDS_PER_STEP,
       ({ data }, now) => restoreCustomer(data, now, known),
-      ({ data }) => `${ERASURES}/${data['linkCode'] as string}`,
+      async (step, some) => {
+        // The step starts again when one of these requests is saved before the step is.
+        const codes = some.map(({ data }) => data['linkCode'] as string);
+        await Promise.all(codes.map((code) => step.read(`${ERASURES}/${code}`)));
+        const deleted = await this.#readDeleted();
+        return ({ data }) => deleted.has(data['linkCode'] as string);
+      },
     );
     for (const some of inSteps(templates, TEMPLATES_PER_STEP)) await this.#saveTemplates(some);
     for (const campaign of campaigns) await this.#saveCampaign(campaign);
@@ -147,25 +156,26 @@ class Restoring {
   }
 
   /**
-   * `restore` gets each record as it is now, and returns how it must be. A record is left alone when
-   * there is something at the path that `unless` returns.
+   * `restore` gets each record as it is now, and returns how it must be. `findUnwanted` can look in
+   * each step for records that must be left alone.
    */
   async #saveAll(
     records: PlannedRecord[],
     atOnce: number,
     restore: (record: PlannedRecord, now: Fields | undefined) => Fields,
-    unless?: (record: PlannedRecord) => string,
+    findUnwanted?: (
+      step: RestoreStep,
+      some: PlannedRecord[],
+    ) => Promise<(record: PlannedRecord) => boolean>,
   ): Promise<void> {
     for (const some of inSteps(records, atOnce)) {
       await this.#change(async (step) => {
         const current = await Promise.all(some.map(({ path }) => step.read(path)));
-        const reasons = await Promise.all(
-          unless ? some.map((record) => step.read(unless(record))) : [],
-        );
+        const isUnwanted = await findUnwanted?.(step, some);
         some.forEach((record, index) => {
           const now = current[index];
           // It was deleted meanwhile.
-          if (reasons[index] || (!now && !record.isNew)) return;
+          if (isUnwanted?.(record) || (!now && !record.isNew)) return;
           const after = restore(record, now);
           if (!isSame(after, now)) step.save(record.path, after);
         });
@@ -356,12 +366,25 @@ class Restoring {
   }
 
   /**
-   * The link codes of everybody who was deleted until now. They are few, so this costs less than
-   * looking for each recipient. It never stops a step that has begun.
+   * The link codes of everybody who was deleted until now, as in the plan. The requests are few, so
+   * this costs less than looking for each recipient. It never stops a step that has begun.
    */
   async #readDeleted(): Promise<ReadonlySet<string>> {
-    const requests = await readAll(this.#services.backups, ERASURES, () => true);
-    return new Set(requests.map(({ path }) => idOf(path)));
+    const { backups } = this.#services;
+    const { backup, now } = this.#plan;
+    const requests = await readAll(backups, ERASURES, () => true);
+    // The addresses of somebody who was deleted do not change any more, so each link is read once.
+    const codes = unknownRequests(backup.records, requests).map(({ path }) => idOf(path));
+    for (const some of inSteps(
+      codes.filter((code) => !this.#links.has(code)),
+      TOGETHER,
+    )) {
+      const links = await Promise.all(some.map((code) => backups.read(`unsubscribeLinks/${code}`)));
+      some.forEach((code, index) => {
+        this.#links.set(code, (links[index]?.data['customerIds'] ?? []) as string[]);
+      });
+    }
+    return deletedCodes(backup.records, requests, this.#links, now.customers);
   }
 }
 

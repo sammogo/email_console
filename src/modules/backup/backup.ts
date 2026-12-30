@@ -352,7 +352,7 @@ const forEachKind = <T>(make: () => T) =>
 
 const sum = (numbers: number[]): number => numbers.reduce((total, one) => total + one, 0);
 
-const idOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
+export const idOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
 
 const recipientsOf = ({ path }: ReadCampaign): string => `${path}/recipients`;
 

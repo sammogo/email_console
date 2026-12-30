@@ -155,6 +155,24 @@ const PATHS: Record<SummaryKind, RegExp> = {
   erasures: /^erasures\//,
 };
 
+/** The link codes of everybody who was deleted, by her code or by an address of a newer code. */
+function deletedIn({ records }: OpenedBackup, before: Records): Set<unknown> {
+  const deleted = new Set<unknown>(records.erasures.map(({ path }) => path.split('/')[1]));
+  const text = JSON.stringify([records.unsubscribeLinks, records.erasures]);
+  const here = inside(before, PATHS.customers).map(({ data }) => data['linkCode']);
+  for (const { path } of inside(before, PATHS.erasures)) {
+    const code = path.split('/')[1]!;
+    deleted.add(code);
+    if (text.includes(code)) continue;
+    const ids = before.get(`unsubscribeLinks/${code}`)!['customerIds'] as string[];
+    for (const one of records.customers) {
+      const { linkCode } = one.data;
+      if (ids.includes(one.path.split('/')[1]!) && !here.includes(linkCode)) deleted.add(linkCode);
+    }
+  }
+  return deleted;
+}
+
 /** The summary as it must be, counted in what is really there. */
 function count(backup: OpenedBackup, before: Records, after: Records, saved: string[][]) {
   const file: Records = new Map(
@@ -165,10 +183,8 @@ function count(backup: OpenedBackup, before: Records, after: Records, saved: str
     kind === 'templates'
       ? inside(records, new RegExp(`^${path}(/|$)`)).sort((a, b) => (a.path < b.path ? -1 : 1))
       : records.get(path);
-  const isDeleted = ({ data }: { data: Record<string, unknown> }) => {
-    const path = `erasures/${data['linkCode'] as string}`;
-    return before.has(path) || file.has(path);
-  };
+  const deleted = deletedIn(backup, before);
+  const isDeleted = ({ data }: { data: Record<string, unknown> }) => deleted.has(data['linkCode']);
   const tallyOf = (kind: SummaryKind) => {
     const changed = inside(after, PATHS[kind]).filter(
       ({ path }) => !isSame(whole(before, kind, path), whole(after, kind, path)),
@@ -239,8 +255,7 @@ function count(backup: OpenedBackup, before: Records, after: Records, saved: str
 
 /** Nobody who was deleted comes back, and her name comes back nowhere. */
 function expectNobodyBack(backup: OpenedBackup, before: Records, after: Records) {
-  const requests = [...inside(before, PATHS.erasures), ...backup.records.erasures];
-  const deleted = new Set<unknown>(requests.map(({ path }) => path.slice('erasures/'.length)));
+  const deleted = deletedIn(backup, before);
   const named = [...inside(after, PATHS.customers), ...inside(after, PATHS.recipients)].filter(
     ({ path, data }) => !before.has(path) && deleted.has(data['linkCode']) && data['email'] !== '',
   );
@@ -315,6 +330,10 @@ it('EC-035: every number and list of the summary is what the restore really does
     if (random(3) === 0) read.records.set('groups/g3', { name: NAMES[random(NAMES.length)]! });
     const backup = await open(read);
     await check('everything was lost', new FakeBackups(), backup);
+    // She added some of them again by hand, and deleted some of those.
+    const byHand = new FakeBackups();
+    go(byHand, 25);
+    await check('everything was lost, and she started again', byHand, backup);
     await check('nothing changed', world, backup);
     // Some of these changes delete something.
     const later = copy(world);

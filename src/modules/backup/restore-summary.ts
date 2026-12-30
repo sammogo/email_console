@@ -2,12 +2,11 @@
 import { campaignName } from '../campaigns/drafts.ts';
 import type { CampaignCounts } from '../campaigns/counts.ts';
 import { countLeftOut, customersToRestore } from '../contacts/restore-customers.ts';
-import type { SavedRecord } from './backup.ts';
+import { idOf, type SavedRecord } from './backup.ts';
 import {
   countTemplateWrites,
   customersAfter,
   groupWrites,
-  idOf,
   LIMIT_PATH,
   ownerOf,
   type CurrentRecords,

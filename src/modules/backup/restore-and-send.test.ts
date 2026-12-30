@@ -193,6 +193,22 @@ class World implements RestoreStore {
     }
   }
 
+  /** Deletes a customer, or adds her again with a new link code. */
+  addOrDelete(name: string, codeOf: () => string) {
+    const one = this.people.get(name)!;
+    if (!one.isHere) {
+      if (this.job.data(customerAt(one.address))) return;
+      Object.assign(one, { isHere: true, code: codeOf() });
+      this.#add(one.address, one.code);
+      return;
+    }
+    this.job.remove(customerAt(one.address));
+    const customerId = fakeId(one.address);
+    const request = { customerId, requestedAt: this.#clock.now(), done: false };
+    if (!this.job.data(`erasures/${one.code}`)) this.job.put(`erasures/${one.code}`, request);
+    one.isHere = false;
+  }
+
   /** Something that the owner, a customer or the job does. */
   step(random: Random, codeOf: () => string) {
     const name = PEOPLE[random(PEOPLE.length)]!;
@@ -226,20 +242,12 @@ class World implements RestoreStore {
       this.unsubscribed.add(name);
     } else if (action === 3) {
       const path = `unsubscribes/${one.code}`;
-      if (this.job.data(path)) return;
+      // Without a link, the rules refuse it. That happens only after everything was lost.
+      if (this.job.data(path) || !this.job.data(`unsubscribeLinks/${one.code}`)) return;
       this.job.put(path, { at: this.#clock.now(), applied: false });
       this.unsubscribed.add(name);
     } else if (action === 4) {
-      if (!one.isHere) {
-        if (this.job.data(customerAt(one.address))) return;
-        Object.assign(one, { isHere: true, code: codeOf() });
-        this.#add(one.address, one.code);
-        return;
-      }
-      this.job.remove(customerAt(one.address));
-      const request = { customerId: from, requestedAt: this.#clock.now(), done: false };
-      if (!this.job.data(`erasures/${one.code}`)) this.job.put(`erasures/${one.code}`, request);
-      one.isHere = false;
+      this.addOrDelete(name, codeOf);
     } else if (action === 5) this.confirm(`c${codeOf()}`);
     else if (action === 6) {
       const entry = this.job.data(blockAt(from));
@@ -279,6 +287,24 @@ async function play(story: number) {
     // She remembers nothing, but the people and their requests are the same.
     for (const [name, one] of old.people) now.people.set(name, { ...one, isHere: false });
   } else for (let turn = random(8); turn > 0; turn--) now.step(random, codeOf);
+  // EC-046: or she adds some of them again by hand, with new link codes, and deletes some of those.
+  const isByHand = isLost && random(3) > 0;
+  if (isByHand) {
+    for (const name of PEOPLE) if (random(4) > 0) now.addOrDelete(name, codeOf);
+    for (let turn = random(8); turn > 0; turn--) now.step(random, codeOf);
+    for (const [name, { isHere }] of now.people) {
+      if (isHere && random(2) === 0) now.addOrDelete(name, codeOf);
+    }
+  }
+  const isQuiet = isLost && !isByHand;
+  /** Who had been deleted by then with a code that the backup does not know, and her code in it. */
+  const deletedByHand = isByHand
+    ? [...old.people].flatMap(([name, { address, code, isHere }]) => {
+        const later = now.people.get(name)!;
+        const isDeleted = !later.isHere && now.job.data(`erasures/${later.code}`) !== undefined;
+        return isHere && isDeleted ? [{ address, code }] : [];
+      })
+    : [];
 
   const earlier = new Set(backup.records.campaigns.map(({ path }) => path.split('/')[1]!));
   const returning = [...earlier].filter((id) => !now.job.data(`campaigns/${id}`));
@@ -299,10 +325,10 @@ async function play(story: number) {
     let left = stopAfter;
     now.before = () => {
       if (--left < 0) throw new Error('The connection is lost.');
-      if (isBusy && !isLost && random(2) === 0) now.step(random, codeOf);
+      if (isBusy && !isQuiet && random(2) === 0) now.step(random, codeOf);
     };
     const plan = await planRestore(services, backup, always);
-    if (isBusy && !isLost) now.step(random, codeOf);
+    if (isBusy && !isQuiet) now.step(random, codeOf);
     const savesBefore = now.saves;
     const result = await restore(services, plan!, always, () => {});
     now.before = () => {};
@@ -345,6 +371,25 @@ async function play(story: number) {
   for (const code of deleted) {
     if (customerCodes().has(code) && !before.has(code)) wrong.push(`${code} came back`);
   }
+  for (const { address, code } of deletedByHand) {
+    if (customerCodes().has(code)) wrong.push(`${address} came back with her old code`);
+    for (const id of returning) {
+      for (const { path, data } of now.records(`campaigns/${id}/recipients`)) {
+        if (data['linkCode'] === code && data['email'] !== '') wrong.push(`${path} names her`);
+      }
+    }
+  }
+  // Everybody else is there, unless somebody has one of her addresses, or had it and was deleted.
+  const taken = new Set(
+    [...now.records('erasures'), ...now.records('movedAddresses')].flatMap(({ path, data }) => {
+      const code = (data['linkCode'] as string | undefined) ?? path.split('/')[1]!;
+      return (now.job.data(`unsubscribeLinks/${code}`)?.['customerIds'] ?? []) as string[];
+    }),
+  );
+  for (const { path, data } of backup.records.customers) {
+    const isThere = now.job.data(path) || customerCodes().has(data['linkCode'] as string);
+    if (!isThere && !taken.has(path.split('/')[1]!)) wrong.push(`${path} is missing`);
+  }
   const reached = send('after');
   // The job has erased everybody, also in campaigns that are older than her request.
   const gone = new Set<unknown>(deleted.filter((code) => !customerCodes().has(code)));
@@ -381,7 +426,7 @@ async function play(story: number) {
   await open(now, clock);
   return {
     ...{ wrong, isLost, reached: reached.length, returning: returning.length },
-    deleted: gone.size,
+    ...{ deleted: gone.size, byHand: deletedByHand.length },
     isStopped: stopped.status === 'failed',
     isProtecting: old.unsubscribed.size + now.unsubscribed.size > 0,
   };
@@ -482,7 +527,10 @@ describe('EC-035: a campaign that came back as cancelled', () => {
 const STORIES = 150;
 
 it('EC-035 AC-2, AC-3, AC-7: the cloud job emails nobody who unsubscribed, and nobody twice', async () => {
-  const seen = { lost: 0, stopped: 0, reached: 0, returning: 0, protecting: 0, deleted: 0 };
+  const seen = {
+    ...{ lost: 0, stopped: 0, reached: 0, returning: 0, protecting: 0 },
+    ...{ deleted: 0, byHand: 0 },
+  };
   for (let story = 1; story <= STORIES; story++) {
     const result = await play(story);
     expect(result.wrong, `story ${story}`).toEqual([]);
@@ -492,6 +540,7 @@ it('EC-035 AC-2, AC-3, AC-7: the cloud job emails nobody who unsubscribed, and n
     seen.reached += result.reached;
     seen.returning += result.returning;
     seen.deleted += result.deleted;
+    seen.byHand += result.byHand;
   }
   // The stories are worth something.
   for (const [name, times] of Object.entries(seen)) expect(times, name).toBeGreaterThan(20);

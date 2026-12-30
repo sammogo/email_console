@@ -509,9 +509,10 @@ service cloud.firestore {
         && isNewRequest(request.resource.data)
         && get(customer()).data.linkCode == code
         && !existsAfter(customer());
-      // Restoring a backup brings back the request of somebody who was deleted earlier. Her address
-      // must belong to the link code, and she must not be a customer. Somebody else, or she herself
-      // with a new code, can have the address by now.
+      // Restoring a backup brings back the request of somebody who was deleted earlier. The address
+      // must belong to the link code, and no customer with this code may have it. Somebody else, or
+      // she herself with a new code, can have it by now. This cannot see whether she is a customer at
+      // another address with the same code. The app looks for that before it saves a request.
       allow create: if isApproved()
         && isNewRequest(request.resource.data)
         && request.resource.data.customerId

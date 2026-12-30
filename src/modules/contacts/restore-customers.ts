@@ -18,10 +18,10 @@ const createdAt = ({ data }: CustomerRecord): number => {
 };
 
 /**
- * Everybody in the backup whom a restore brings back or changes, each address once. This is the only
- * place that decides it. `deleted` has the link codes of all customers who were deleted on purpose.
- * Whoever was added again after that has a new code. When both are in the file, because it happened
- * while the backup was made, the newer one counts.
+ * Everybody in the backup whom a restore brings back or changes, each address once. `deleted` has the
+ * link codes that customers have in the backup and who were deleted on purpose, also when they had
+ * another code by then. Whoever was added again has a new code. When both are in the file, because it
+ * happened while the backup was made, the newer one counts.
  */
 export function customersToRestore(
   customers: CustomerRecord[],
