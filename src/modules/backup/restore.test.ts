@@ -361,6 +361,67 @@ describe('EC-035: what is there now', () => {
   });
 });
 
+it('EC-035 AC-7: after a stop at any group, each group has exactly one entry for its name', async () => {
+  const names = ['Loyal', 'LOYAL', 'Best', 'best', 'Loyal (2)', 'Summer'];
+  const put = ({ records }: FakeBackups, id: string, name: string) => {
+    records.set(`groups/${id}`, { name });
+    records.set(`groupNames/${hashOf(name.toLowerCase())}`, { groupId: id });
+  };
+  const fillFrom = (to: FakeBackups, ids: string[], first: number) => {
+    const used = new Set<string>();
+    ids.forEach((id, index) => {
+      const name = names[(first + index * (1 + (first % 5))) % names.length]!;
+      if (used.has(name.toLowerCase())) return;
+      used.add(name.toLowerCase());
+      put(to, id, name);
+    });
+  };
+  let stops = 0;
+  for (let from = 0; from < 30; from += 2) {
+    for (let to = 0; to < 30; to += 3) {
+      for (const isAnswerLost of [false, true]) {
+        before = new FakeBackups();
+        now = new FakeBackups();
+        fillFrom(before, ['a', 'b', 'c'], from);
+        fillFrom(now, ['b', 'c', 'x'], to);
+        const existing = new Set(inside('groups'));
+        const expectWhole = () => {
+          const entries = inside('groups').map((path) => [
+            `groupNames/${hashOf((at(path)!['name'] as string).toLowerCase())}`,
+            { groupId: path.slice(7) },
+          ]);
+          const found = inside('groupNames').map((path) => [path, at(path)]);
+          expect(Object.fromEntries(found)).toEqual(Object.fromEntries(entries));
+          expect(found).toHaveLength(entries.length);
+        };
+        for (let turn = 0; ; turn++) {
+          expect(turn).toBeLessThan(5);
+          const planned = await plan();
+          const { writes } = summarize(planned);
+          if (writes === 0) break;
+          const earlier = now.saved.length;
+          // The first turns stop after one group, with or without an answer.
+          now.after = () => {
+            if (isAnswerLost && turn < 2) throw now.problem;
+          };
+          const isWanted = () => turn >= 2 || now.saved.length === earlier;
+          const { result, progress } = await run(Promise.resolve(planned), isWanted);
+          expectWhole();
+          if (result.status === 'done') {
+            expect(now.saved.slice(earlier).flat()).toHaveLength(writes);
+            expect(progress.at(-1)).toBe(writes);
+          } else stops += 1;
+        }
+        // Nothing that was here is gone, and everything of the backup is here.
+        const all = new Set(inside('groups'));
+        const wanted = [...before.records.keys()].filter((path) => path.startsWith('groups/'));
+        for (const path of [...existing, ...wanted]) expect(all).toContain(path);
+      }
+    }
+  }
+  expect(stops).toBeGreaterThan(100);
+});
+
 describe('EC-035: groups with the same name', () => {
   const group = (records: FakeBackups['records'], id: string, name: string) => {
     records.set(`groups/${id}`, { name });

@@ -332,10 +332,10 @@ test('EC-035: a customer whose address changed is there twice, and the summary s
   await put(`movedAddresses/${idOf('ana')}`, { linkCode: codeOf('ana') });
   await page.reload();
   const twice = changes(page).getByText('Customers who will be there twice');
+  const TWICE =
+    'Customers who will be there twice, because their address changed at some time: 1. Do not delete the old address for now, because that would also remove the customer from your earlier campaigns.';
   await choose(page, text);
-  await expect(twice).toHaveText(
-    'Customers who will be there twice, because their address changed after the backup was made: 1. Do not delete the old address for now, because that would also remove the customer from your earlier campaigns.',
-  );
+  await expect(twice).toHaveText(TWICE);
   await expect(twice).toHaveClass('warning');
   await page.setViewportSize({ width: 320, height: 640 });
   await expectNoSidewaysScroll(page);
@@ -348,7 +348,71 @@ test('EC-035: a customer whose address changed is there twice, and the summary s
   await put('groups/loyal', { name: 'Other' });
   await choose(page, text);
   await expect(row(page, 'Customers')).toContainText('0 to add, 0 to change, 2 stay');
-  await expect(twice).toContainText('was made: 1.');
+  await expect(twice).toHaveText(TWICE);
+
+  // Nothing is left to restore. Only what stays true is on the screen.
+  const expectNothingLeft = async () => {
+    await expect(changes(page).getByText(NOTHING)).toBeVisible();
+    const sentences = changes(page).locator('p:not([role=status])');
+    await expect(sentences).toHaveText([/^This backup was made on /, TWICE]);
+    await expect(changes(page).getByRole('list')).toHaveCount(1);
+    await expect(restoreButton(page)).toHaveCount(0);
+  };
+  await put('groups/loyal', { name: 'Loyal' });
+  await choose(page, text);
+  await expectNothingLeft();
+
+  // A later backup has both addresses, and then everything is lost.
+  await page.reload();
+  const later = await download(page);
+  await loseEverything(page);
+  await choose(page, later);
+  await expect(row(page, 'Customers')).toContainText('3 to add, 0 to change, 0 stay');
+  await expect(twice).toHaveText(TWICE);
+  await expect(changes(page).getByText('There are no customers here now.')).toBeVisible();
+  await restoreButton(page).click();
+  await expect(section(page).getByText(RESTORED)).toBeVisible();
+  expect(Object.keys(await stored('customers')).sort()).toEqual(customers);
+  await choose(page, later);
+  await expectNothingLeft();
+});
+
+test('EC-035: groups come back with other names, other capitals and a name that is in use', async ({
+  page,
+}) => {
+  const groups = async (names: Record<string, string>) => {
+    for (const [id, name] of Object.entries(names)) {
+      await put(`groups/${id}`, { name });
+      await put(`groupNames/${sha256(name.toLowerCase())}`, { groupId: id });
+    }
+  };
+  await groups({ a: 'Loyal', b: 'Best', c: 'Summer', d: 'Winter' });
+  await signIn(page);
+  const text = await download(page);
+  await loseEverything(page);
+  // Another name, only other capitals, a deleted one and one whose name two others use now.
+  await groups({ a: 'Old', b: 'BEST', d: 'Snow', x: 'SUMMER', y: 'winter' });
+  await choose(page, text);
+  await expect(row(page, 'Groups')).toContainText('1 to add, 2 to change, 1 stay');
+  await expect(changes(page).getByRole('list', { name: 'Groups with a new name' })).toHaveText(
+    '“Summer” comes back as “Summer (2)”',
+  );
+  const kept = changes(page).getByRole('list', { name: 'Groups that keep their name' });
+  await expect(kept).toHaveText('Snow');
+  await restoreButton(page).click();
+  await expect(section(page).getByText(RESTORED)).toBeVisible();
+  const names = { a: 'Loyal', b: 'Best', c: 'Summer (2)', d: 'Snow', x: 'SUMMER', y: 'winter' };
+  const all = Object.entries(names);
+  const expected = all.map(([id, name]) => [id, { name: { stringValue: name } }]);
+  expect(await stored('groups')).toEqual(Object.fromEntries(expected));
+  const entries = all.map(([id, name]) => [
+    sha256(name.toLowerCase()),
+    { groupId: { stringValue: id } },
+  ]);
+  expect(await stored('groupNames')).toEqual(Object.fromEntries(entries));
+  await choose(page, text);
+  await expect(changes(page).getByText(NOTHING)).toBeVisible();
+  await expect(kept).toHaveText('Summer (2)Snow');
 });
 
 test('EC-035: works with the keyboard, on a narrow phone with large text', async ({ page }) => {
