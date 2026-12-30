@@ -92,7 +92,6 @@ Points that agents noticed while building, to check before the first real use (E
 | EC-038 | The list of recipients asks for one status, ordered by document ID, 50 at a time. This should need no extra index, but the emulator cannot prove it. Open each list once on the real database. |
 | Owner | The finish date does not count waiting test emails, and is too early when Gmail allows fewer emails than the daily limit in Settings. |
 | EC-035, EC-046 | `worker/state` also holds `started`, the recipients whose email was started. If it is lost after a crash, a recipient of a cancelled campaign can stay "sending". |
-| EC-036 | The job reads 7 documents for each email, and 6 when there is nothing to do. |
 | EC-038 | Update the job in every connected account at the same time. An old version does not look at the status right before Gmail, and does not know `started`, `finishedAt` or `erasures`. |
 | After the build | After a report about the daily limit, the page of another campaign can still count a campaign that was paused since then as "sent first". The next run corrects it. Found only by reading. |
 | After the build | The mutation tests of a ticket reuse earlier results of unchanged code. A change in a shared or helper file is not noticed there, so the complete `npm run verify:full` without a ticket must pass before the first real use. |
@@ -121,3 +120,5 @@ Points that agents noticed while building, to check before the first real use (E
 | After the build | A customer record without a link code is missing in a backup without a message. Only a change by hand in the Firebase console can cause such a record. |
 | After the build | "Wait 10 minutes before you download it" can appear again during a second download, when the cloud job finished after Settings was opened. It disappears when the download is ready. Found only by reading. |
 | After the build | `ARCHITECTURE.md` does not name the folder `src/modules/backup/` yet. |
+| Owner | For 1,413 customers at 100 emails a day, the job needs at most 4,684 reads and 644 writes a day. A second connected account can add about 1,600 reads, which is only calculated. Firebase allows 50,000 reads and 20,000 writes a day for free, for the job and the panel together. |
+| After the build | The rehearsal in `tests/e2e/rehearsal.spec.ts` runs the job twice a day instead of every 10 minutes, because each database call starts a program there. The unit test `whole-campaign.test.ts` plays all 144 runs of a day. |

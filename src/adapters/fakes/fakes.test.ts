@@ -194,6 +194,34 @@ describe('FakeJobDatabase', () => {
     expect(database.writes).toBe(2);
   });
 
+  it('EC-036: gives copies, so that nobody changes a saved record by accident', () => {
+    const database = new FakeJobDatabase(new FakeClock());
+    const record = () => ({
+      ...{ none: null, missing: undefined, yes: true, count: 1, text: 'a' },
+      ...{ at: new Date(5), bytes: new Uint8Array([1, 255]), list: [new Date(6), { x: [1] }] },
+      parts: { inner: { y: 2 } },
+    });
+    const change = (one: Record<string, unknown>) => {
+      const { at, bytes, list, parts } = one as ReturnType<typeof record>;
+      at.setTime(0);
+      bytes[0] = 9;
+      (list[0] as Date).setTime(0);
+      (list[1] as { x: number[] }).x.push(2);
+      parts.inner.y = 3;
+    };
+    const given = record();
+    database.put('a/1', given);
+    change(given);
+    expect(database.data('a/1')).toStrictEqual(record());
+    change(database.data('a/1')!);
+    change(database.list('a')[0]!);
+    change(database.read(['a/1'])[0]!.data);
+    change(database.find({ collection: 'a', after: '', limit: 1 })[0]!.data);
+    expect(database.data('a/1')).toStrictEqual(record());
+    // As before, a value that cannot be copied is refused.
+    expect(() => database.put('a/2', { work: () => 1 })).toThrow('could not be cloned');
+  });
+
   it('EC-030: deletes records only together with the changes', () => {
     const database = new FakeJobDatabase(new FakeClock());
     database.put('a/1', { x: 1 });
@@ -201,12 +229,15 @@ describe('FakeJobDatabase', () => {
     const change = { path: 'a/1', updateTime: 'old', data: { x: 3 } };
     expect(database.save([change], ['a/2', 'a/9'])).toEqual({ status: 'changed' });
     expect(database.data('a/2')).toEqual({ x: 2 });
+    expect(database.writes).toBe(0);
     const { updateTime } = database.read(['a/1'])[0]!;
     expect(database.save([{ ...change, updateTime }], ['a/2', 'a/9'])).toMatchObject({
       status: 'saved',
       updateTimes: [expect.any(String)],
     });
     expect(database.list('a')).toEqual([{ x: 3 }]);
+    // EC-036: each deleted record counts too, also one that was already gone.
+    expect(database.writes).toBe(3);
   });
 
   it('EC-027: can fail before a step, and lose its answer', () => {
