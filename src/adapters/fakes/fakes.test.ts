@@ -4,6 +4,7 @@ import { DailyLimitError, TemporarySendError } from '../../modules/sending/email
 import type { NewTestEmail } from '../../modules/sending/test-email.ts';
 import { FakeAppsScript } from './fake-apps-script.ts';
 import { FakeBackups } from './fake-backups.ts';
+import { fakeBackupFile } from './fake-records.ts';
 import { FakeCampaigns } from './fake-campaigns.ts';
 import { FakeClock } from './fake-clock.ts';
 import { FakeGmail } from './fake-gmail.ts';
@@ -60,6 +61,31 @@ describe('FakeBackups', () => {
     // Counting has no order, so it counts all of them.
     expect(await backups.count('customers')).toBe(3);
   });
+
+  it('EC-035: saves a step completely or not at all, as Firestore does', async () => {
+    const backups = new FakeBackups();
+    const saveMany = (count: number) =>
+      backups.change((step) => {
+        for (let index = 0; index < count; index++) step.save(`groups/${index}`, {});
+        return Promise.resolve();
+      });
+    await expect(saveMany(501)).rejects.toThrow('at most 500');
+    expect(backups.records.size).toBe(0);
+    await saveMany(500);
+    expect(backups.records.size).toBe(500);
+    const readLate = backups.change((step) => {
+      step.remove('groups/1');
+      return step.read('groups/1');
+    });
+    await expect(readLate).rejects.toThrow('read everything before');
+    expect(backups.records.size).toBe(500);
+  });
+});
+
+it('EC-035: a backup file of unusable data is an error', async () => {
+  const backups = new FakeBackups();
+  backups.count = () => Promise.resolve(40_000);
+  await expect(fakeBackupFile(backups)).rejects.toThrow('The backup is "too-large".');
 });
 
 describe('FakeTestEmails', () => {

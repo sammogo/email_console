@@ -12,6 +12,7 @@ import { campaignName } from '../modules/campaigns/drafts.ts';
 import {
   endingOf,
   hasDamagedCounts,
+  wasNeverConfirmed,
   type ProgressServices,
 } from '../modules/campaigns/progress.ts';
 import type { Watcher } from '../shared/watcher.ts';
@@ -180,8 +181,18 @@ function Confirmed({ services, campaign }: ConfirmedProps) {
         )}
       </dl>
       <CampaignProgress store={services.campaigns} campaign={campaign} />
-      <p>The email and its recipients stay as you confirmed them. They cannot be changed.</p>
-      <SentEmail store={services.campaigns} campaign={campaign} />
+      {wasNeverConfirmed(campaign) ? (
+        <p>
+          This campaign comes from a backup that was made while the campaign was still being
+          prepared. So its email is not known here. If you sent the campaign after that backup, this
+          page does not know it.
+        </p>
+      ) : (
+        <>
+          <p>The email and its recipients stay as you confirmed them. They cannot be changed.</p>
+          <SentEmail store={services.campaigns} campaign={campaign} />
+        </>
+      )}
     </>
   );
 }

@@ -57,7 +57,7 @@ export type SaveDraftResult = 'saved' | 'missing' | DraftProblem;
 
 /** The database rules have the same limits. */
 const MAX_NAME_LENGTH = 100;
-const MAX_SELECTED = 1_500;
+export const MAX_SELECTED = 1_500;
 
 export const EMPTY_DRAFT: DraftContent = {
   name: '',

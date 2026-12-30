@@ -16,8 +16,9 @@
  *
  * Other people and the cloud job can change data while the file is made. The records are read in an
  * order that keeps the file usable:
- * - Every customer who is there all the time is in the file exactly once, also when her address
- *   changes meanwhile.
+ * - Every customer who is there all the time is in the file, also when her address changes meanwhile.
+ *   Very rarely, she is there with both addresses then. After a restore, two customers can have the
+ *   same link code, and both are in the file.
  * - When a customer in the file is blocked, deleted or gets another address before the customers are
  *   read completely, that block, erase request or old address is in the file too.
  * - A request to unsubscribe always has its link in the file.
@@ -55,7 +56,7 @@ export interface PageQuery {
   /** Such as "customers" or "campaigns/{id}/recipients". */
   collection: string;
   limit: number;
-  /** The field that decides the order. Without it, the ID does. */
+  /** The field that decides the order, before the ID. Without it, only the ID does. */
   orderBy?: string;
   /** The last record of the page before. */
   after?: SavedRecord;
@@ -67,13 +68,30 @@ export interface BackupStore {
   read(path: string): Promise<SavedRecord | undefined>;
 }
 
+/** One step of a change. Everything must be read before anything is saved. */
+export interface RestoreStep {
+  read(path: string): Promise<SavedRecord['data'] | undefined>;
+  /** Replaces the whole record. */
+  save(path: string, data: SavedRecord['data']): void;
+  remove(path: string): void;
+}
+
+export interface RestoreStore extends BackupStore {
+  /**
+   * Saves everything of this step, or nothing. `work` can run again when another device saves
+   * meanwhile, so it must do nothing else. After an error, the step can still be saved, when only
+   * the answer was lost. At most 500 records can be saved in one step.
+   */
+  change<T>(work: (step: RestoreStep) => Promise<T>): Promise<T>;
+}
+
 export interface BackupServices {
   backups: BackupStore;
   clock: Clock;
 }
 
 /** What the file holds, in the order of the file. */
-const KINDS = [
+export const KINDS = [
   'customers',
   'groups',
   'templates',

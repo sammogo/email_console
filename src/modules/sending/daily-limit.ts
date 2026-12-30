@@ -26,6 +26,10 @@ export const isDailyLimit = (value: unknown): value is number =>
 export const readDailyLimit = (saved: unknown): number =>
   isDailyLimit(saved) ? saved : DEFAULT_LIMIT;
 
+/** A restore must not allow more emails than now, because some were perhaps already sent today. */
+export const limitAfterRestore = (inBackup: number, current: unknown): number =>
+  Math.min(inBackup, readDailyLimit(current));
+
 /** The whole number that was typed, which can be too high. Only the digits 0 to 9 are clear enough. */
 export function readTyped(typed: string): number | undefined {
   const digits = typed.trim();

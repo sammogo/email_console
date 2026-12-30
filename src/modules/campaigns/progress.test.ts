@@ -3,7 +3,13 @@ import { FakeClock } from '../../adapters/fakes/fake-clock.ts';
 import type { LimitReached, Sender } from '../sending/sending-account.ts';
 import type { ConfirmedCampaign } from './campaigns.ts';
 import { newCounts, type CampaignCounts } from './counts.ts';
-import { checkPause, endingOf, finishAfterPause, hasDamagedCounts } from './progress.ts';
+import {
+  checkPause,
+  endingOf,
+  finishAfterPause,
+  hasDamagedCounts,
+  wasNeverConfirmed,
+} from './progress.ts';
 
 const MINUTE = 60_000;
 const now = new FakeClock().now();
@@ -147,3 +153,19 @@ it.each<[ConfirmedCampaign['status'], Partial<CampaignCounts>, boolean]>([
   const campaign = { status, counts: { ...newCounts(4), ...counts } } as ConfirmedCampaign;
   expect(hasDamagedCounts(campaign)).toBe(expected);
 });
+
+it.each<[ConfirmedCampaign['status'], string, number, boolean, boolean]>([
+  // A restore brought it back without any recipients.
+  ['cancelled', '', 0, true, false],
+  ['cancelled', '', 4, true, false],
+  ['cancelled', '', -1, true, true],
+  ['cancelled', 'owner@example.com', 0, false, true],
+  ['running', '', 0, false, true],
+])(
+  'EC-035: %s, confirmed by "%s", with %d recipients',
+  (status, confirmedBy, total, neverConfirmed, damaged) => {
+    const campaign = { status, confirmedBy, counts: newCounts(total) } as ConfirmedCampaign;
+    expect(wasNeverConfirmed(campaign)).toBe(neverConfirmed);
+    expect(hasDamagedCounts(campaign)).toBe(damaged);
+  },
+);

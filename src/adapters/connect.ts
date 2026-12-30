@@ -1,6 +1,6 @@
 import { setLogLevel } from 'firebase/app';
 import type { Access } from '../modules/access/access.ts';
-import type { BackupServices } from '../modules/backup/backup.ts';
+import type { RestoreServices } from '../modules/backup/plan-restore.ts';
 import type { BusinessServices } from '../modules/campaigns/business-details.ts';
 import type { AttemptStore } from '../modules/campaigns/confirm.ts';
 import type { CampaignStore } from '../modules/campaigns/counts.ts';
@@ -34,7 +34,7 @@ import { randomBytes, sha256 } from './web-crypto.ts';
 export interface Services
   extends
     AddServices,
-    BackupServices,
+    RestoreServices,
     BusinessServices,
     DailyLimitServices,
     GroupServices,

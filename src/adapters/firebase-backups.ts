@@ -13,10 +13,16 @@ import {
   Timestamp,
   type Firestore,
 } from 'firebase/firestore';
-import type { BackupStore, PageQuery, SavedRecord } from '../modules/backup/backup.ts';
+import type {
+  PageQuery,
+  RestoreStep,
+  RestoreStore,
+  SavedRecord,
+} from '../modules/backup/backup.ts';
+import { saveTogether } from './firebase-transaction.ts';
 
-/** Reads whole collections for a backup, as they are saved. It never changes anything. */
-export class FirebaseBackups implements BackupStore {
+/** Reads whole collections for a backup, as they are saved, and saves single records of one. */
+export class FirebaseBackups implements RestoreStore {
   readonly #database: Firestore;
 
   constructor(database: Firestore) {
@@ -31,8 +37,10 @@ export class FirebaseBackups implements BackupStore {
     const all = collection(this.#database, path);
     const page = query(
       all,
-      inOrderOf(orderBy ?? documentId()),
-      ...(after ? [startAfter(orderBy ? after.data[orderBy] : idOf(after))] : []),
+      ...(orderBy ? [inOrderOf(orderBy)] : []),
+      // Two records can have the same value in that field.
+      inOrderOf(documentId()),
+      ...(after ? [startAfter(...(orderBy ? [after.data[orderBy]] : []), idOf(after))] : []),
       atMost(limit),
     );
     const { docs } = await getDocsFromServer(page).catch(async (error: unknown) => {
@@ -46,6 +54,20 @@ export class FirebaseBackups implements BackupStore {
   async read(path: string): Promise<SavedRecord | undefined> {
     const data = (await getDocFromServer(doc(this.#database, path))).data();
     return data && { path, data: toFields(data) };
+  }
+
+  change<T>(work: (step: RestoreStep) => Promise<T>): Promise<T> {
+    // Without a connection a transaction fails, while setDoc() would wait without an end.
+    return saveTogether(this.#database, (transaction) =>
+      work({
+        read: async (path) => {
+          const data = (await transaction.get(doc(this.#database, path))).data();
+          return data && toFields(data);
+        },
+        save: (path, data) => void transaction.set(doc(this.#database, path), data),
+        remove: (path) => void transaction.delete(doc(this.#database, path)),
+      }),
+    );
   }
 }
 

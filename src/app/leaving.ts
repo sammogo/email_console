@@ -10,6 +10,9 @@ type WayOut = () => Promise<void>;
 
 /** The address of a screen with unsaved changes. The panel keeps showing it until she leaves. */
 let held: string | undefined;
+/** What stops when she leaves: typing, or restoring a backup. */
+export type Leaving = 'changes' | 'restore';
+let heldBy: Leaving = 'changes';
 /** What she wants to do instead. It waits for her answer. */
 let wayOut: WayOut | undefined;
 const listeners = new Set<() => void>();
@@ -65,9 +68,9 @@ function watchQuestion(listener: () => void) {
 export const useAddress = (): string =>
   useSyncExternalStore(watchAddress, () => held ?? readAddress());
 
-/** True while she must say whether to discard her changes. */
-export const useIsLeaving = (): boolean =>
-  useSyncExternalStore(watchQuestion, () => wayOut !== undefined);
+/** What she must decide about before she leaves, or nothing when there is no question. */
+export const useLeaving = (): Leaving | undefined =>
+  useSyncExternalStore(watchQuestion, () => (wayOut ? heldBy : undefined));
 
 function release() {
   held = undefined;
@@ -94,15 +97,16 @@ const warn = (event: BeforeUnloadEvent) => event.preventDefault();
  * While `unsaved` is true, every way out of this screen asks whether to discard the changes.
  * Closing or reloading the browser tab shows the browser's own warning.
  */
-export function useUnsavedChanges(unsaved: boolean): void {
+export function useUnsavedChanges(unsaved: boolean, by: Leaving = 'changes'): void {
   // A layout effect, so that it is up to date before anything else can happen.
   useLayoutEffect(() => {
     if (!unsaved) return;
     held = readAddress();
+    heldBy = by;
     window.addEventListener('beforeunload', warn);
     return () => {
       window.removeEventListener('beforeunload', warn);
       release();
     };
-  }, [unsaved]);
+  }, [unsaved, by]);
 }

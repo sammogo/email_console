@@ -1,0 +1,118 @@
+/**
+ * Opens a backup file. Anybody can change a file, so nothing of it is used before all of it is
+ * checked. A file with one wrong record is refused completely, because a part of it could miss a
+ * customer who unsubscribed.
+ */
+import { isSame } from '../../shared/is-same.ts';
+import { customerId, type Sha256 } from '../suppression/address.ts';
+import {
+  FORMAT_VERSION,
+  KINDS,
+  type BackupFile,
+  type BackupKind,
+  type SavedRecord,
+} from './backup.ts';
+import { isObject, isRecordOf } from './record-checks.ts';
+
+export type RecordsByKind = Record<BackupKind, SavedRecord[]>;
+
+/** The checked content of a file, with dates as Date. */
+export interface OpenedBackup {
+  /** When it was made. */
+  createdAt: Date;
+  records: RecordsByKind;
+}
+
+export type OpenedFile =
+  | { status: 'opened'; backup: OpenedBackup }
+  /** It is not a backup of this app. */
+  | { status: 'other-file' }
+  /** A newer version of this app made it. */
+  | { status: 'newer-format' }
+  | { status: 'damaged' };
+
+/** The last date that Firestore can save. */
+const LAST_DATE = Date.UTC(9999, 11, 31);
+/** What every backup starts with, also when its end is missing. */
+const START = /^\s*\{\s*"app"\s*:\s*"email-console"/;
+
+/** Fails only when the file itself cannot be read from the device. */
+export async function openBackup(file: Pick<Blob, 'text'>, sha256: Sha256): Promise<OpenedFile> {
+  const text = await file.text();
+  let content: unknown;
+  try {
+    content = JSON.parse(text);
+  } catch {
+    return { status: START.test(text) ? 'damaged' : 'other-file' };
+  }
+  if (!isObject(content) || content['app'] !== 'email-console') return { status: 'other-file' };
+  const { formatVersion } = content;
+  if (Number.isInteger(formatVersion) && Number(formatVersion) > FORMAT_VERSION) {
+    return { status: 'newer-format' };
+  }
+  if (formatVersion !== FORMAT_VERSION) return { status: 'damaged' };
+  const backup = readContent(content);
+  const isGood =
+    backup && fitTogether(backup.records) && (await haveOwnIds(backup.records, sha256));
+  return isGood ? { status: 'opened', backup } : { status: 'damaged' };
+}
+
+/** Returns nothing when something is missing or wrong. */
+function readContent(content: Record<string, unknown>): OpenedBackup | undefined {
+  const { counts, records } = content as Partial<BackupFile>;
+  const createdAt = fromFileValue(content['createdAt']);
+  if (!(createdAt instanceof Date) || !isObject(counts) || !isObject(records)) return undefined;
+  const opened: Partial<RecordsByKind> = {};
+  for (const kind of KINDS) {
+    const list: unknown = records[kind];
+    // A file that was cut off or put together by hand has other numbers.
+    if (!Array.isArray(list) || counts[kind] !== list.length) return undefined;
+    const all = list.map(fromFileValue) as SavedRecord[];
+    if (!all.every((one) => isObject(one) && isRecordOf(kind, one))) return undefined;
+    opened[kind] = all;
+  }
+  return { createdAt, records: opened as RecordsByKind };
+}
+
+/** The opposite of toFileValue() in backup.ts, except for bytes. A wrong date stays as it is. */
+function fromFileValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(fromFileValue);
+  if (!isObject(value)) return value;
+  const { $date, ...others } = value;
+  const isDate = Number.isInteger($date) && Number($date) >= 0 && Number($date) <= LAST_DATE;
+  if (isDate && isSame(others, {})) return new Date(Number($date));
+  return Object.fromEntries(Object.entries(value).map(([name, one]) => [name, fromFileValue(one)]));
+}
+
+/** Each record is there once, and each recipient belongs to a campaign that is no draft. */
+function fitTogether(records: RecordsByKind): boolean {
+  const drafts = records.campaigns.filter(({ data }) => data['status'] === 'draft');
+  const confirmed = new Set(records.campaigns.map(({ path }) => path));
+  for (const { path } of drafts) confirmed.delete(path);
+  return (
+    KINDS.every((kind) => {
+      // A customer who was deleted and added again meanwhile is there with both link codes.
+      const keys = records[kind].map(({ path, data }) =>
+        kind === 'customers' ? `${path} ${String(data['linkCode'])}` : path,
+      );
+      return new Set(keys).size === keys.length;
+    }) &&
+    [...records.campaignRecipients, ...records.campaignPictures].every(({ path }) =>
+      confirmed.has(path.split('/', 2).join('/')),
+    )
+  );
+}
+
+/** With another ID, a block for the address would not be found. */
+async function haveOwnIds(
+  { customers, campaignRecipients }: RecordsByKind,
+  sha256: Sha256,
+): Promise<boolean> {
+  const people = [...customers, ...campaignRecipients].filter(({ data }) => data['email'] !== '');
+  const matches = await Promise.all(
+    people.map(async ({ path, data }) =>
+      path.endsWith(`/${await customerId(data['email'] as string, sha256)}`),
+    ),
+  );
+  return matches.every(Boolean);
+}
