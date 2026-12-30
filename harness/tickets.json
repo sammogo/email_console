@@ -1430,8 +1430,8 @@
     ]
   },
   "EC-046": {
-    "status": "qa",
-    "failures": 1,
+    "status": "in_progress",
+    "failures": 2,
     "ticketHash": "c3cc5983b8e56f5d6ea17b95406a853dc330d4e071e42712265337bebfa7e98f",
     "history": [
       {
@@ -1458,6 +1458,11 @@
         "at": "2026-12-30T09:20:46.051Z",
         "status": "qa",
         "note": "Gates passed (quick) for code 1865d7e8825c."
+      },
+      {
+        "at": "2026-12-30T09:34:14.860Z",
+        "status": "in_progress",
+        "note": "A deleted customer still comes back when they were added again after a loss with an address they had left before the backup"
       }
     ]
   },

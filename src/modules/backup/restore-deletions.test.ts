@@ -338,6 +338,47 @@ describe('a request whose link code the backup does not know', () => {
     expect(await run()).toMatchObject({ writes: 0, leftOut: 1 });
   });
 
+  it('AC-1, AC-2: also counts when she was added again with an address from before the backup', async () => {
+    // Ana had moved from "old". Everything was lost, and the owner imported an older list.
+    const { linkCode } = fakeCustomer('ana');
+    const customerIds = ['old', 'ana'].map(fakeId);
+    before.records.set(`unsubscribeLinks/${fakeCode('ana')}`, { customerIds });
+    before.records.set(`movedAddresses/${fakeId('old')}`, { linkCode });
+    putCampaign(['ana', 'bea']);
+    removeWith('new', 'old');
+    const { leftOut } = await run();
+    expect([leftOut, customer('ana')]).toEqual([1, undefined]);
+    expect(at(recipientAt('ana'))).toEqual(fakeRecipient('ana', 'sent', NOBODY));
+    expect(customer('bea')).toEqual(fakeCustomer('bea'));
+  });
+
+  it.each([
+    ['the customers', () => at(`unsubscribeLinks/${fakeCode('bea')}`) !== undefined],
+    ['the first recipients', () => customer('bea') !== undefined],
+    ['the campaign itself', () => at(recipientAt('bea')) !== undefined],
+  ])('saves nothing old when Firestore repeats the step with %s', async (_name, isNext) => {
+    putCampaign(['ana', 'bea']);
+    const change = now.change.bind(now);
+    let isRepeated = false;
+    now.change = async (work) => {
+      if (!isRepeated && isNext()) {
+        isRepeated = true;
+        // The first try is refused, because she was deleted before it could be saved.
+        const nothing = () => {};
+        const read = (path: string) => Promise.resolve(at(path));
+        await work({ read, save: nothing, saveWithTime: nothing, remove: nothing });
+        removeWith('new', 'ana');
+      }
+      return change(work);
+    };
+    if (_name !== 'the customers') putCustomer(now.records, 'ana', { linkCode: fakeCode('new') });
+    await run();
+    expect(isRepeated).toBe(true);
+    expect([customer('ana'), customer('bea')]).toEqual([undefined, fakeCustomer('bea')]);
+    expect(at(recipientAt('ana'))).toEqual(fakeRecipient('ana', 'sent', NOBODY));
+    expect(at(recipientAt('bea'))).toEqual(fakeRecipient('bea', 'sent'));
+  });
+
   it('AC-2: also erases her under an address that she had before the backup', async () => {
     putCampaign(['old', 'ana']);
     const { linkCode } = fakeCustomer('ana');

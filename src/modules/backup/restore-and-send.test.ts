@@ -278,7 +278,8 @@ async function play(story: number) {
   // The current database goes on after the backup, or everything was lost. Sometimes the backup
   // has a story of its own, as when an older one was restored before.
   const old = common.clone();
-  if (random(3) === 0) for (let turn = random(6); turn > 0; turn--) old.step(random, codeOf);
+  const hasOwnStory = random(3) === 0;
+  if (hasOwnStory) for (let turn = random(6); turn > 0; turn--) old.step(random, codeOf);
   const backup = await open(old, clock);
   const isLost = random(3) === 0;
   const now = isLost ? new World(clock) : common.clone();
@@ -389,6 +390,19 @@ async function play(story: number) {
   for (const { path, data } of backup.records.customers) {
     const isThere = now.job.data(path) || customerCodes().has(data['linkCode'] as string);
     if (!isThere && !taken.has(path.split('/')[1]!)) wrong.push(`${path} is missing`);
+  }
+  if (!isLost && !hasOwnStory) {
+    // Nothing was ever lost, so only her own request can leave somebody out or erase her entry.
+    const asked = new Set<unknown>(deleted);
+    for (const { path, data } of backup.records.customers) {
+      const isThere = now.job.data(path) || customerCodes().has(data['linkCode'] as string);
+      if (!isThere && !asked.has(data['linkCode'])) wrong.push(`${path} is left out by mistake`);
+    }
+    for (const id of returning) {
+      for (const { path, data } of now.records(`campaigns/${id}/recipients`)) {
+        if (data['isErased'] && !asked.has(data['linkCode'])) wrong.push(`${path} is erased`);
+      }
+    }
   }
   const reached = send('after');
   // The job has erased everybody, also in campaigns that are older than her request.
