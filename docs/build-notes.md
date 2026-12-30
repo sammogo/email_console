@@ -52,7 +52,7 @@ Points that agents noticed while building, to check before the first real use (E
 | EC-026, EC-038 | `Services.siteAddress` is the address where the panel is open. The job's `SITE_URL` must be the same address, or the preview and the real email have different unsubscribe links. |
 | EC-023, EC-030 | Reuse `EmailPreview` and `MissingParts` from `src/app/` to show an email and what is missing in it. |
 | EC-038 | Check an email with pictures in the real Gmail and Outlook, on a phone and a computer. |
-| EC-023, EC-024, EC-034, EC-045 | A draft also stores `audience.linkCodes`, in the order of `customerIds`. An ID belongs to an address, so both together name a customer. |
+| EC-023, EC-024, EC-034 | A draft also stores `audience.linkCodes`, in the order of `customerIds`. An ID belongs to an address, so both together name a customer. |
 | EC-023 | "Review" in `CampaignEditor.tsx` only shows a placeholder. `reviewing` there is never reset, so replace it. |
 | EC-024 | The rules let the panel change only drafts, and the campaign list shows only drafts. Add the status changes and the other statuses. |
 | All that select customers | Change a selection only through `useSelection()`. While `isReading` is true, everything that uses the selection must wait. |
@@ -62,7 +62,6 @@ Points that agents noticed while building, to check before the first real use (E
 | After the build | Some tests in `CampaignTemplatePage.test.tsx` and `CampaignPage.test.tsx` read the messages directly after a press. If one fails only on a busy computer, let it wait with `waitFor`. |
 | EC-026, EC-027 | The job uses only campaigns with `status: 'running'`, oldest `confirmedAt` first. The frozen email is in `template` and `details`. The site address is not saved with it. Recipients start with `status: 'waiting'` and `attempts: 0`. |
 | EC-027, EC-032 | Add every new campaign status to `STATUSES` in `src/adapters/firebase-campaigns.ts`, to the `Campaign` type and to `STATUS_NAMES`. Otherwise the campaign is not listed and opens as "does not exist". The rules for these changes are still closed. |
-| EC-045 | A draft can hold leftover recipients of a stopped attempt until it is confirmed again or deleted. `audience` of a confirmed campaign still holds customer IDs and link codes. |
 | EC-038 | Confirming saves up to 400 recipients in one step, and the rules look up the same 2 documents for each. The emulator accepts it. Confirm one large made-up campaign on the real database, before the cloud job runs there. |
 | EC-027 | Sort campaigns by `confirmedAt` in code, because sorting in Firestore needs an index and the emulator does not say so. After `maybe-saved`, read again before deciding, because a blind retry can report the job's own save as "changed". |
 | EC-028 | `database.find()` has no next page, and cannot remove a field or delete a record. Work through a batch and ask again. |
@@ -74,7 +73,7 @@ Points that agents noticed while building, to check before the first real use (E
 | EC-029 | `#isOver()` in `send-queue.ts` ends a run. Give back the place in the daily limit after "limit-reached" and "too-late". Two copies of the job share that counter. |
 | EC-035, EC-046 | A backup without `worker/state` makes sending pause for 24 hours once after restoring finished campaigns. That is safe. Tell the owner. |
 | EC-038 | If `worker/state` holds a kind of value the job does not know, every run fails until that record is deleted by hand in the Firebase console. The job itself never writes such a value. |
-| EC-045 | The reason for "skipped", "failed" and "uncertain" is a short code in the field `reason`. All codes are in `src/modules/sending/outcome-reason.ts`. Recipients saved before EC-028 have none. |
+| EC-035, EC-046 | The reason for "skipped", "failed" and "uncertain" is a short code in the field `reason`. All codes are in `src/modules/sending/outcome-reason.ts`. Recipients saved before EC-028 have none. |
 | EC-032, EC-043 | Read the campaign's status and `settings/sender` in the same call as the last check, in `src/modules/sending/check-before-email.ts`. |
 | EC-035, EC-046 | The job compares when `unsubscribeLinks` and `movedAddresses` were saved, to know whom an old link concerns. A restore gives all records new times, so save `unsubscribeLinks` before `movedAddresses`. |
 | EC-038 | `unsubscribes` is searched by `at`. Firestore indexes single fields by itself, but the emulator cannot prove it. Check one run on the real database. |
@@ -84,7 +83,6 @@ Points that agents noticed while building, to check before the first real use (E
 | EC-038 | "Could not read the address" also appears when the address has characters we refuse. If Gmail does not tell how many emails are left, the account does not appear in Settings. |
 | After the build | A comment in `src/app/ShownCampaign.tsx` lost a space: `"3 waiting",or`. |
 | After the build | A template that repeats a name hundreds of times can pass the limit of 200 KB per email, when the name or its replacement is very long. Such emails end as "failed" for everybody, and are not sent twice. Suggested ticket: refuse them in `buildEmail()` with "This email is too long", so that the preview and the review warn before sending. |
-| EC-045 | A test email in `testEmails/{id}` holds the names and the `customerId` of the previewed customer, and is never deleted. Erase the names there too. A customer who is deleted while her preview is open can still be named in a new test. |
 | EC-035, EC-046 | Decide whether a backup holds `testEmails`. If `worker/state` is missing, earlier tests also make sending pause for 24 hours. |
 | EC-038 | Send one test with pictures and check it in a real inbox. This also proves that the real Firestore deletes the pictures of the test afterwards. |
 | After the build | Two small tests are missing for the limit report in `src/modules/sending/own-account.ts`: exactly two failed reads, and a failed read that takes more than a minute near the end of a run. They were checked only by reading. |
@@ -95,8 +93,8 @@ Points that agents noticed while building, to check before the first real use (E
 | Owner | The finish date does not count waiting test emails, and is too early when Gmail allows fewer emails than the daily limit in Settings. |
 | EC-037 | Home should also show paused campaigns as current. `listRunning()` in the adapter and the fake reads only "running". `confirmedAt` stays on paused and cancelled campaigns. |
 | EC-035, EC-046 | `worker/state` also holds `started`, the recipients whose email was started. If it is lost after a crash, a recipient of a cancelled campaign can stay "sending". |
-| EC-036 | The job reads 7 documents for each email, and 5 when there is nothing to do. |
-| EC-038 | Update the job in every connected account at the same time. An old version does not look at the status right before Gmail, and does not know `started`. |
+| EC-036 | The job reads 7 documents for each email, and 6 when there is nothing to do. |
+| EC-038 | Update the job in every connected account at the same time. An old version does not look at the status right before Gmail, and does not know `started`, `finishedAt` or `erasures`. |
 | After the build | After a report about the daily limit, the page of another campaign can still count a campaign that was paused since then as "sent first". The next run corrects it. Found only by reading. |
 | After the build | The mutation tests of a ticket reuse earlier results of unchanged code. A change in a shared or helper file is not noticed there, so the complete `npm run verify:full` without a ticket must pass before the first real use. |
 | After the build | In the main folder, Lint also reads the copies in `.claude/worktrees/` and can run out of memory. Remove the copies before the complete run, or let the owner approve `.claude` in the ignore list of `eslint.config.js`. |
@@ -104,3 +102,10 @@ Points that agents noticed while building, to check before the first real use (E
 | EC-034, EC-035, EC-046 | A finished campaign now has `finishedAt`. A backup should include it. |
 | EC-038 | Open the history with more than 20 campaigns once on the real database, because the emulator does not check indexes. |
 | After the build | A campaign opened from the history has only the button "Back to Campaigns". |
+| EC-035, EC-046 | `erasures/{linkCode}` holds the requests to erase a deleted customer. If a customer is restored with her old link code and her request was already done, deleting her a second time does not erase her again. |
+| EC-038 | After an update of the panel, reload every tab that is still open. An old tab deletes a customer without a request to erase her. |
+| EC-038 | Erasing searches the campaigns page by page. Delete one made-up customer on the real database, because the emulator does not check indexes. |
+| Owner | Customers who were deleted before EC-045 have no request to erase them, so their names stay in old campaigns. |
+| After the build | Many deletions take time: 150 of them needed 23 runs, about 4 hours. Deletions behind a campaign that stays in "preparing" can wait even longer. |
+| After the build | A name can stay in a campaign that was confirmed more than 5 minutes after the deletion and then cancelled. A waiting test email of an address that was added again can lose its name. Found only by reading. |
+| After the build | One test in `src/modules/sending/send-queue.test.ts`, "with everything together", once took 5.2 seconds on a busy computer. The limit is 5 seconds. Run it again, or make the test smaller, but do not raise the limit. |
