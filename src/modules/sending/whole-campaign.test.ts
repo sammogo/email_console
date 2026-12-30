@@ -37,7 +37,7 @@ interface Cost {
  * Plays these days of the campaign, and returns the cost of each run. `sentBefore` tells how many
  * minutes ago the emails of an earlier campaign were sent.
  */
-function play(forDays: number, sentBefore: number[]) {
+function play(forDays: number, sentBefore: number[], pictureCount = 0) {
   const clock = new FakeClock();
   const store = new FakeJobDatabase(clock);
   const gmail = new FakeGmail(clock, DAILY_LIMIT);
@@ -46,11 +46,15 @@ function play(forDays: number, sentBefore: number[]) {
   const sentAt = sentBefore.map((ago) => new Date(clock.now().getTime() - ago * 60_000));
   store.put('worker/state', { sentAt });
   store.put('campaigns/one', {
-    ...{ status: 'running', confirmedAt: clock.now(), pictureCount: 0 },
+    ...{ status: 'running', confirmedAt: clock.now(), pictureCount },
     template: { ...EMPTY_TEMPLATE, subject: 'Hello', text: 'Hi {{firstName}}, we have news.' },
     details: { name: 'Shop', address: '1 Main Street', email: ACCOUNT.email, phone: '' },
     counts: newCounts(CUSTOMERS),
   });
+  for (let number = 1; number <= pictureCount; number++) {
+    const picture = { type: 'image/jpeg', data: new Uint8Array([1]), width: 1, height: 1 };
+    store.put(`campaigns/one/pictures/${number}`, { ...picture, alt: 'A rose', position: 'above' });
+  }
   for (let index = 0; index < CUSTOMERS; index++) {
     const id = `c${1000 + index}`;
     const person = { email: `${id}@example.com`, firstName: id, lastName: '', linkCode: id };
@@ -134,10 +138,11 @@ describe('EC-036: a campaign to 1,413 customers at 100 emails a day', () => {
     expect(costs.at(-1)).toEqual({ reads: 5 + 1 + 1, writes: 1, sent: 0 });
   });
 
-  it('AC-6: also when the places become free one by one, so that 100 runs send one email each', () => {
-    // Every run that sends searches for 20 who wait. So without problems, no other way costs more.
+  it.each([0, 3])('AC-6: also when 100 runs send one email each, with %i pictures', (pictures) => {
+    // The places become free one by one. Every run that sends searches for 20 who wait, and reads the
+    // pictures again. So without problems, no other way costs more.
     const places = Array.from({ length: DAILY_LIMIT }, (_, index) => index * 14.4);
-    const { costs, status } = play(3, places);
+    const { costs, status } = play(3, places, pictures);
     expect(status).toBe('running');
     const sent = costs.map((cost) => cost.sent);
     expect(Math.max(...sent)).toBe(1);
@@ -148,7 +153,7 @@ describe('EC-036: a campaign to 1,413 customers at 100 emails a day', () => {
     expect(busiest.reads).toBeLessThanOrEqual(MAX_A_DAY);
     expect(busiest.writes).toBeLessThanOrEqual(MAX_A_DAY);
 
-    const sending = RUN_AT_LIMIT + SEARCH + EMAIL + 1;
+    const sending = RUN_AT_LIMIT + SEARCH + pictures + EMAIL + 1;
     expect(busiest.reads).toBe(100 * sending + (RUNS_A_DAY - 100) * RUN_AT_LIMIT);
     expect(busiest.writes).toBe(100 * (4 + 1) + RUNS_A_DAY);
   });
