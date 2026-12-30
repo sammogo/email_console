@@ -22,7 +22,7 @@ Points that agents noticed while building, to check before the first real use (E
 | EC-014 | `neutralGreeting` stays when the owner types a name later, and no customer screen shows or removes it. |
 | EC-025 | Block all IDs in `unsubscribeLinks/{code}` together, as `changeEntries()` does for the button of the owner. |
 | EC-034, EC-035, EC-046 | A backup must include `movedAddresses`, `unsubscribeLinks` and `suppressions`. Otherwise an old file can add people again who unsubscribed. The rules do not allow listing the first two. |
-| EC-037 | The import page is still called "Check a customer file", although it also saves. Older browser tests use this name. |
+| After the build | The import page is still called "Check a customer file", although it also saves. Older browser tests use this name. |
 | EC-021 | Reuse `useSelection`, `SelectCustomers`, `CustomerList` and `SearchCustomers`. "Clear selection" still works while a save is running, so the message afterwards can name customers who are no longer selected. |
 | EC-026 | `fillIn()` uses a regular expression with a lookbehind. Check that Apps Script accepts it when the worker first uses it. |
 | EC-017, EC-023, EC-024, EC-030 | Use `footerText()` and `checkDetails()` from `src/modules/campaigns/business-details.ts`. The footer is plain text, so make it safe before using it in HTML. |
@@ -35,9 +35,9 @@ Points that agents noticed while building, to check before the first real use (E
 | EC-021, EC-023 | `workOutRecipients()` can also skip a customer as `damaged-entry`. Show a text for it. Up to 50 queries run one after another for 1,500 customers selected by hand, so show that it is working. |
 | EC-047 and others | `changeTemplate()`, `templates.add()` and `templates.replace()` need the pictures. Pictures that are not in the list are deleted. |
 | EC-038 | Turning photos upright and making JPEGs is tested only in Chromium. Try a phone photo in Safari and Firefox. A JPEG that is cut off halfway is accepted and shown with a white part. |
-| EC-018, EC-023, EC-031, EC-037 | `loadSendingAccounts()` in `src/modules/sending/sending-account.ts` says whether the chosen account can send, with a reason and next step. |
+| EC-018, EC-023, EC-031 | `loadSendingAccounts()` in `src/modules/sending/sending-account.ts` says whether the chosen account can send, with a reason and next step. |
 | EC-024 | A confirmed campaign needs `status: 'running'` and `counts` with `total`, `sent`, `failed`, `uncertain` and `skipped`. Settings already reads them. EC-021 extends the rules block of `campaigns`. |
-| EC-037 | When this device's clock is more than an hour wrong, every sending account shows "Not responding". The advice to check the clock appears only for a chosen account. |
+| Owner | When this device's clock is more than an hour wrong, every sending account shows "Not responding". The advice to check the clock appears only for a chosen account. |
 | EC-021, EC-023 | `workOutRecipients()` ignores a deleted excluded group and names it in `missing.groupIds`. Then stop and say so, because its former members could receive the campaign. |
 | EC-021 | A customer's ID belongs to her address. Save the link code of a selected customer too, so that nobody else is chosen when addresses change. |
 | EC-028 | When a request to unsubscribe is applied, also follow `movedAddresses`. An old link of a customer who was deleted and added again can miss her newest address. |
@@ -91,7 +91,6 @@ Points that agents noticed while building, to check before the first real use (E
 | EC-038 | The page can only say that an account reached its limit when that account runs the newest version of the job. Update the job in every account. |
 | EC-038 | The list of recipients asks for one status, ordered by document ID, 50 at a time. This should need no extra index, but the emulator cannot prove it. Open each list once on the real database. |
 | Owner | The finish date does not count waiting test emails, and is too early when Gmail allows fewer emails than the daily limit in Settings. |
-| EC-037 | Home should also show paused campaigns as current. `listRunning()` in the adapter and the fake reads only "running". `confirmedAt` stays on paused and cancelled campaigns. |
 | EC-035, EC-046 | `worker/state` also holds `started`, the recipients whose email was started. If it is lost after a crash, a recipient of a cancelled campaign can stay "sending". |
 | EC-036 | The job reads 7 documents for each email, and 6 when there is nothing to do. |
 | EC-038 | Update the job in every connected account at the same time. An old version does not look at the status right before Gmail, and does not know `started`, `finishedAt` or `erasures`. |
@@ -109,3 +108,7 @@ Points that agents noticed while building, to check before the first real use (E
 | After the build | Many deletions take time: 150 of them needed 23 runs, about 4 hours. Deletions behind a campaign that stays in "preparing" can wait even longer. |
 | After the build | A name can stay in a campaign that was confirmed more than 5 minutes after the deletion and then cancelled. A waiting test email of an address that was added again can lose its name. Found only by reading. |
 | After the build | One test in `src/modules/sending/send-queue.test.ts`, "with everything together", once took 5.2 seconds on a busy computer. The limit is 5 seconds. Run it again, or make the test smaller, but do not raise the limit. |
+| EC-038 | Open Home once on the real database, with a running and a paused campaign, because the emulator does not check indexes. |
+| After the build | A daily limit or a business name of the wrong type in the database makes Home fail. Only a change by hand in the Firebase console can cause it. |
+| After the build | With 7 or more running campaigns, an old report about the daily limit can make a finish date on Home too late until the next run. A campaign that is resumed exactly between the two searches of Home is missing until Home is opened again. |
+| After the build | When the first row of a long list is deleted, the page can jump because the focus moves. |
