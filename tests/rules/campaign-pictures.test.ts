@@ -200,6 +200,25 @@ describe('EC-044: confirming with the real rules', () => {
     expect(await stored()).toEqual([picture(4)]);
   });
 
+  it.each([
+    ['another picture', [picture(4)]],
+    ['no picture', []],
+  ])(
+    'EC-046: replaces the pictures that a restore left behind by those of the review: %s',
+    async (_name, pictures) => {
+      // The restore stopped before the campaign, and then a draft with that ID was made.
+      for (const number of [1, 2, 3]) {
+        await assertSucceeds(setDoc(entry(`${number}`), saved(picture(number))));
+      }
+      const services = await setUp(pictures);
+      expect(await stored()).toHaveLength(3);
+      expect(await confirm(services)).toEqual({ status: 'confirmed' });
+      expect(await stored()).toEqual(pictures);
+      const { pictureCount } = (await getDoc(campaign())).data() as { pictureCount: number };
+      expect(pictureCount).toBe(pictures.length);
+    },
+  );
+
   it('deletes them together with the draft', async () => {
     const services = await setUp([picture(1), picture(2), picture(3)]);
     await stop(services);

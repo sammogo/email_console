@@ -261,6 +261,57 @@ describe('AC-3: somebody who was deleted and added again', () => {
   });
 });
 
+describe('somebody who had another link code when she was deleted', () => {
+  // Everything was lost, the owner added her customers again, and then she deleted Ana. Adding gives
+  // a new link code, so the request does not have the code that the backup knows.
+  const lose = () => {
+    putCustomer(before.records, 'ana');
+    putCustomer(before.records, 'bea');
+    putCampaign(['ana', 'bea']);
+    for (const name of ['ana', 'bea']) {
+      putCustomer(now.records, name, { linkCode: fakeCode(`new ${name}`) });
+    }
+  };
+  const removeAna = () => {
+    now.records.delete(`customers/${fakeId('ana')}`);
+    now.records.set(`erasures/${fakeCode('new ana')}`, request('ana', true));
+  };
+
+  it('AC-1: does not come back', async () => {
+    lose();
+    removeAna();
+    const { leftOut } = await run();
+    expect(customer('ana')).toBeUndefined();
+    expect(leftOut).toBe(1);
+    expect(customer('bea')).toBeDefined();
+  });
+
+  it('AC-1: does not come back when the same backup is restored a second time', async () => {
+    lose();
+    await run();
+    removeAna();
+    await run();
+    expect(customer('ana')).toBeUndefined();
+  });
+
+  it('AC-2: has no name in a campaign that comes back', async () => {
+    lose();
+    removeAna();
+    await run();
+    expect(at(recipientAt('ana'))).toEqual(fakeRecipient('ana', 'sent', NOBODY));
+    expect(at(recipientAt('bea'))).toEqual(fakeRecipient('bea', 'sent'));
+  });
+
+  it('is not mixed up with somebody who was added again before the backup', async () => {
+    putCustomer(before.records, 'ana', { linkCode: fakeCode('new ana') });
+    before.records.set(`erasures/${fakeCode('ana')}`, request('ana', true));
+    before.records.set(`unsubscribeLinks/${fakeCode('ana')}`, { customerIds: [fakeId('ana')] });
+    const { leftOut } = await run();
+    expect(customer('ana')).toEqual(fakeCustomer('ana', { linkCode: fakeCode('new ana') }));
+    expect(leftOut).toBe(0);
+  });
+});
+
 describe('requests that only the backup has', () => {
   const link = (name: string, ...addresses: string[]) =>
     before.records.set(`unsubscribeLinks/${fakeCode(name)}`, {

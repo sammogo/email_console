@@ -1430,8 +1430,8 @@
     ]
   },
   "EC-046": {
-    "status": "qa",
-    "failures": 0,
+    "status": "in_progress",
+    "failures": 1,
     "ticketHash": "c3cc5983b8e56f5d6ea17b95406a853dc330d4e071e42712265337bebfa7e98f",
     "history": [
       {
@@ -1448,6 +1448,11 @@
         "at": "2026-12-30T08:42:15.655Z",
         "status": "qa",
         "note": "Gates passed (quick) for code b82e36d8c7ed."
+      },
+      {
+        "at": "2026-12-30T09:07:51.595Z",
+        "status": "in_progress",
+        "note": "A deleted customer comes back, also by name in a campaign, when the link code at the deletion was not the one in the backup (lost data, added again, deleted, restored)"
       }
     ]
   },

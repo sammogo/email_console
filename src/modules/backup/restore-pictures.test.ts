@@ -10,6 +10,7 @@ import {
   fakeTemplate,
   hashOf,
 } from '../../adapters/fakes/fake-records.ts';
+import { preparePicture, type PictureOpener } from '../templates/pictures.ts';
 import { planRestore } from './plan-restore.ts';
 import { openBackup } from './read-backup.ts';
 import { summarize } from './restore-summary.ts';
@@ -71,6 +72,27 @@ it('AC-4: everything is the same in an empty database, to the byte', async () =>
     ['campaigns/may'],
   ]);
   expect((await run()).writes).toBe(0);
+});
+
+it.each<[string, string, number, number]>([
+  ['the smallest one', 'x', 1, 1],
+  ['a very wide one', 'Line one\r\n\tline two \u0000\u0085\u2028 end', 9000, 3],
+  ['a very high one', '👩‍👩‍👧 e\u0301 \u200f\u05e9\u05dc\u05d5\u05dd\u200e \ufeffnews\u00a0', 7, 9000],
+  ['the longest description', '🌷'.repeat(100), 1000, 750],
+  ['JSON and HTML', `{"$bytes":"x"} <img src=x> \\u0000 "'&`, 400, 300],
+  ['half of an emoji', 'A \ud83c rose', 400, 300],
+])('AC-4: accepts whatever the app itself saves: %s', async (_name, alt, width, height) => {
+  const data = new Uint8Array([0xff, 0xd8, 0xff, 0]);
+  const opener: PictureOpener = {
+    open: () => Promise.resolve({ width, height, toJpeg: () => Promise.resolve(data) }),
+  };
+  const file = new Blob([data]);
+  const prepared = await preparePicture(opener, { file, alt, position: 'below' }, 0);
+  if (prepared.status !== 'ready') throw new Error(prepared.reason);
+  before.records.set('templates/spring', fakeTemplate('Spring'));
+  put(before, 'templates/spring', prepared.picture);
+  await run();
+  expect(at('templates/spring/pictures/1')).toEqual(prepared.picture);
 });
 
 describe('a template that still exists', () => {

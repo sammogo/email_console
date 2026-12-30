@@ -186,6 +186,23 @@ describe('EC-046: a request from a backup', () => {
     expect(await stored(`erasures/${OTHER}`)).toBeUndefined();
   });
 
+  it('looks up 2 documents for each one, and Firestore allows 20 in one step', async () => {
+    const database = signedIn();
+    const askFor = async (size: number) => {
+      const batch = writeBatch(database);
+      for (let index = 0; index < size; index++) {
+        const code = `${size}`.padStart(16, 'a') + `${index}`.padStart(16, 'b');
+        const customerId = code.repeat(2);
+        await put(link(code), { customerIds: [customerId] });
+        batch.set(doc(database, 'erasures', code), { ...request(), customerId });
+      }
+      return batch.commit();
+    };
+    // A restore saves 5 at a time. The refusal of 10 shows that the emulator really counts.
+    await assertSucceeds(askFor(5));
+    await assertFails(askFor(10));
+  });
+
   it('is refused in the step that adds her, which would erase a customer', async () => {
     await remove();
     const addWith = (linkCode: string) => {

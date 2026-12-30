@@ -64,6 +64,8 @@ class World implements RestoreStore {
   readonly unsubscribed = new Set<string>();
   /** Every email that Gmail accepted. */
   readonly emails: { campaign: string; address: string }[] = [];
+  /** The link codes of everybody whose name a restore saved although her request was there. */
+  readonly broughtBack: string[] = [];
   /** How many records all restores saved. */
   saves = 0;
   /** Called before each step of a restore. */
@@ -116,6 +118,10 @@ class World implements RestoreStore {
     });
     this.saves += changes.size;
     for (const [path, data] of changes) {
+      const code = data?.['linkCode'] as string;
+      const isPerson =
+        path.startsWith('customers/') || (path.includes('/recipients/') && data?.['email']);
+      if (isPerson && this.job.data(`erasures/${code}`)) this.broughtBack.push(code);
       if (data) this.job.put(path, data);
       else this.job.remove(path);
     }
@@ -349,7 +355,14 @@ async function play(story: number) {
   }
   const later = await makeBackup({ backups: now, clock }, always);
   // Then a later backup has no warning about somebody who was deleted.
-  if (later.status !== 'ready' || later.hasOpenErasures) wrong.push('the later backup warns');
+  // The one exception: she was there with two addresses, and only one of them was deleted.
+  const isHalfDeleted = now
+    .records('erasures')
+    .some(({ path }) => customerCodes().has(path.split('/')[1]!));
+  if (later.status !== 'ready' || later.hasOpenErasures !== isHalfDeleted) {
+    wrong.push('the warning of the later backup');
+  }
+  for (const code of now.broughtBack) wrong.push(`${code} was saved after she was deleted`);
   for (const address of reached) {
     if (isProtected(address)) wrong.push(`${address} after the restore`);
   }
