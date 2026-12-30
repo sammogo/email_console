@@ -248,6 +248,84 @@ test('EC-037: after the last email, Home shows the last campaign and no steps', 
   await expect(heading(page)).toHaveText('New campaign');
 });
 
+/** Campaigns that are being prepared, with IDs that come before all others. */
+const putPreparing = async (count: number) => {
+  for (let index = 0; index < count; index++) {
+    await put(`campaigns/${`${index}`.padStart(32, '0')}`, {
+      ...{ name: `Preparing ${index}`, status: 'preparing', createdBy: OWNER },
+      ...{ createdAt: new Date(), attemptId: 'c'.repeat(32), progressAt: new Date() },
+    });
+  }
+};
+
+test('EC-037: AC-4 a paused campaign is shown next to many that are being prepared', async ({
+  page,
+}) => {
+  await connectAccount();
+  await chooseAccount();
+  await putPreparing(9);
+  await putCampaign(MAY, 'May sale', { total: 300, sent: 45, failed: 5 }, { status: 'paused' });
+  await signIn(page);
+  await expect(current(page)).toHaveCount(1);
+  await expect(current(page).getByRole('link')).toHaveText('May sale');
+  await expect(current(page).getByText('Paused', { exact: true })).toBeVisible();
+  await expect(current(page)).toContainText('45 of 300 sent, 5 failed, 250 waiting');
+  await expect(current(page)).toContainText('This campaign waits until you resume it.');
+  await expect(main(page)).not.toContainText(/Expected finish|Preparing|There can be more/);
+  await expect(steps(page)).toHaveCount(0);
+  await expect(alert(page)).toHaveCount(0);
+
+  // A running one comes first, and does not wait for the paused one.
+  const before = Date.now();
+  const older = { confirmedAt: new Date(before - DAY) };
+  await putCampaign(MAY, 'May sale', { total: 300 }, { status: 'paused', ...older });
+  await putCampaign(JUNE, 'June sale', { total: 150 });
+  await page.reload();
+  await expect(current(page).getByRole('link')).toHaveText(['June sale', 'May sale']);
+  await expect(current(page).nth(0)).toContainText(`Expected finish: ${longDate(before + DAY)}.`);
+  await expect(current(page).nth(0)).not.toContainText('Paused');
+  await expect(current(page).nth(1)).toContainText('Paused');
+  await expect(current(page).nth(1)).not.toContainText('Expected finish');
+});
+
+test('EC-037: with 8 paused campaigns and none running, Home shows 6 and links to all', async ({
+  page,
+}) => {
+  await putPreparing(3);
+  for (let id = 1; id <= 8; id++) {
+    await putCampaign(`${id}`.repeat(32), `Sale ${id}`, { total: 10 }, { status: 'paused' });
+  }
+  await signIn(page);
+  await expect(current(page)).toHaveCount(6);
+  await expect(current(page).getByText('Paused', { exact: true })).toHaveCount(6);
+  await expect(main(page)).toContainText('There can be more campaigns.');
+  await expect(main(page)).not.toContainText(/Expected finish|Preparing/);
+  // Without an account, too: nothing is being sent that could have stopped.
+  await expect(alert(page)).toHaveCount(0);
+  await main(page).getByRole('link', { name: 'See all campaigns', exact: true }).click();
+  await expect(heading(page)).toHaveText('Campaigns');
+  const all = page.getByRole('list', { name: 'Campaigns' }).getByRole('link');
+  await expect(all.filter({ hasText: 'Sale' })).toHaveCount(8);
+});
+
+test('EC-037: a cancelled campaign is shown as the last one, not as a current one', async ({
+  page,
+}) => {
+  await putPreparing(8);
+  const older = { status: 'finished', confirmedAt: new Date(Date.now() - DAY) };
+  await putCampaign(MAY, 'May sale', { total: 10, sent: 10 }, older);
+  await putCampaign(JUNE, 'June sale', { total: 10, sent: 4 }, { status: 'cancelled' });
+  await signIn(page);
+  await expect(last(page)).toHaveCount(1);
+  await expect(last(page).getByRole('link')).toHaveText('June sale');
+  await expect(last(page).getByText('Cancelled', { exact: true })).toBeVisible();
+  await expect(last(page)).toContainText('4 of 10 sent');
+  await expect(main(page)).toContainText('You have no current campaign.');
+  await expect(main(page)).not.toContainText(/waiting|Expected finish|Preparing|May sale/);
+  await expect(current(page)).toHaveCount(0);
+  await expect(steps(page)).toHaveCount(0);
+});
+
 test('EC-037: a stopped account and damaged entries promise no finish date', async ({ page }) => {
   await putCampaign(MAY, 'May <b>sale</b>', { total: 'many' });
   await putCampaign(JUNE, 'June sale', { total: 10 }, { confirmedAt: null });
